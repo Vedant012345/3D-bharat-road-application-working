@@ -6,6 +6,10 @@ import open3d as o3d
 import time
 import json
 import matplotlib.path
+# ===== VEDANT CHANGE optimize_drainage_loading_smoothness START | 31-10-2026 14:55 =====
+import warnings
+warnings.filterwarnings("ignore", category=UserWarning, message=".*Glyph.*missing from font.*")
+# ===== VEDANT CHANGE optimize_drainage_loading_smoothness END | 31-10-2026 14:55 =====
 import math
 from datetime import datetime
 
@@ -3641,7 +3645,7 @@ class PointCloudViewer(ApplicationUI):
     # Return dynamic excavation width and depth for both left and right sides independently
     def _get_drainage_excavation_params(self):
         """Return dict with excavation width and depth for left and right sides."""
-        res = {'left_w': 0.0, 'left_depth': 0.0, 'right_w': 0.0, 'right_depth': 0.0}
+        res = {'left_w': 0.0, 'left_depth': 0.0, 'right_w': 0.0, 'right_depth': 0.0, 'left_slope': 0.0, 'right_slope': 0.0, 'left_base_w': 1.2, 'right_base_w': 1.2}
         try:
             from json_manager import DesignConstructionManager
             layer_cand = getattr(self, 'current_design_layer_path', getattr(self, 'current_construction_layer_path', None))
@@ -3670,39 +3674,54 @@ class PointCloudViewer(ApplicationUI):
                 is_side = ('side' in s_mode) or ('side' in sys_type) or ('open' in sys_type) or (d.get('open_drainage_configuration') is not None)
                 if not is_side: continue
                 ref_side = str(d.get('reference_side') or (d.get('formation_reference') or {}).get('selected_side') or (d.get('open_drainage_configuration') or {}).get('side_of_road_shoulder') or 'both').lower()
+                # ===== VEDANT CHANGE shoulder_excavation_type_params START | 31-10-2026 10:00 =====
+                # Extract excavation parameters honoring shoulder drain open cut and trapezoidal configurations
                 exc_details = d.get('excavation_details') or {}
-                exc_type_str = str(exc_details.get('excavation_type', '')).lower()
-                is_sloped = "trench excavation" in exc_type_str or "batter" in exc_type_str
-                is_chan = "channel" in exc_type_str
-                # ===== VEDANT CHANGE simplified_drainage_json_reading START | 29-10-2026 =====
+                emb_net_d = d.get('embankment_drain_network') or (d.get('open_drainage_configuration') or {}).get('embankment_drain_network') or {}
+                sh_cfg_d = emb_net_d.get('shoulder_drain') or {}
+                exc_type_str = str(sh_cfg_d.get('excavation_type') or exc_details.get('excavation_type', '')).lower()
+                is_sloped = "trench excavation" in exc_type_str or "batter" in exc_type_str or "sloped" in exc_type_str or "open cut" in exc_type_str
+                is_chan = "channel" in exc_type_str or "trapezoidal" in exc_type_str
                 # Support direct extraction of excavation width and depth from simplified drainage JSON schema
-                base_w = float(d.get('excavation_width_m') or (d.get('excavation') or {}).get('excavation_width_m') or exc_details.get('base_width_m') or (d.get('trench_and_excavation_profile') or {}).get('required_minimum_trench_width_bd_mm', 1200.0) / 1000.0 or 1.20)
-                hd_m = float(d.get('excavation_depth_m') or (d.get('excavation') or {}).get('excavation_depth_m') or exc_details.get('depth_from_road_m') or (d.get('trench_and_excavation_profile') or {}).get('total_excavation_depth_hd_mm', 1800.0) / 1000.0 or 1.80)
-                # ===== VEDANT CHANGE simplified_drainage_json_reading END | 29-10-2026 =====
+                base_w = float(sh_cfg_d.get('base_width_m') or d.get('excavation_width_m') or (d.get('excavation') or {}).get('excavation_width_m') or exc_details.get('base_width_m') or (d.get('trench_and_excavation_profile') or {}).get('required_minimum_trench_width_bd_mm', 1200.0) / 1000.0 or 1.20)
+                hd_m = float(sh_cfg_d.get('depth_m') or d.get('excavation_depth_m') or (d.get('excavation') or {}).get('excavation_depth_m') or exc_details.get('depth_from_road_m') or (d.get('trench_and_excavation_profile') or {}).get('total_excavation_depth_hd_mm', 1800.0) / 1000.0 or 1.80)
                 if is_sloped:
-                    z_sl = float(exc_details.get('trench_side_slope_ratio') or 1.0)
+                    z_sl = float(sh_cfg_d.get('side_slope') or exc_details.get('trench_side_slope_ratio') or 0.50)
                     top_w = max(base_w + 0.10, base_w + 2.0 * (z_sl * hd_m))
                 elif is_chan:
-                    z_sl = float(exc_details.get('channel_side_slope_z') or 1.5)
+                    z_sl = float(sh_cfg_d.get('side_slope') or exc_details.get('channel_side_slope_z') or 1.0)
                     b_lip = float(exc_details.get('channel_berm_width_m') or 0.50)
                     top_w = max(base_w + 0.10, base_w + 2.0 * (z_sl * hd_m) + b_lip)
                 else:
                     clearance = float(exc_details.get('trench_box_clearance_m') or 0.20)
                     plate_m = float(exc_details.get('trench_box_plate_thickness_mm') or 100.0) / 1000.0
                     top_w = (base_w / 2.0 + clearance + plate_m) * 2.0
+                    z_sl = 0.0
+                # ===== VEDANT CHANGE shoulder_excavation_type_params END | 31-10-2026 10:00 =====
 
+                # ===== VEDANT CHANGE fill_material_under_and_outside_drainage START | 31-10-2026 11:58 =====
+                # Store dynamic slope and base width for coordinated material filling on embankment
                 if 'both' in ref_side:
                     res['left_w'] = float(top_w)
                     res['left_depth'] = float(hd_m)
+                    res['left_slope'] = float(z_sl if (is_sloped or is_chan) else 0.0)
+                    res['left_base_w'] = float(base_w)
                     res['right_w'] = float(top_w)
                     res['right_depth'] = float(hd_m)
+                    res['right_slope'] = float(z_sl if (is_sloped or is_chan) else 0.0)
+                    res['right_base_w'] = float(base_w)
                 else:
                     if 'left' in ref_side:
                         res['left_w'] = float(top_w)
                         res['left_depth'] = float(hd_m)
+                        res['left_slope'] = float(z_sl if (is_sloped or is_chan) else 0.0)
+                        res['left_base_w'] = float(base_w)
                     if 'right' in ref_side:
                         res['right_w'] = float(top_w)
                         res['right_depth'] = float(hd_m)
+                        res['right_slope'] = float(z_sl if (is_sloped or is_chan) else 0.0)
+                        res['right_base_w'] = float(base_w)
+                # ===== VEDANT CHANGE fill_material_under_and_outside_drainage END | 31-10-2026 11:58 =====
         except Exception as e:
             print(f"Warning in _get_drainage_excavation_params: {e}")
         return res
@@ -3859,15 +3878,21 @@ class PointCloudViewer(ApplicationUI):
                     start_ch_rel = max(0.0, start_ch_abs - base_offset)
                     end_ch_rel = max(start_ch_rel + 20.0, end_ch_abs - base_offset)
 
+                # ===== VEDANT CHANGE chute_flume_flush_width_half_w_fix START | 31-10-2026 16:21 =====
+                # Compute chute exclusion corridor flush with exact chute flume outer concrete width
                 spacing_interval = float(chute_cfg.get('spacing_interval_m', 30.0) or 30.0)
-                chute_base_w = float(chute_cfg.get('channel_width_m', 0.50) or 0.50)
-                chute_exc_w = max(1.60, chute_base_w + 1.0)
-                half_w = chute_exc_w / 2.0
+                chute_base_w = float(chute_cfg.get('base_width_m') or chute_cfg.get('channel_width_m', 0.50) or 0.50)
+                chute_depth_h = float(chute_cfg.get('depth_m', 0.40) or 0.40)
+                chute_outer_w = chute_base_w + 2.0 * (chute_depth_h * 0.25 + 0.10)
+                half_w = (chute_outer_w / 2.0) + 0.02
 
-                total_span = end_ch_rel - start_ch_rel
+                side_cfg = emb_net.get('shoulder_drain') or emb_net.get('side_drain') or {}
+                side_len = float(side_cfg.get('length_m') or side_cfg.get('drain_length_m') or (end_ch_rel - start_ch_rel))
+                side_end_ch = min(end_ch_rel, start_ch_rel + side_len)
+                total_span = side_end_ch - start_ch_rel
                 chute_chs = []
-                cur_ch = start_ch_rel + min(spacing_interval, max(5.0, total_span * 0.25))
-                while cur_ch < end_ch_rel - 3.0:
+                cur_ch = start_ch_rel + spacing_interval
+                while cur_ch < side_end_ch - 5.0:
                     chute_chs.append(cur_ch)
                     cur_ch += spacing_interval
                 if not chute_chs:
@@ -3875,6 +3900,7 @@ class PointCloudViewer(ApplicationUI):
 
                 for ch_c in chute_chs:
                     intervals.append((ch_c - half_w, ch_c + half_w, side_key))
+                # ===== VEDANT CHANGE chute_flume_flush_width_half_w_fix END | 31-10-2026 16:21 =====
         except Exception as e:
             print(f"Warning in _get_chute_drain_intervals: {e}")
         return intervals
@@ -7769,23 +7795,24 @@ class PointCloudViewer(ApplicationUI):
             if hasattr(self, 'mode_banner') and self.mode_banner is not None:
                 self.mode_banner.setVisible(False)
 
+        # ===== VEDANT CHANGE fix_material_filling_undefined_dtp_and_prevent_camera_sideframe_jump START | 31-10-2026 14:15 =====
+        # For 2D layers, refresh panel via _refresh_2d_layers_for_worksheets without adding duplicate buttons or moving side frame
         if dimension == "2D":
-            if hasattr(self, 'clear_2d_layer_panel'):
-                self.clear_2d_layer_panel()
+            if hasattr(self, '_refresh_2d_layers_for_worksheets'):
+                self._refresh_2d_layers_for_worksheets()
         else:
             if hasattr(self, 'clear_3d_layer_panel'):
                 self.clear_3d_layer_panel()
-
-        try:
-            for cat in ["designs", "construction"]:
-                cat_path = os.path.join(worksheet_root, cat)
+            try:
+                cat_path = os.path.join(worksheet_root, "merger")
                 if os.path.exists(cat_path):
                     for lyr in sorted(os.listdir(cat_path)):
                         lyr_path = os.path.join(cat_path, lyr)
                         if os.path.isdir(lyr_path):
-                            self.add_layer_to_panel(lyr, dimension, full_path=lyr_path, subfolder=cat)
-        except Exception as e:
-            self.message_text.append(f"Error loading layer names to panel: {e}")
+                            self.add_layer_to_panel(lyr, dimension, full_path=lyr_path, subfolder="merger")
+            except Exception as e:
+                self.message_text.append(f"Error loading layer names to panel: {e}")
+        # ===== VEDANT CHANGE fix_material_filling_undefined_dtp_and_prevent_camera_sideframe_jump END | 31-10-2026 14:15 =====
 
         linked_design = referenced_design_layer if subfolder_type == "construction" else None
         if hasattr(self, 'set_layer_panel_highlight'):
@@ -7983,15 +8010,15 @@ class PointCloudViewer(ApplicationUI):
         self.message_text.append(f" • Zero Line: {'Loaded' if zero_loaded else 'Not loaded'}")
         self.message_text.append(f" • Curve Labels: {len(self.curve_labels)}")
 
-        # ===== VEDANT CHANGE disable_worksheet_opened_dialog START | 02-10-2026 =====
-        # Bypass modal 'Worksheet Opened' popup dialog so opening proceeds directly to animated zoom
-        # QMessageBox.information(self, "Worksheet Opened",
-        #                         f"<b>{worksheet_name}</b> — {layer_name}\n\n"
-        #                         f"Type: {subfolder_type.capitalize()}\n"
-        #                         f"Point Cloud: {'Reused (same worksheet)' if is_same_worksheet and pc_loaded else 'Loaded' if pc_loaded else 'No'}\n"
-        #                         f"3D Planes: {len(loaded_baselines)}\n"
-        #                         f"Zero Line: {'Yes' if zero_loaded else 'No'}")
-        # ===== VEDANT CHANGE disable_worksheet_opened_dialog END | 02-10-2026 =====
+        #===== VEDANT CHANGE disable_worksheet_opened_dialog START | 02-10-2026 =====
+        #Bypass modal 'Worksheet Opened' popup dialog so opening proceeds directly to animated zoom
+    #     QMessageBox.information(self, "Worksheet Opened",
+    #                             f"<b>{worksheet_name}</b> — {layer_name}\n\n"
+    #                             f"Type: {subfolder_type.capitalize()}\n"
+    #                             f"Point Cloud: {'Reused (same worksheet)' if is_same_worksheet and pc_loaded else 'Loaded' if pc_loaded else 'No'}\n"
+    #                             f"3D Planes: {len(loaded_baselines)}\n"
+    #                             f"Zero Line: {'Yes' if zero_loaded else 'No'}")
+    #    # ===== VEDANT CHANGE disable_worksheet_opened_dialog END | 02-10-2026 =====
 
         self.canvas.draw_idle()
         if hasattr(self, 'scale_canvas'):
@@ -8050,11 +8077,11 @@ class PointCloudViewer(ApplicationUI):
         if hasattr(self, 'vtk_widget'):
             self.vtk_widget.GetRenderWindow().Render()
 
-        # ===== VEDANT CHANGE design_layer_camera_animated_zoom START | 02-10-2026 =====
-        # When opening a design layer and all components are loaded, animate camera zoom to initial road position
-        if subfolder_type == "designs":
-            self.animate_camera_to_initial_road()
-        # ===== VEDANT CHANGE design_layer_camera_animated_zoom END | 02-10-2026 =====
+        # ===== VEDANT CHANGE fix_material_filling_undefined_dtp_and_prevent_camera_sideframe_jump START | 31-10-2026 14:26 =====
+        # Do not animate or move camera/screen when design layer or actor is loaded
+        # if subfolder_type == "designs":
+        #     self.animate_camera_to_initial_road()
+        # ===== VEDANT CHANGE fix_material_filling_undefined_dtp_and_prevent_camera_sideframe_jump END | 31-10-2026 14:26 =====
 
         # =================================================================================================================================================================
         # Auto-sync eye state & track actors (only when NOT called from toggle_eye)
@@ -17952,10 +17979,32 @@ class PointCloudViewer(ApplicationUI):
         self._active_view_mode = 'left'
         self._robot_mode_active = True
         try:
-            # Road width (total). Left edge from centerline is width / 2.0
-            road_w = float(getattr(self, 'baseline_widths', {}).get('road_surface', getattr(self, 'baseline_widths', {}).get('surface', 15.0)))
-            left_edge = road_w / 2.0
-            lateral_offset_t = left_edge + 5.0  # 5m offset outside left road width
+            # ===== VEDANT CHANGE robot_placement_at_surface_width_edge START | 31-10-2026 11:00 =====
+            # Place robot at the last edge of surface width (not on the surface)
+            w_surface = float(getattr(self, 'baseline_widths', {}).get('surface', 0.0) or 0.0)
+            if w_surface <= 0.0:
+                try:
+                    from json_manager import DesignConstructionManager
+                    layer_folder = getattr(self, 'current_design_layer_path', None)
+                    if not layer_folder:
+                        worksheet = getattr(self, 'current_worksheet_name', None)
+                        layer_name = getattr(self, 'current_layer_name', None)
+                        if worksheet and layer_name:
+                            layer_folder = os.path.join(self.WORKSHEETS_BASE_DIR, worksheet, 'designs', layer_name)
+                    if layer_folder:
+                        s_data = DesignConstructionManager.load_baseline_from_unified(layer_folder, 'surface_baseline')
+                        if s_data and 'polylines' in s_data:
+                            for poly in s_data.get('polylines', []):
+                                for pt in poly.get('points', []):
+                                    w_surface = max(w_surface, float(pt.get('width_m', 0.0) or 0.0))
+                except Exception:
+                    pass
+            if w_surface <= 0.0:
+                w_surface = float(getattr(self, 'baseline_widths', {}).get('road_surface', 15.0))
+
+            surface_edge = w_surface / 2.0
+            lateral_offset_t = surface_edge + 3
+            # ===== VEDANT CHANGE robot_placement_at_surface_width_edge END | 31-10-2026 11:00 =====
 
             if not hasattr(self, '_deck_robot_assembly') or self._deck_robot_assembly is None or not self.renderer.HasViewProp(self._deck_robot_assembly):
                 assembly = self._create_deck_robot_assembly()
@@ -17968,7 +18017,42 @@ class PointCloudViewer(ApplicationUI):
 
             start_x = pos[0] + lateral_offset_t * (-uy)
             start_y = pos[1] + lateral_offset_t * ux
+            # ===== VEDANT CHANGE robot_placement_at_surface_width_edge START | 31-10-2026 11:00 =====
+            # Initialize ground Z elevation at surface width edge from surface baseline
             start_z = pos[2]
+            if hasattr(self, 'line_types') and 'surface' in self.line_types and self.line_types['surface'].get('polylines'):
+                s_polys = self.line_types['surface']['polylines']
+                if s_polys and len(s_polys[0]) > 0:
+                    import numpy as np
+                    p_chs = [pt[0] for pt in s_polys[0]]
+                    p_zs = [pt[1] for pt in s_polys[0]]
+                    rel_z = float(np.interp(5.0, p_chs, p_zs))
+                    start_z = getattr(self, 'zero_start_z', 0.0) + rel_z
+            if start_z == pos[2]:
+                try:
+                    from json_manager import DesignConstructionManager
+                    layer_folder = getattr(self, 'current_design_layer_path', None)
+                    if not layer_folder:
+                        worksheet = getattr(self, 'current_worksheet_name', None)
+                        layer_name = getattr(self, 'current_layer_name', None)
+                        if worksheet and layer_name:
+                            layer_folder = os.path.join(self.WORKSHEETS_BASE_DIR, worksheet, 'designs', layer_name)
+                    if layer_folder:
+                        s_data = DesignConstructionManager.load_baseline_from_unified(layer_folder, 'surface_baseline')
+                        if s_data and 'polylines' in s_data and s_data['polylines']:
+                            pts = s_data['polylines'][0].get('points', [])
+                            if pts:
+                                import numpy as np
+                                p_chs = [float(p['chainage_m']) for p in pts]
+                                if 'world_coordinates' in pts[0]:
+                                    p_wzs = [float(p['world_coordinates'][2]) for p in pts]
+                                    start_z = float(np.interp(5.0, p_chs, p_wzs))
+                                elif 'relative_elevation_m' in pts[0]:
+                                    base_z = np.array(self.zero_start_point, dtype=float)[2] if hasattr(self, 'zero_start_point') and self.zero_start_point is not None else 0.0
+                                    start_z = base_z + float(np.interp(5.0, p_chs, [float(p['relative_elevation_m']) for p in pts]))
+                except Exception:
+                    pass
+            # ===== VEDANT CHANGE robot_placement_at_surface_width_edge END | 31-10-2026 11:00 =====
 
             # Adjust Z elevation from terrain point cloud if available
             if hasattr(self, 'point_cloud') and self.point_cloud:
@@ -18011,7 +18095,10 @@ class PointCloudViewer(ApplicationUI):
                 self.vtk_widget.GetRenderWindow().Render()
 
             if hasattr(self, 'message_text') and self.message_text:
-                self.message_text.append(f"🤖 Robot placed on Left Side (5m outside road edge, offset: +{lateral_offset_t:.2f}m). Scroll mouse wheel to navigate.")
+                # ===== VEDANT CHANGE robot_placement_at_surface_width_edge START | 31-10-2026 11:00 =====
+                # Update status message for surface width edge placement
+                self.message_text.append(f"🤖 Robot placed on Left Side (last edge of surface width, offset: +{lateral_offset_t:.2f}m). Scroll mouse wheel to navigate.")
+                # ===== VEDANT CHANGE robot_placement_at_surface_width_edge END | 31-10-2026 11:00 =====
         except Exception as e:
             print(f"Error setting left view with robot: {e}")
 
@@ -18021,10 +18108,32 @@ class PointCloudViewer(ApplicationUI):
         self._active_view_mode = 'right'
         self._robot_mode_active = True
         try:
-            # Road width (total). Right edge from centerline is width / 2.0
-            road_w = float(getattr(self, 'baseline_widths', {}).get('road_surface', getattr(self, 'baseline_widths', {}).get('surface', 15.0)))
-            right_edge = road_w / 2.0
-            lateral_offset_t = -(right_edge + 5.0)  # 5m offset outside right road width (negative t)
+            # ===== VEDANT CHANGE robot_placement_at_surface_width_edge START | 31-10-2026 11:00 =====
+            # Place robot at the last edge of surface width (not on the surface)
+            w_surface = float(getattr(self, 'baseline_widths', {}).get('surface', 0.0) or 0.0)
+            if w_surface <= 0.0:
+                try:
+                    from json_manager import DesignConstructionManager
+                    layer_folder = getattr(self, 'current_design_layer_path', None)
+                    if not layer_folder:
+                        worksheet = getattr(self, 'current_worksheet_name', None)
+                        layer_name = getattr(self, 'current_layer_name', None)
+                        if worksheet and layer_name:
+                            layer_folder = os.path.join(self.WORKSHEETS_BASE_DIR, worksheet, 'designs', layer_name)
+                    if layer_folder:
+                        s_data = DesignConstructionManager.load_baseline_from_unified(layer_folder, 'surface_baseline')
+                        if s_data and 'polylines' in s_data:
+                            for poly in s_data.get('polylines', []):
+                                for pt in poly.get('points', []):
+                                    w_surface = max(w_surface, float(pt.get('width_m', 0.0) or 0.0))
+                except Exception:
+                    pass
+            if w_surface <= 0.0:
+                w_surface = float(getattr(self, 'baseline_widths', {}).get('road_surface', 15.0))
+
+            surface_edge = w_surface / 2.0
+            lateral_offset_t = -surface_edge - 3
+            # ===== VEDANT CHANGE robot_placement_at_surface_width_edge END | 31-10-2026 11:00 =====
 
             if not hasattr(self, '_deck_robot_assembly') or self._deck_robot_assembly is None or not self.renderer.HasViewProp(self._deck_robot_assembly):
                 assembly = self._create_deck_robot_assembly()
@@ -18037,7 +18146,42 @@ class PointCloudViewer(ApplicationUI):
 
             start_x = pos[0] + lateral_offset_t * (-uy)
             start_y = pos[1] + lateral_offset_t * ux
+            # ===== VEDANT CHANGE robot_placement_at_surface_width_edge START | 31-10-2026 11:00 =====
+            # Initialize ground Z elevation at surface width edge from surface baseline
             start_z = pos[2]
+            if hasattr(self, 'line_types') and 'surface' in self.line_types and self.line_types['surface'].get('polylines'):
+                s_polys = self.line_types['surface']['polylines']
+                if s_polys and len(s_polys[0]) > 0:
+                    import numpy as np
+                    p_chs = [pt[0] for pt in s_polys[0]]
+                    p_zs = [pt[1] for pt in s_polys[0]]
+                    rel_z = float(np.interp(5.0, p_chs, p_zs))
+                    start_z = getattr(self, 'zero_start_z', 0.0) + rel_z
+            if start_z == pos[2]:
+                try:
+                    from json_manager import DesignConstructionManager
+                    layer_folder = getattr(self, 'current_design_layer_path', None)
+                    if not layer_folder:
+                        worksheet = getattr(self, 'current_worksheet_name', None)
+                        layer_name = getattr(self, 'current_layer_name', None)
+                        if worksheet and layer_name:
+                            layer_folder = os.path.join(self.WORKSHEETS_BASE_DIR, worksheet, 'designs', layer_name)
+                    if layer_folder:
+                        s_data = DesignConstructionManager.load_baseline_from_unified(layer_folder, 'surface_baseline')
+                        if s_data and 'polylines' in s_data and s_data['polylines']:
+                            pts = s_data['polylines'][0].get('points', [])
+                            if pts:
+                                import numpy as np
+                                p_chs = [float(p['chainage_m']) for p in pts]
+                                if 'world_coordinates' in pts[0]:
+                                    p_wzs = [float(p['world_coordinates'][2]) for p in pts]
+                                    start_z = float(np.interp(5.0, p_chs, p_wzs))
+                                elif 'relative_elevation_m' in pts[0]:
+                                    base_z = np.array(self.zero_start_point, dtype=float)[2] if hasattr(self, 'zero_start_point') and self.zero_start_point is not None else 0.0
+                                    start_z = base_z + float(np.interp(5.0, p_chs, [float(p['relative_elevation_m']) for p in pts]))
+                except Exception:
+                    pass
+            # ===== VEDANT CHANGE robot_placement_at_surface_width_edge END | 31-10-2026 11:00 =====
 
             # Adjust Z elevation from terrain point cloud if available
             if hasattr(self, 'point_cloud') and self.point_cloud:
@@ -18080,7 +18224,10 @@ class PointCloudViewer(ApplicationUI):
                 self.vtk_widget.GetRenderWindow().Render()
 
             if hasattr(self, 'message_text') and self.message_text:
-                self.message_text.append(f"🤖 Robot placed on Right Side (5m outside road edge, offset: {lateral_offset_t:.2f}m). Scroll mouse wheel to navigate.")
+                # ===== VEDANT CHANGE robot_placement_at_surface_width_edge START | 31-10-2026 11:00 =====
+                # Update status message for surface width edge placement
+                self.message_text.append(f"🤖 Robot placed on Right Side (last edge of surface width, offset: {lateral_offset_t:.2f}m). Scroll mouse wheel to navigate.")
+                # ===== VEDANT CHANGE robot_placement_at_surface_width_edge END | 31-10-2026 11:00 =====
         except Exception as e:
             print(f"Error setting right view with robot: {e}")
 
@@ -21794,13 +21941,17 @@ class PointCloudViewer(ApplicationUI):
             reference_half_width = max(reference_width_m / 2.0, 0.1) if reference_width_m else None
             # ===== VEDANT CHANGE referenced_layer_width_embankment END | 27-09-2026 =====
 
-            # ===== VEDANT CHANGE remove_material_inside_drainage_volume START | 19-10-2026 =====
-            # Initialize drainage excavation parameters (width and depth) for material filling
+            # ===== VEDANT CHANGE fill_material_under_and_outside_drainage START | 31-10-2026 12:12 =====
+            # Initialize drainage excavation parameters (width, depth, slope, base width) for material filling
             drain_params = self._get_drainage_excavation_params()
             excav_left = float(drain_params.get('left_w', 0.0))
             excav_right = float(drain_params.get('right_w', 0.0))
             drain_depth_left = float(drain_params.get('left_depth', 0.0) or self._get_drainage_depth())
             drain_depth_right = float(drain_params.get('right_depth', 0.0) or self._get_drainage_depth())
+            slope_left = float(drain_params.get('left_slope', 0.0))
+            slope_right = float(drain_params.get('right_slope', 0.0))
+            base_w_left = float(drain_params.get('left_base_w', 1.2))
+            base_w_right = float(drain_params.get('right_base_w', 1.2))
             if excav_left <= 0.0 and excav_right <= 0.0:
                 drain_side, drainage_top_w = self._get_drainage_side_and_top_width()
                 if not drainage_top_w:
@@ -21808,7 +21959,7 @@ class PointCloudViewer(ApplicationUI):
                     drainage_top_w = float(material_config.get('drainage_excavation_width_m', 0.0) or 0.0)
                 excav_left = drainage_top_w if (drain_side and 'left' in str(drain_side).lower()) else 0.0
                 excav_right = drainage_top_w if (drain_side and 'right' in str(drain_side).lower()) else 0.0
-            # ===== VEDANT CHANGE remove_material_inside_drainage_volume END | 19-10-2026 =====
+            # ===== VEDANT CHANGE fill_material_under_and_outside_drainage END | 31-10-2026 12:12 =====
 
             pts_3d = vtk.vtkPoints()
             for i in range(len(center_points_3d)):
@@ -21920,24 +22071,18 @@ class PointCloudViewer(ApplicationUI):
                         right_run = 0.0 if right_angle >= 89.999 else layer_drop / max(math.tan(math.radians(max(right_angle, 0.1))), 1e-9)
                         right_bottom_distance = min(right_top_distance + right_run, outer_limit)
 
-                # ===== VEDANT CHANGE remove_material_inside_drainage_volume START | 19-10-2026 =====
-                # Form each material within proper width range and ensure drainage excavation area remains empty
+                # ===== VEDANT CHANGE fill_material_under_and_outside_drainage START | 31-10-2026 12:12 =====
+                # For below-ground layers, fill across full formation width without cutting off at road edge
+                # ===== VEDANT CHANGE no_material_on_chute_drain START | 31-10-2026 16:10 =====
+                # On drainage side, terminate carriageway strictly at road edge so it never covers drainage excavation or chute flumes
                 if is_below_ground:
                     polygon_half_width = max(float(width_m) / 2.0, 0.1) if width_m > 0 else max(w_cons / 2.0, 0.1)
-                    if excav_left > 0.0:
-                        left_top_distance = w_road / 2.0
-                        left_bottom_distance = w_road / 2.0
-                    else:
-                        left_top_distance = polygon_half_width
-                        left_bottom_distance = polygon_half_width
-
-                    if excav_right > 0.0:
-                        right_top_distance = w_road / 2.0
-                        right_bottom_distance = w_road / 2.0
-                    else:
-                        right_top_distance = polygon_half_width
-                        right_bottom_distance = polygon_half_width
-                # ===== VEDANT CHANGE remove_material_inside_drainage_volume END | 19-10-2026 =====
+                    left_top_distance = (w_road / 2.0) if excav_left > 0.0 else polygon_half_width
+                    left_bottom_distance = (w_road / 2.0) if excav_left > 0.0 else polygon_half_width
+                    right_top_distance = (w_road / 2.0) if excav_right > 0.0 else polygon_half_width
+                    right_bottom_distance = (w_road / 2.0) if excav_right > 0.0 else polygon_half_width
+                # ===== VEDANT CHANGE no_material_on_chute_drain END | 31-10-2026 16:10 =====
+                # ===== VEDANT CHANGE fill_material_under_and_outside_drainage END | 31-10-2026 12:12 =====
                 else:
                     # ===== VEDANT CHANGE live_surface_road_edge_angle START | 27-09-2026 =====
                     # Recalculate the above-ground slope from the current Surface and Road Surface outer edges.
@@ -21961,13 +22106,26 @@ class PointCloudViewer(ApplicationUI):
                     except Exception:
                         right_angle_value = left_angle_value
 
-                    # ===== VEDANT CHANGE live_surface_road_edge_angle START | 27-09-2026 =====
-                    # Preserve user-edited sides; otherwise use the freshly measured outer-edge angle.
-                    if envelope_available and (saved_calculated_angle is None or abs(left_angle_value - saved_calculated_angle) <= 0.05):
-                        left_angle_value = live_edge_angle
-                    if envelope_available and (saved_calculated_angle is None or abs(right_angle_value - saved_calculated_angle) <= 0.05):
-                        right_angle_value = live_edge_angle
-                    # ===== VEDANT CHANGE live_surface_road_edge_angle END | 27-09-2026 =====
+                    # ===== VEDANT CHANGE excavation_top_to_surface_embankment_angle START | 31-10-2026 12:50 =====
+                    # Preserve user-edited sides; otherwise use freshly calculated outer-edge angle from excavation top last edge to surface last edge
+                    if envelope_available:
+                        if excav_left > 0.0:
+                            left_edge_run = max(0.01, (w_surface / 2.0) - ((w_road / 2.0) + excav_left))
+                            left_angle_calc = 90.0 if left_edge_run <= 1e-6 else math.degrees(math.atan2(live_edge_drop, left_edge_run))
+                        else:
+                            left_angle_calc = live_edge_angle
+
+                        if excav_right > 0.0:
+                            right_edge_run = max(0.01, (w_surface / 2.0) - ((w_road / 2.0) + excav_right))
+                            right_angle_calc = 90.0 if right_edge_run <= 1e-6 else math.degrees(math.atan2(live_edge_drop, right_edge_run))
+                        else:
+                            right_angle_calc = live_edge_angle
+
+                        if saved_calculated_angle is None or abs(left_angle_value - saved_calculated_angle) <= 0.05:
+                            left_angle_value = left_angle_calc
+                        if saved_calculated_angle is None or abs(right_angle_value - saved_calculated_angle) <= 0.05:
+                            right_angle_value = right_angle_calc
+                    # ===== VEDANT CHANGE excavation_top_to_surface_embankment_angle END | 31-10-2026 12:50 =====
 
                     # ===== VEDANT CHANGE embankment_slope_creation_fix START | 17-10-2026 =====
                     # Compute single embankment slope from road surface last edge to surface last edge
@@ -21979,7 +22137,9 @@ class PointCloudViewer(ApplicationUI):
                     run_normal = max(0.01, abs(w_surface - w_road) / 2.0)
                     tan_normal = max(total_drop / run_normal, 1e-4)
 
-                    # Left side
+                    # ===== VEDANT CHANGE fill_material_under_and_outside_drainage START | 31-10-2026 12:12 =====
+                    # ===== VEDANT CHANGE no_material_inside_drainage_excavation START | 31-10-2026 15:45 =====
+                    # Carriageway material terminates strictly at road edge so trench interior stays 100% empty
                     if excav_left > 0.0:
                         left_top_distance = w_road / 2.0
                         left_bottom_distance = w_road / 2.0
@@ -21994,7 +22154,8 @@ class PointCloudViewer(ApplicationUI):
                     else:
                         right_top_distance = min(w_road / 2.0 + drop_top / tan_normal, w_surface / 2.0)
                         right_bottom_distance = min(w_road / 2.0 + drop_bot / tan_normal, w_surface / 2.0)
-                    # ===== VEDANT CHANGE embankment_slope_creation_fix END | 17-10-2026 =====
+                    # ===== VEDANT CHANGE no_material_inside_drainage_excavation END | 31-10-2026 15:45 =====
+                    # ===== VEDANT CHANGE fill_material_under_and_outside_drainage END | 31-10-2026 12:12 =====
 
                 n_left_bottom = normals_3d[i] * left_bottom_distance
                 n_right_bottom = normals_3d[i] * right_bottom_distance
@@ -22036,9 +22197,13 @@ class PointCloudViewer(ApplicationUI):
             mat_append = vtk.vtkAppendPolyData()
             mat_append.AddInputData(poly_data)
 
-            # Generate outer embankment slope outside drainage trench so trench interior stays 100% empty
-            # ===== VEDANT CHANGE remove_material_inside_drainage_volume START | 19-10-2026 =====
-            # Generate outer embankment slope / fill and under-trench filling, leaving drainage trench cut 100% empty
+            # ===== VEDANT CHANGE fill_material_under_and_outside_drainage START | 31-10-2026 12:12 =====
+            # Fill material properly under drainage trench bed and on outer slope without entering excavation trench
+            max_outer_limit = w_surface / 2.0
+            if is_below_ground:
+                polygon_half_width = max(float(width_m) / 2.0, 0.1) if width_m > 0 else max(w_cons / 2.0, 0.1)
+                max_outer_limit = min(max_outer_limit, polygon_half_width)
+
             active_drain_sides = []
             if excav_right > 0.0:
                 active_drain_sides.append(('right', excav_right, drain_depth_right))
@@ -22046,15 +22211,25 @@ class PointCloudViewer(ApplicationUI):
                 active_drain_sides.append(('left', excav_left, drain_depth_left))
 
             for side_name, side_excav_w, side_drain_d in active_drain_sides:
+                side_slope = slope_left if side_name == 'left' else slope_right
+                side_base_w = base_w_left if side_name == 'left' else base_w_right
+                d_road_edge = w_road / 2.0
+                # ===== VEDANT CHANGE keep_material_strictly_outside_drainage_and_merge_rebars START | 31-10-2026 15:24 =====
+                # Define exact trench boundaries: trench spans from d_road_edge to d_excav_top_last
+                d_in_bed = min(max_outer_limit, d_road_edge + side_slope * side_drain_d)
+                d_excav_top_last = min(max_outer_limit, d_road_edge + side_excav_w)
+                d_out_bed = min(max_outer_limit, d_excav_top_last - side_slope * side_drain_d) if side_slope > 0 else min(max_outer_limit, d_excav_top_last)
+                has_outer_slope = (d_excav_top_last < max_outer_limit - 0.05)
+                # ===== VEDANT CHANGE keep_material_strictly_outside_drainage_and_merge_rebars END | 31-10-2026 15:24 =====
+
                 out_pts = vtk.vtkPoints()
                 out_cells = vtk.vtkCellArray()
                 under_pts = vtk.vtkPoints()
                 under_cells = vtk.vtkCellArray()
                 has_under_filling = False
+                has_outer_filling = False
                 sign = 1.0 if side_name == 'left' else -1.0
 
-                # ===== VEDANT CHANGE no_material_inside_chute_drain START | 19-10-2026 =====
-                # Exclude chute drain flume intervals from embankment slope material so trench flume stays 100% empty
                 chute_intervals = [it for it in self._get_chute_drain_intervals() if it[2] == side_name]
                 if chute_intervals:
                     side_ch_set = set(np.round(x_dense, 4))
@@ -22068,6 +22243,7 @@ class PointCloudViewer(ApplicationUI):
                     x_dense_side = x_dense
 
                 under_thickness = []
+                out_widths = []
                 for i in range(len(x_dense_side)):
                     ch_i = x_dense_side[i]
                     c = np.array([
@@ -22089,95 +22265,88 @@ class PointCloudViewer(ApplicationUI):
                     z_rd = float(np.interp(ch_i, road_path['chainage'], road_path['z'])) if road_path and len(road_path['chainage']) > 0 else c[2]
                     z_sf = float(np.interp(ch_i, surface_path['chainage'], surface_path['z'])) if surface_path and len(surface_path['chainage']) > 0 else z_rd
                     tot_d = max(0.001, abs(z_rd - z_sf))
+                    # ===== VEDANT CHANGE fix_material_filling_undefined_dtp_and_prevent_camera_sideframe_jump START | 31-10-2026 14:15 =====
+                    # Define vertical drops from road surface to layer top and bottom for embankment slope
                     d_tp = max(0.0, z_rd - top_z)
                     d_bt = max(0.0, z_rd - bot_z)
+                    under_thickness.append(0.0)
+                    if has_outer_slope:
+                        d_excav_top_last = min(max_outer_limit, d_road_edge + side_excav_w)
+                        run_emb = max(0.01, max_outer_limit - d_excav_top_last)
+                        drop_emb = max(0.001, tot_d)
+                        tan_emb = max(drop_emb / run_emb, 1e-4)
 
-                    # ===== VEDANT CHANGE dynamic_drainage_slope_and_material START | 21-10-2026 =====
-                    # Get exact 3D drainage trench bottom at this specific chainage ch_i
-                    z_drain_bot = self._get_drainage_trench_bottom_at(side_name, ch_i, default_bot_z=z_rd - side_drain_d)
-                    # Strictly cap under-filling at the trench bottom so material NEVER enters excavation trench
-                    z_under_top = min(top_z, z_drain_bot)
-                    z_under_bot = min(bot_z, z_drain_bot)
-                    under_th = max(0.0, z_under_top - z_under_bot)
-                    under_thickness.append(under_th)
-                    if under_th > 0.005:
-                        has_under_filling = True
-                    # ===== VEDANT CHANGE dynamic_drainage_slope_and_material END | 21-10-2026 =====
+                        d_emb_top = min(max_outer_limit, d_excav_top_last + d_tp / tan_emb)
+                        d_emb_bot = min(max_outer_limit, d_excav_top_last + d_bt / tan_emb)
 
-                    d_in_base = (w_road / 2.0) + side_excav_w
-                    if is_below_ground:
-                        polygon_half_width = max(float(width_m) / 2.0, 0.1) if width_m > 0 else max(w_cons / 2.0, 0.1)
-                        d_top_edge = polygon_half_width
-                        d_bot_edge = polygon_half_width
-                    else:
-                        r_drain = max(0.01, (w_surface / 2.0) - d_in_base)
-                        if r_drain <= 0.05:
-                            r_drain = max(0.60, run_normal)
-                        tan_d = max(tot_d / r_drain, 1e-4)
-                        d_top_edge = d_in_base + d_tp / tan_d
-                        d_bot_edge = d_in_base + d_bt / tan_d
+                        d_outer_wall_top = d_excav_top_last
+                        d_outer_wall_bot = d_excav_top_last
 
-                    out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_in_base,  c[1] + sign * norm[1] * d_in_base,  top_z)   # 0: inner top
-                    out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_top_edge, c[1] + sign * norm[1] * d_top_edge, top_z)   # 1: outer top
-                    out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_in_base,  c[1] + sign * norm[1] * d_in_base,  bot_z)   # 2: inner bot
-                    out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_bot_edge, c[1] + sign * norm[1] * d_bot_edge, bot_z)   # 3: outer bot
+                        out_w_top = max(0.0, d_emb_top - d_outer_wall_top)
+                        out_w_bot = max(0.0, d_emb_bot - d_outer_wall_bot)
+                        out_widths.append(max(out_w_top, out_w_bot))
+                        if (out_w_top > 0.02 or out_w_bot > 0.02) and (top_z - bot_z > 0.005):
+                            has_outer_filling = True
 
-                    # ===== VEDANT CHANGE dynamic_drainage_slope_and_material START | 21-10-2026 =====
-                    # Solid filling in empty space directly beneath drainage trench (only below trench bottom)
-                    d_road_edge = w_road / 2.0
-                    under_pts.InsertNextPoint(c[0] + sign * norm[0] * d_road_edge, c[1] + sign * norm[1] * d_road_edge, z_under_top)  # 0: inner top
-                    under_pts.InsertNextPoint(c[0] + sign * norm[0] * d_in_base,   c[1] + sign * norm[1] * d_in_base,   z_under_top)  # 1: outer top
-                    under_pts.InsertNextPoint(c[0] + sign * norm[0] * d_road_edge, c[1] + sign * norm[1] * d_road_edge, z_under_bot)  # 2: inner bot
-                    under_pts.InsertNextPoint(c[0] + sign * norm[0] * d_in_base,   c[1] + sign * norm[1] * d_in_base,   z_under_bot)  # 3: outer bot
-                    # ===== VEDANT CHANGE dynamic_drainage_slope_and_material END | 21-10-2026 =====
+                        out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_outer_wall_top, c[1] + sign * norm[1] * d_outer_wall_top, top_z)  # 0: inner top
+                        out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_emb_top,        c[1] + sign * norm[1] * d_emb_top,        top_z)  # 1: outer top (sloped embankment)
+                        out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_outer_wall_bot, c[1] + sign * norm[1] * d_outer_wall_bot, bot_z)  # 2: inner bot
+                        out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_emb_bot,        c[1] + sign * norm[1] * d_emb_bot,        bot_z)  # 3: outer bot (sloped embankment)
+                    # ===== VEDANT CHANGE excavation_top_to_surface_embankment_angle END | 31-10-2026 12:50 =====
 
                 n_out = len(x_dense_side)
-                out_run_active = False
-                for i in range(n_out - 1):
-                    ch_mid = (x_dense_side[i] + x_dense_side[i+1]) / 2.0
-                    is_chute = any(s_a <= ch_mid <= s_b for s_a, s_b, _ in chute_intervals)
 
-                    if is_chute:
-                        if out_run_active:
+                # Connect outer slope cells
+                if has_outer_slope and has_outer_filling and out_pts.GetNumberOfPoints() > 0:
+                    out_run_active = False
+                    for i in range(n_out - 1):
+                        ch_mid = (x_dense_side[i] + x_dense_side[i+1]) / 2.0
+                        # ===== VEDANT CHANGE no_material_on_chute_drain START | 31-10-2026 16:10 =====
+                        # Exclude any quad segment overlapping chute corridor to keep chute drain 100% clean
+                        is_chute = any(not (x_dense_side[i+1] <= s_a or x_dense_side[i] >= s_b) for s_a, s_b, _ in chute_intervals)
+                        # ===== VEDANT CHANGE no_material_on_chute_drain END | 31-10-2026 16:10 =====
+                        has_w = (out_widths[i] > 0.02 or out_widths[i+1] > 0.02)
+
+                        if is_chute or not has_w:
+                            if out_run_active:
+                                q = vtk.vtkQuad()
+                                b = i * 4
+                                for idx, pid in enumerate([b+0, b+1, b+3, b+2]):
+                                    q.GetPointIds().SetId(idx, pid)
+                                out_cells.InsertNextCell(q)
+                                out_run_active = False
+                            continue
+
+                        if not out_run_active:
                             q = vtk.vtkQuad()
                             b = i * 4
-                            for idx, pid in enumerate([b+0, b+1, b+3, b+2]):
+                            for idx, pid in enumerate([b+0, b+2, b+3, b+1]):
                                 q.GetPointIds().SetId(idx, pid)
                             out_cells.InsertNextCell(q)
-                            out_run_active = False
-                        continue
+                            out_run_active = True
 
-                    if not out_run_active:
-                        q = vtk.vtkQuad()
                         b = i * 4
-                        for idx, pid in enumerate([b+0, b+2, b+3, b+1]):
-                            q.GetPointIds().SetId(idx, pid)
-                        out_cells.InsertNextCell(q)
-                        out_run_active = True
+                        for qid in [[b, b+1, b+5, b+4], [b+2, b+6, b+7, b+3],
+                                    [b, b+4, b+6, b+2], [b+1, b+3, b+7, b+5]]:
+                            q = vtk.vtkQuad()
+                            for idx, pid in enumerate(qid):
+                                q.GetPointIds().SetId(idx, pid)
+                            out_cells.InsertNextCell(q)
 
-                    b = i * 4
-                    for qid in [[b, b+1, b+5, b+4], [b+2, b+6, b+7, b+3],
-                                [b, b+4, b+6, b+2], [b+1, b+3, b+7, b+5]]:
+                    if out_run_active:
                         q = vtk.vtkQuad()
-                        for idx, pid in enumerate(qid):
+                        last = (n_out - 1) * 4
+                        for idx, pid in enumerate([last, last+1, last+3, last+2]):
                             q.GetPointIds().SetId(idx, pid)
                         out_cells.InsertNextCell(q)
 
-                if out_run_active:
-                    q = vtk.vtkQuad()
-                    last = (n_out - 1) * 4
-                    for idx, pid in enumerate([last, last+1, last+3, last+2]):
-                        q.GetPointIds().SetId(idx, pid)
-                    out_cells.InsertNextCell(q)
+                    out_pd = vtk.vtkPolyData()
+                    out_pd.SetPoints(out_pts)
+                    out_pd.SetPolys(out_cells)
+                    mat_append.AddInputData(out_pd)
 
-                out_pd = vtk.vtkPolyData()
-                out_pd.SetPoints(out_pts)
-                out_pd.SetPolys(out_cells)
-                mat_append.AddInputData(out_pd)
-
-                # ===== VEDANT CHANGE dynamic_drainage_slope_and_material START | 21-10-2026 =====
-                # Generate under-trench solid fill mesh strictly below the excavation trench bottom
-                if has_under_filling:
+                # Connect under-trench cells (solid filling below excavation trench bed)
+                if has_under_filling and under_pts.GetNumberOfPoints() > 0:
                     under_run_active = False
                     for i in range(n_out - 1):
                         ch_mid = (x_dense_side[i] + x_dense_side[i+1]) / 2.0
@@ -22216,9 +22385,7 @@ class PointCloudViewer(ApplicationUI):
                     under_pd.SetPoints(under_pts)
                     under_pd.SetPolys(under_cells)
                     mat_append.AddInputData(under_pd)
-                # ===== VEDANT CHANGE dynamic_drainage_slope_and_material END | 21-10-2026 =====
-                # ===== VEDANT CHANGE no_material_inside_chute_drain END | 19-10-2026 =====
-            # ===== VEDANT CHANGE remove_material_inside_drainage_volume END | 19-10-2026 =====
+            # ===== VEDANT CHANGE fill_material_under_and_outside_drainage END | 31-10-2026 12:12 =====
 
             mat_append.Update()
 
@@ -48262,18 +48429,16 @@ class PointCloudViewer(ApplicationUI):
             canal_half_w = (toe_base_w / 2.0 + toe_depth_h * 0.30 + 0.15 + toe_lining)
 
             abs_shoulder_outer = abs(offset_shoulder) + side_half_w
-            # ===== VEDANT CHANGE chute_and_toe_seamless_connection START | 18-10-2026 =====
-            # Connect toe drain to surface last edge
+            # ===== VEDANT CHANGE align_open_toe_drain_to_surface_width START | 31-10-2026 10:40 =====
+            # Connect toe drain flush with surface width last edge without overlapping on surface
             w_surface = float(getattr(self, 'baseline_widths', {}).get('surface', 0.0) or 0.0)
             if w_surface <= 0.0:
                 w_surface = float((drainage_data.get('embankment_details') or {}).get('surface_width_m', 0.0) or 0.0)
             if w_surface <= 0.0:
                 w_surface = float(getattr(self, 'baseline_widths', {}).get('construction', 0.0) or 0.0)
-            if w_surface > 0.0 and (w_surface / 2.0) > abs_shoulder_outer:
-                h_run = max(h_run, (w_surface / 2.0) - abs_shoulder_outer)
-            abs_emb_toe = abs_shoulder_outer + h_run
+            abs_emb_toe = max(abs_shoulder_outer + h_run, (w_surface / 2.0) if w_surface > 0.0 else (abs_shoulder_outer + h_run))
             offset_toe_channel = sign * (abs_emb_toe + canal_half_w)
-            # ===== VEDANT CHANGE chute_and_toe_seamless_connection END | 18-10-2026 =====
+            # ===== VEDANT CHANGE align_open_toe_drain_to_surface_width END | 31-10-2026 10:40 =====
 
             total_span = side_end_ch - start_ch_rel
             spacing_interval = float(chute_cfg.get('spacing_interval_m', 30.0) or 30.0)
@@ -48516,13 +48681,18 @@ class PointCloudViewer(ApplicationUI):
 
         emb_net = drainage_data.get('embankment_drain_network') or (drainage_data.get('open_drainage_configuration') or {}).get('embankment_drain_network') or {}
         sel_comp = drainage_data.get('selected_components') or {}
+        # ===== VEDANT CHANGE optimize_drainage_loading_smoothness START | 31-10-2026 14:55 =====
+        # Ensure embankment chute and toe drains load when enabled or when toe/chute configs exist
         has_emb = bool(
             emb_net.get('enabled') or
             sel_comp.get('embankment_network') or
             sel_comp.get('embankment') or
             drainage_data.get('embankment_details', {}).get('enabled') or
-            (drainage_data.get('open_drainage_configuration') or {}).get('has_embankment')
+            (drainage_data.get('open_drainage_configuration') or {}).get('has_embankment') or
+            bool(emb_net.get('toe_drain')) or
+            bool(emb_net.get('chute_drain'))
         )
+        # ===== VEDANT CHANGE optimize_drainage_loading_smoothness END | 31-10-2026 14:55 =====
         if not has_emb:
             return
 
@@ -48632,8 +48802,14 @@ class PointCloudViewer(ApplicationUI):
 
         d_shoulder_base = road_outer_edge + margin_w + exc_base_w
 
-        # Resolve surface last edge
+        # ===== VEDANT CHANGE align_toe_drain_to_surface_width START | 31-10-2026 10:40 =====
+        # Connect toe drain top width flush with surface last edge without overlapping on the surface
         w_surface = float(getattr(self, 'baseline_widths', {}).get('surface', 0.0) or 0.0)
+        if w_surface <= 0.0 and surf_chs:
+            if s_data and 'polylines' in s_data:
+                for poly in s_data.get('polylines', []):
+                    for pt in poly.get('points', []):
+                        w_surface = max(w_surface, float(pt.get('width_m', 0.0) or 0.0))
         if w_surface <= 0.0:
             w_surface = float((drainage_data.get('embankment_details') or {}).get('surface_width_m', 0.0) or 0.0)
         if w_surface <= 0.0:
@@ -48641,13 +48817,10 @@ class PointCloudViewer(ApplicationUI):
         if w_surface <= 0.0:
             w_surface = float((drainage_data.get('open_drainage_configuration') or {}).get('surface_width_m', 0.0) or 0.0)
 
-        if w_surface > 0.0 and (w_surface / 2.0) > d_shoulder_base:
-            d_surface_last_edge = w_surface / 2.0
-        else:
-            d_surface_last_edge = d_shoulder_base + h_run
-
-        dist_to_surface_last_edge = max(half_base_w + 0.60, (d_surface_last_edge - d_shoulder_base) + half_base_w)
-        # ===== VEDANT CHANGE restore_chute_and_toe_seamless_connection END | 30-10-2026 16:55 =====
+        d_surface_last_edge = max(d_shoulder_base + h_run, (w_surface / 2.0) if w_surface > 0.0 else (d_shoulder_base + h_run))
+        d_c_center = road_outer_edge + margin_w + half_base_w
+        dist_to_surface_last_edge = max(half_base_w + 0.60, d_surface_last_edge - d_c_center)
+        # ===== VEDANT CHANGE align_toe_drain_to_surface_width END | 31-10-2026 10:40 =====
 
         chute_base_w = float(chute_cfg.get('channel_width_m') or 0.50)
         chute_depth_h = float(chute_cfg.get('depth_m') or 0.40)
@@ -48909,10 +49082,11 @@ class PointCloudViewer(ApplicationUI):
         toe_len = float(toe_cfg.get('length_m') or total_span)
         toe_end_ch = min(end_ch_rel, start_ch_rel + toe_len)
 
-        # ===== VEDANT CHANGE chute_and_toe_seamless_connection START | 18-10-2026 =====
-        # Lateral distance to toe drain centerline (placed at surface last edge)
-        offset_toe_drain = sign * (dist_to_surface_last_edge + total_half_w)
-        # ===== VEDANT CHANGE chute_and_toe_seamless_connection END | 18-10-2026 =====
+        # ===== VEDANT CHANGE align_toe_drain_to_surface_width START | 31-10-2026 10:40 =====
+        # Lateral distance to toe drain centerline (placed flush with surface last edge without overlap)
+        toe_exc_top_margin = 0.08
+        offset_toe_drain = sign * (dist_to_surface_last_edge + total_half_w + toe_exc_top_margin)
+        # ===== VEDANT CHANGE align_toe_drain_to_surface_width END | 31-10-2026 10:40 =====
 
         step_toe_m = 0.80
         n_toe_samples = max(2, int((toe_end_ch - start_ch_rel) / step_toe_m) + 1)
@@ -48971,11 +49145,11 @@ class PointCloudViewer(ApplicationUI):
             u_out = sign * pk_v
             t_dir = dk_v
 
-            # ===== VEDANT CHANGE restore_chute_and_toe_seamless_connection START | 30-10-2026 16:55 =====
-            # Center longitudinal toe drain canal flush with surface last edge
-            p_toe_c = c_ctr + u_out * (dist_to_surface_last_edge + total_half_w)
+            # ===== VEDANT CHANGE align_toe_drain_to_surface_width START | 31-10-2026 10:40 =====
+            # Center longitudinal toe drain canal flush with surface last edge without surface overlap
+            p_toe_c = c_ctr + u_out * (dist_to_surface_last_edge + total_half_w + toe_exc_top_margin)
             z_ground = get_surface_z_at(ch_t, surf_z - v_drop)
-            # ===== VEDANT CHANGE restore_chute_and_toe_seamless_connection END | 30-10-2026 16:55 =====
+            # ===== VEDANT CHANGE align_toe_drain_to_surface_width END | 31-10-2026 10:40 =====
 
             # Apply longitudinal bed slope relative to local ground level so canal never shrinks or pinches
             if custom_bed_slope_active and slope_pct > 0.0:
@@ -49166,11 +49340,11 @@ class PointCloudViewer(ApplicationUI):
 
             for idx_p, ch_p in enumerate(p_sub_samples):
                 c_p, pk_p, dk_p, surf_z_p = get_road_frame_at(ch_p)
-                # ===== VEDANT CHANGE restore_chute_and_toe_seamless_connection START | 30-10-2026 16:55 =====
-                # Modular toe drain pipe piece axis aligned with surface last edge
-                p_c_p = c_p + (sign * pk_p) * (dist_to_surface_last_edge + total_half_w)
+                # ===== VEDANT CHANGE align_toe_drain_to_surface_width START | 31-10-2026 10:40 =====
+                # Modular toe drain pipe piece axis aligned with surface last edge without surface overlap
+                p_c_p = c_p + (sign * pk_p) * (dist_to_surface_last_edge + total_half_w + toe_exc_top_margin)
                 z_g = get_surface_z_at(ch_p, surf_z_p - v_drop)
-                # ===== VEDANT CHANGE restore_chute_and_toe_seamless_connection END | 30-10-2026 16:55 =====
+                # ===== VEDANT CHANGE align_toe_drain_to_surface_width END | 31-10-2026 10:40 =====
                 if custom_bed_slope_active and slope_pct > 0.0:
                     if 'end' in ref_type:
                         s_fall = max(0.0, (ref_origin_ch - ch_p) * (slope_pct / 100.0))
@@ -49658,24 +49832,28 @@ class PointCloudViewer(ApplicationUI):
             # Incorporate excavation slope width into drainage offset so that the excavation bed,
             # bedding layer, pipe, and manholes all share the exact same aligned centerline,
             # while the excavation inner top edge meets the road surface last edge flush
+            # ===== VEDANT CHANGE shoulder_excavation_type_offset START | 31-10-2026 10:00 =====
+            # Incorporate shoulder drain open cut or trapezoidal excavation slope into road edge offset
             exc_details = drainage_data.get('excavation_details') or {}
-            exc_type_str = str(exc_details.get('excavation_type', '')).lower()
-            is_sloped_trench = "trench excavation" in exc_type_str or "batter" in exc_type_str
-            is_channel_exc = "channel" in exc_type_str
-            exc_base_w = float(exc_details.get('base_width_m') or bd_m)
+            emb_net = drainage_data.get('embankment_drain_network') or (drainage_data.get('open_drainage_configuration') or {}).get('embankment_drain_network') or {}
+            sh_cfg = emb_net.get('shoulder_drain') or {}
+            exc_type_str = str(sh_cfg.get('excavation_type') or exc_details.get('excavation_type', '')).lower()
+            is_sloped_trench = "trench excavation" in exc_type_str or "batter" in exc_type_str or "sloped" in exc_type_str or "open cut" in exc_type_str
+            is_channel_exc = "channel" in exc_type_str or "trapezoidal" in exc_type_str
+            exc_base_w = float(sh_cfg.get('base_width_m') or exc_details.get('base_width_m') or bd_m)
             half_base_w = exc_base_w / 2.0
 
             if is_sloped_trench:
-                z_slope = float(exc_details.get('trench_side_slope_ratio') or 1.0)
+                z_slope = float(sh_cfg.get('side_slope') or exc_details.get('trench_side_slope_ratio') or 0.50)
                 margin_w = z_slope * hd_m
             elif is_channel_exc:
-                z_slope = float(exc_details.get('channel_side_slope_z') or 1.5)
+                z_slope = float(sh_cfg.get('side_slope') or exc_details.get('channel_side_slope_z') or 1.0)
                 margin_w = z_slope * hd_m
             else:
                 margin_w = 0.30  # Safety clearance beyond road outer edge for vertical box trench
 
             offset = sign * (road_outer_edge + margin_w + half_base_w)
-            # ===== VEDANT CHANGE excavation_top_edge_attach_road_surface END | 16-10-2026 =====
+            # ===== VEDANT CHANGE shoulder_excavation_type_offset END | 31-10-2026 10:00 =====
 
         # ===== VEDANT CHANGE drain_cap_surface_asset_height START | 02-10-2026 =====
         # If no asset added on road surface, get drain cap height base on road surface (extra_h = 0.0).
@@ -50802,8 +50980,8 @@ class PointCloudViewer(ApplicationUI):
             h_k = max(0.40, z_top - z_bot)
             pk = perps[k]
 
-            # For sloped and trapezoidal channel excavations, attach the road-side wall (both top and bottom)
-            # flush with the road outer edge so no empty wedge/gap exists between road boundary and excavation trench
+            # ===== VEDANT CHANGE shoulder_trapezoidal_and_open_cut_actor START | 31-10-2026 10:00 =====
+            # Build proper trapezoidal or open cut sloped excavation actor instead of vertical trench box
             if is_sloped_trench or is_channel_exc:
                 if is_sloped_trench:
                     z_slope = float(sh_cfg.get('side_slope') or exc_details.get('trench_side_slope_ratio') or 0.50)
@@ -50813,19 +50991,19 @@ class PointCloudViewer(ApplicationUI):
                     berm = float(exc_details.get('channel_berm_width_m') or 0.50)
 
                 top_w_outer = half_base_w + z_slope * h_k + berm
-                # Inner edge attaches directly and vertically flush with road outer edge
-                top_w_inner = max(half_base_w, abs(offset) - road_outer_edge)
-                bot_w_inner = top_w_inner
+                top_w_inner = half_base_w + z_slope * h_k
+                bot_w_inner = half_base_w
+                bot_w_outer = half_base_w
 
                 if sign >= 0:
                     top_w_neg = top_w_inner  # -pk is road side (inner)
                     top_w_pos = top_w_outer  # +pk is away side (outer)
                     bot_w_neg = bot_w_inner  # -pk is road side (inner)
-                    bot_w_pos = half_base_w  # +pk is away side (outer)
+                    bot_w_pos = bot_w_outer  # +pk is away side (outer)
                 else:
                     top_w_neg = top_w_outer  # -pk is away side (outer)
                     top_w_pos = top_w_inner  # +pk is road side (inner)
-                    bot_w_neg = half_base_w  # -pk is away side (outer)
+                    bot_w_neg = bot_w_outer  # -pk is away side (outer)
                     bot_w_pos = bot_w_inner  # +pk is road side (inner)
 
                 tr_pts.InsertNextPoint(p_xy[0] - pk[0] * bot_w_neg, p_xy[1] - pk[1] * bot_w_neg, z_bot)
@@ -50849,6 +51027,7 @@ class PointCloudViewer(ApplicationUI):
                 tr_pts.InsertNextPoint(p_xy[0] + pk[0] * w_pos, p_xy[1] + pk[1] * w_pos, z_bot)
                 tr_pts.InsertNextPoint(p_xy[0] + pk[0] * w_pos, p_xy[1] + pk[1] * w_pos, z_top)
                 tr_pts.InsertNextPoint(p_xy[0] - pk[0] * w_neg, p_xy[1] - pk[1] * w_neg, z_top)
+            # ===== VEDANT CHANGE shoulder_trapezoidal_and_open_cut_actor END | 31-10-2026 10:00 =====
         # ===== VEDANT CHANGE shoulder_drain_excavation_type_and_mesh END | 30-10-2026 16:53 =====
 
         # ===== VEDANT CHANGE excavation_types_and_reference_reorder START | 30-10-2026 14:35 =====
@@ -50899,8 +51078,20 @@ class PointCloudViewer(ApplicationUI):
             soil_fill_color = (0.24, 0.16, 0.10)
             trench_actor = make_actor(tr_pd, soil_fill_color, opacity=0.92, ambient=0.25, diffuse=0.75, specular=0.02, spec_power=2.0)
             trench_actor.GetProperty().BackfaceCullingOff()
-            trench_actor._drainage_component_name = "Excavation Trench Cut"
-            trench_actor._drainage_component_details = f"Excavation type: {exc_type_str or 'Standard Trench'}, Base width: {exc_base_w:.2f} m"
+            # ===== VEDANT CHANGE shoulder_excavation_actor_naming START | 31-10-2026 10:00 =====
+            # Assign specific actor component name matching trapezoidal, open cut, or box cut
+            if is_channel_exc:
+                trench_actor._drainage_component_name = "Trapezoidal Channel Excavation Cut"
+            elif is_sloped_trench:
+                trench_actor._drainage_component_name = "Open Cut Sloped Excavation Cut"
+            else:
+                trench_actor._drainage_component_name = "Excavation Trench Cut"
+            trench_actor._drainage_component_details = (
+                f"Excavation type: {exc_type_str or 'Standard Trench'}, Base width: {exc_base_w:.2f} m, Side slope: 1:{z_slope:.1f}"
+                if (is_sloped_trench or is_channel_exc) else
+                f"Excavation type: {exc_type_str or 'Standard Trench'}, Base width: {exc_base_w:.2f} m"
+            )
+            # ===== VEDANT CHANGE shoulder_excavation_actor_naming END | 31-10-2026 10:00 =====
             self.renderer.AddActor(trench_actor)
             current_actors.append(trench_actor)
 
@@ -51027,92 +51218,19 @@ class PointCloudViewer(ApplicationUI):
             unit_wt_wall = (wall_dia_mm ** 2) / 162.28
             unit_wt_bot  = (bot_dia_mm ** 2) / 162.28
 
+            # ===== VEDANT CHANGE optimize_drainage_loading_smoothness START | 31-10-2026 14:55 =====
+            # High-performance 1:1 true scale smooth metallic cylindrical rebar actor for lag-free 3D rendering
             def _build_cylindrical_rebar_actor(poly_lines_pd, radius_val, color_rgb, mark, b_type, dia_val, spacing_val, cut_len_val, u_wt, wt_val, grade_str, name_str, details_str):
-                """Create authentic 1:1 true scale 3D deformed TMT rebar with physical transverse ribs and metallic specular finish."""
-                # Resample polyline with fine resolution and compute dynamic radius scalar for physical IS 1786 TMT ribs
-                pts = poly_lines_pd.GetPoints()
-                lines = poly_lines_pd.GetLines()
-                has_ribs = False
-                ribbed_pd = poly_lines_pd
-
-                if pts and lines and pts.GetNumberOfPoints() >= 2:
-                    rib_h = max(0.0006, min(0.0016, 0.12 * radius_val))
-                    rib_p = max(0.016, min(0.035, 1.8 * (2.0 * radius_val)))
-                    max_pts_per_cell = 180
-
-                    out_pts = vtk.vtkPoints()
-                    out_lines = vtk.vtkCellArray()
-                    scalars = vtk.vtkFloatArray()
-                    scalars.SetName('RibRadius')
-                    scalars.SetNumberOfComponents(1)
-
-                    lines.InitTraversal()
-                    id_list = vtk.vtkIdList()
-                    pt_off = 0
-
-                    while lines.GetNextCell(id_list):
-                        n_ids = id_list.GetNumberOfIds()
-                        if n_ids < 2:
-                            continue
-                        raw_c = [np.array(pts.GetPoint(id_list.GetId(k))) for k in range(n_ids)]
-                        cum_d = [0.0]
-                        for k in range(len(raw_c) - 1):
-                            seg_d = np.linalg.norm(raw_c[k+1] - raw_c[k])
-                            cum_d.append(cum_d[-1] + max(1e-6, seg_d))
-                        tot_l = cum_d[-1]
-                        n_s = min(max_pts_per_cell, max(2, int(tot_l / rib_p) * 2 + 1))
-                        s_arr = np.linspace(0.0, tot_l, n_s)
-
-                        p_line = vtk.vtkPolyLine()
-                        p_line.GetPointIds().SetNumberOfIds(n_s)
-                        seg_i = 0
-                        for i_s, s_v in enumerate(s_arr):
-                            while seg_i < len(cum_d) - 2 and s_v > cum_d[seg_i + 1]:
-                                seg_i += 1
-                            s0 = cum_d[seg_i]
-                            s1 = cum_d[seg_i + 1]
-                            t_seg = (s_v - s0) / max(1e-6, s1 - s0)
-                            p_int = raw_c[seg_i] + t_seg * (raw_c[seg_i + 1] - raw_c[seg_i])
-
-                            # Deformed rebar transverse rib wave function (sharpened periodic crests)
-                            w_val = 0.5 * (1.0 + np.cos(2.0 * np.pi * s_v / rib_p))
-                            r_eff = radius_val + rib_h * (w_val ** 3)
-
-                            out_pts.InsertNextPoint(p_int[0], p_int[1], p_int[2])
-                            scalars.InsertNextValue(r_eff)
-                            p_line.GetPointIds().SetId(i_s, pt_off + i_s)
-
-                        out_lines.InsertNextCell(p_line)
-                        pt_off += n_s
-
-                    ribbed_pd = vtk.vtkPolyData()
-                    ribbed_pd.SetPoints(out_pts)
-                    ribbed_pd.SetLines(out_lines)
-                    ribbed_pd.GetPointData().SetScalars(scalars)
-                    has_ribs = True
-
+                """Create authentic 1:1 true scale 3D metallic cylindrical rebar actor."""
                 t_filter = vtk.vtkTubeFilter()
-                t_filter.SetInputData(ribbed_pd)
-                t_filter.SetNumberOfSides(10)
-                if has_ribs:
-                    t_filter.SetVaryRadiusToVaryRadiusByAbsoluteScalar()
-                else:
-                    t_filter.SetRadius(radius_val)
+                t_filter.SetInputData(poly_lines_pd)
+                t_filter.SetNumberOfSides(8)
+                t_filter.SetRadius(radius_val)
                 t_filter.CappingOn()
                 t_filter.Update()
 
-                n_filter = vtk.vtkPolyDataNormals()
-                n_filter.SetInputConnection(t_filter.GetOutputPort())
-                n_filter.ComputePointNormalsOn()
-                n_filter.ComputeCellNormalsOff()
-                n_filter.SplittingOff()
-                n_filter.ConsistencyOn()
-                n_filter.AutoOrientNormalsOn()
-                n_filter.Update()
-
-                # Authentic forged TMT steel metallic shader properties matching reference photo
                 steel_rgb = color_rgb if color_rgb else COLOR_TMT_STEEL
-                act = make_actor(n_filter.GetOutput(), steel_rgb, opacity=1.0, ambient=0.35, diffuse=0.75, specular=0.90, spec_power=40.0)
+                act = make_actor(t_filter.GetOutput(), steel_rgb, opacity=1.0, ambient=0.35, diffuse=0.75, specular=0.90, spec_power=40.0)
                 act._rebar_functional_color = steel_rgb
                 act._is_drainage_component = True
                 act._is_drainage_actor = True
@@ -51128,10 +51246,14 @@ class PointCloudViewer(ApplicationUI):
                 act._drainage_component_name = name_str
                 act._drainage_component_details = details_str
                 return act
+            # ===== VEDANT CHANGE optimize_drainage_loading_smoothness END | 31-10-2026 14:55 =====
             # ===== VEDANT CHANGE realistic_deformed_tmt_rebar_actor END | 16-10-2026 =====
 
-            # ===== VEDANT CHANGE realistic_vertical_rebar_mesh_and_axis_calculation START | 16-10-2026 =====
-            # Render continuous 3D cylindrical TMT vertical U-stirrups down side walls and invert bed matching excavation profile
+            # ===== VEDANT CHANGE keep_material_strictly_outside_drainage_and_merge_rebars START | 31-10-2026 15:24 =====
+            # Render continuous 3D cylindrical TMT vertical U-stirrups merged into single high-performance actor
+            u_append = vtk.vtkAppendPolyData()
+            total_u_wt = 0.0
+            total_u_cut_len = 0.0
             cur_rb_ch = start_ch_rel + 0.15
             u_count = 0
             while cur_rb_ch <= end_ch_rel - 0.10:
@@ -51195,25 +51317,26 @@ class PointCloudViewer(ApplicationUI):
                     u_cut_len = leg_l + leg_r + w_bed + (2.0 * hook_m)
                     u_wt_kg = u_cut_len * unit_wt_main
 
-                    act_u = _build_cylindrical_rebar_actor(
-                        u_pd, r_bar, COLOR_UBAR_MAIN,
-                        f"VMB-{u_count:02d}", "Vertical Main Stirrup U-Bar",
-                        bar_dia_mm, rebar_spacing_m * 1000.0, u_cut_len, unit_wt_main, u_wt_kg, steel_grade,
-                        f"REBAR VMB-{u_count:02d}: Vertical U-Stirrup (D{bar_dia_mm:.0f})",
-                        f"BBS Mark: VMB-{u_count:02d} | Cut Len: {u_cut_len:.2f}m | Unit Wt: {unit_wt_main:.3f} kg/m | "
-                        f"Bar Wt: {u_wt_kg:.2f} kg | Spacing: {rebar_spacing_m*1000:.0f}mm c/c | Grade: {steel_grade}"
-                    )
-                    self.renderer.AddActor(act_u)
-                    current_actors.append(act_u)
-                    rebar_actors_list.append(act_u)
-                    if u_count % 15 == 0:
-                        try:
-                            from PyQt5.QtWidgets import QApplication
-                            QApplication.processEvents()
-                        except Exception:
-                            pass
+                    u_append.AddInputData(u_pd)
+                    total_u_wt += u_wt_kg
+                    total_u_cut_len += u_cut_len
 
                 cur_rb_ch += rebar_spacing_m
+
+            if u_count > 0 and u_append.GetNumberOfInputConnections(0) > 0:
+                u_append.Update()
+                act_u = _build_cylindrical_rebar_actor(
+                    u_append.GetOutput(), r_bar, COLOR_UBAR_MAIN,
+                    f"VMB-01~{u_count:02d}", "Vertical Main Stirrup U-Bars",
+                    bar_dia_mm, rebar_spacing_m * 1000.0, total_u_cut_len, unit_wt_main, total_u_wt, steel_grade,
+                    f"REBAR VMB: {u_count} Vertical U-Stirrups (D{bar_dia_mm:.0f})",
+                    f"BBS Mark: VMB ({u_count} Bars) | Total Cut Len: {total_u_cut_len:.2f}m | Unit Wt: {unit_wt_main:.3f} kg/m | "
+                    f"Total Wt: {total_u_wt:.2f} kg | Spacing: {rebar_spacing_m*1000:.0f}mm c/c | Grade: {steel_grade}"
+                )
+                self.renderer.AddActor(act_u)
+                current_actors.append(act_u)
+                rebar_actors_list.append(act_u)
+            # ===== VEDANT CHANGE keep_material_strictly_outside_drainage_and_merge_rebars END | 31-10-2026 15:24 =====
 
             # 2. Longitudinal Distribution Rebars (Bottom bed, sloped walls, and top ties)
             distrib_runs = []
@@ -51233,8 +51356,21 @@ class PointCloudViewer(ApplicationUI):
                 distrib_runs = [bed_idx_list]
             # ===== VEDANT CHANGE realistic_vertical_rebar_mesh_and_axis_calculation END | 16-10-2026 =====
 
+            # ===== VEDANT CHANGE keep_material_strictly_outside_drainage_and_merge_rebars START | 31-10-2026 15:24 =====
+            # Group longitudinal distribution bars, wall bars, tie bars, and pipe hoops into merged high-performance actors
+            d_append = vtk.vtkAppendPolyData()
+            total_d_wt = 0.0
+            total_d_cut_len = 0.0
             d_count = 0
+
+            w_append = vtk.vtkAppendPolyData()
+            total_w_wt = 0.0
+            total_w_cut_len = 0.0
             w_count = 0
+
+            t_append = vtk.vtkAppendPolyData()
+            total_t_wt = 0.0
+            total_t_cut_len = 0.0
             t_count = 0
 
             for run_indices in distrib_runs:
@@ -51277,23 +51413,9 @@ class PointCloudViewer(ApplicationUI):
 
                     d_cut = run_len_m + (50.0 * (bot_dia_mm / 1000.0))
                     d_wt_kg = d_cut * unit_wt_bot
-                    d_act = _build_cylindrical_rebar_actor(
-                        d_pd, r_bot, COLOR_BOT_DIST,
-                        f"DB-{d_count:02d}", "Bottom Bed Distribution Rebar",
-                        bot_dia_mm, bot_spacing_m * 1000.0, d_cut, unit_wt_bot, d_wt_kg, steel_grade,
-                        f"REBAR DB-{d_count:02d}: Base Bed Dist Bar (D{bot_dia_mm:.0f})",
-                        f"BBS Mark: DB-{d_count:02d} | Span: {run_len_m:.2f}m | Cut Len: {d_cut:.2f}m | "
-                        f"Unit Wt: {unit_wt_bot:.3f} kg/m | Bar Wt: {d_wt_kg:.2f} kg | Spacing: {bot_spacing_m*1000:.0f}mm c/c"
-                    )
-                    self.renderer.AddActor(d_act)
-                    current_actors.append(d_act)
-                    rebar_actors_list.append(d_act)
-                    if d_count % 8 == 0:
-                        try:
-                            from PyQt5.QtWidgets import QApplication
-                            QApplication.processEvents()
-                        except Exception:
-                            pass
+                    d_append.AddInputData(d_pd)
+                    total_d_wt += d_wt_kg
+                    total_d_cut_len += d_cut
 
                 # B. Sloped side wall horizontal distribution bars: calculate exact count from slant height and wall_spacing_m
                 for wall_side, w_label in [(-1.0, "Left"), (1.0, "Right")]:
@@ -51331,23 +51453,9 @@ class PointCloudViewer(ApplicationUI):
 
                         w_cut = run_len_m + (50.0 * (wall_dia_mm / 1000.0))
                         w_wt_kg = w_cut * unit_wt_wall
-                        w_act = _build_cylindrical_rebar_actor(
-                            w_pd, r_wall, COLOR_WALL_DIST,
-                            f"WB-{w_count:02d}", f"{w_label} Wall Distribution Bar L{h_idx}",
-                            wall_dia_mm, wall_spacing_m * 1000.0, w_cut, unit_wt_wall, w_wt_kg, steel_grade,
-                            f"REBAR WB-{w_count:02d}: {w_label} Wall Dist Bar (D{wall_dia_mm:.0f})",
-                            f"BBS Mark: WB-{w_count:02d} ({w_label} Wall) | Cut Len: {w_cut:.2f}m | "
-                            f"Unit Wt: {unit_wt_wall:.3f} kg/m | Bar Wt: {w_wt_kg:.2f} kg | Spacing: {wall_spacing_m*1000:.0f}mm c/c"
-                        )
-                        self.renderer.AddActor(w_act)
-                        current_actors.append(w_act)
-                        rebar_actors_list.append(w_act)
-                        if w_count % 8 == 0:
-                            try:
-                                from PyQt5.QtWidgets import QApplication
-                                QApplication.processEvents()
-                            except Exception:
-                                pass
+                        w_append.AddInputData(w_pd)
+                        total_w_wt += w_wt_kg
+                        total_w_cut_len += w_cut
 
                 # C. Top Corner Longitudinal Tie Bars: continuous bars tying stirrups into a rigid basket
                 for tie_side, tie_label in [(-1.0, "Left Top Tie"), (1.0, "Right Top Tie")]:
@@ -51374,24 +51482,56 @@ class PointCloudViewer(ApplicationUI):
 
                     t_cut = run_len_m + (50.0 * (wall_dia_mm / 1000.0))
                     t_wt_kg = t_cut * unit_wt_wall
-                    t_act = _build_cylindrical_rebar_actor(
-                        t_pd, r_wall, COLOR_TOP_TIE,
-                        f"TB-{t_count:02d}", f"{tie_label} Bar",
-                        wall_dia_mm, wall_spacing_m * 1000.0, t_cut, unit_wt_wall, t_wt_kg, steel_grade,
-                        f"REBAR TB-{t_count:02d}: {tie_label} (D{wall_dia_mm:.0f})",
-                        f"BBS Mark: TB-{t_count:02d} | Cut Len: {t_cut:.2f}m | Unit Wt: {unit_wt_wall:.3f} kg/m | Grade: {steel_grade}"
-                    )
-                    self.renderer.AddActor(t_act)
-                    current_actors.append(t_act)
-                    rebar_actors_list.append(t_act)
-                    try:
-                        from PyQt5.QtWidgets import QApplication
-                        QApplication.processEvents()
-                    except Exception:
-                        pass
+                    t_append.AddInputData(t_pd)
+                    total_t_wt += t_wt_kg
+                    total_t_cut_len += t_cut
+
+            if d_count > 0 and d_append.GetNumberOfInputConnections(0) > 0:
+                d_append.Update()
+                d_act = _build_cylindrical_rebar_actor(
+                    d_append.GetOutput(), r_bot, COLOR_BOT_DIST,
+                    f"DB-01~{d_count:02d}", "Bottom Bed Distribution Rebars",
+                    bot_dia_mm, bot_spacing_m * 1000.0, total_d_cut_len, unit_wt_bot, total_d_wt, steel_grade,
+                    f"REBAR DB: {d_count} Base Bed Dist Bars (D{bot_dia_mm:.0f})",
+                    f"BBS Mark: DB ({d_count} Bars) | Total Cut Len: {total_d_cut_len:.2f}m | "
+                    f"Unit Wt: {unit_wt_bot:.3f} kg/m | Total Wt: {total_d_wt:.2f} kg | Spacing: {bot_spacing_m*1000:.0f}mm c/c"
+                )
+                self.renderer.AddActor(d_act)
+                current_actors.append(d_act)
+                rebar_actors_list.append(d_act)
+
+            if w_count > 0 and w_append.GetNumberOfInputConnections(0) > 0:
+                w_append.Update()
+                w_act = _build_cylindrical_rebar_actor(
+                    w_append.GetOutput(), r_wall, COLOR_WALL_DIST,
+                    f"WB-01~{w_count:02d}", "Wall Distribution Bars",
+                    wall_dia_mm, wall_spacing_m * 1000.0, total_w_cut_len, unit_wt_wall, total_w_wt, steel_grade,
+                    f"REBAR WB: {w_count} Wall Dist Bars (D{wall_dia_mm:.0f})",
+                    f"BBS Mark: WB ({w_count} Bars) | Total Cut Len: {total_w_cut_len:.2f}m | "
+                    f"Unit Wt: {unit_wt_wall:.3f} kg/m | Total Wt: {total_w_wt:.2f} kg | Spacing: {wall_spacing_m*1000:.0f}mm c/c"
+                )
+                self.renderer.AddActor(w_act)
+                current_actors.append(w_act)
+                rebar_actors_list.append(w_act)
+
+            if t_count > 0 and t_append.GetNumberOfInputConnections(0) > 0:
+                t_append.Update()
+                t_act = _build_cylindrical_rebar_actor(
+                    t_append.GetOutput(), r_wall, COLOR_TOP_TIE,
+                    f"TB-01~{t_count:02d}", "Top Corner Longitudinal Tie Bars",
+                    wall_dia_mm, wall_spacing_m * 1000.0, total_t_cut_len, unit_wt_wall, total_t_wt, steel_grade,
+                    f"REBAR TB: {t_count} Top Tie Bars (D{wall_dia_mm:.0f})",
+                    f"BBS Mark: TB ({t_count} Bars) | Total Cut Len: {total_t_cut_len:.2f}m | Unit Wt: {unit_wt_wall:.3f} kg/m | Grade: {steel_grade}"
+                )
+                self.renderer.AddActor(t_act)
+                current_actors.append(t_act)
+                rebar_actors_list.append(t_act)
 
             # 3. Circular pipe reinforcement cage around pipe barrel (if pipe is present)
             if show_pipe and r_out > 0.05:
+                pb_append = vtk.vtkAppendPolyData()
+                total_pb_wt = 0.0
+                total_pb_len = 0.0
                 n_long_bars = 8
                 r_cage = r_out + 0.03
                 cage_angles = np.linspace(0, 2 * np.pi, n_long_bars, endpoint=False)
@@ -51409,17 +51549,9 @@ class PointCloudViewer(ApplicationUI):
                     b_pd = vtk.vtkPolyData()
                     b_pd.SetPoints(bar_pts)
                     b_pd.SetLines(bar_lines)
-
-                    b_act = _build_cylindrical_rebar_actor(
-                        b_pd, (10.0 / 2.0) / 1000.0, (0.85, 0.52, 0.18),
-                        f"PB-{c_idx:02d}", "Pipe Barrel Longitudinal Rebar",
-                        10.0, 200.0, drainage_len_val, (10.0**2)/162.28, drainage_len_val * (10.0**2)/162.28, steel_grade,
-                        f"REBAR PB-{c_idx:02d}: Pipe Barrel Long Bar (D10)",
-                        f"Circular barrel bar #{c_idx}, Span: {drainage_len_val:.2f}m | Grade: {steel_grade}"
-                    )
-                    self.renderer.AddActor(b_act)
-                    current_actors.append(b_act)
-                    rebar_actors_list.append(b_act)
+                    pb_append.AddInputData(b_pd)
+                    total_pb_len += drainage_len_val
+                    total_pb_wt += drainage_len_val * (10.0**2)/162.28
 
                 hoop_ch = start_ch_rel + 0.20
                 ring_sides = 24
@@ -51447,18 +51579,25 @@ class PointCloudViewer(ApplicationUI):
                     r_pd = vtk.vtkPolyData()
                     r_pd.SetPoints(ring_pts)
                     r_pd.SetLines(ring_lines)
-
-                    r_act = _build_cylindrical_rebar_actor(
-                        r_pd, (8.0 / 2.0) / 1000.0, (0.85, 0.52, 0.18),
-                        f"PH-{ring_idx:02d}", "Pipe Barrel Spiral Rebar Hoop",
-                        8.0, 300.0, 2.0 * np.pi * r_cage, (8.0**2)/162.28, (2.0 * np.pi * r_cage) * (8.0**2)/162.28, steel_grade,
-                        f"REBAR PH-{ring_idx:02d}: Pipe Spiral Hoop (D8)",
-                        f"Circular hoop ring #{ring_idx} at Ch {hoop_ch:.2f}m | Dia: D8 | Grade: {steel_grade}"
-                    )
-                    self.renderer.AddActor(r_act)
-                    current_actors.append(r_act)
-                    rebar_actors_list.append(r_act)
+                    pb_append.AddInputData(r_pd)
+                    hoop_len = 2.0 * np.pi * r_cage
+                    total_pb_len += hoop_len
+                    total_pb_wt += hoop_len * (8.0**2)/162.28
                     hoop_ch += 0.30
+
+                if pb_append.GetNumberOfInputConnections(0) > 0:
+                    pb_append.Update()
+                    pb_act = _build_cylindrical_rebar_actor(
+                        pb_append.GetOutput(), (9.0 / 2.0) / 1000.0, (0.85, 0.52, 0.18),
+                        f"PB (Total: {n_long_bars} bars, {ring_idx} hoops)", "Pipe Barrel Reinforcement Cage",
+                        10.0, 200.0, total_pb_len, (10.0**2)/162.28, total_pb_wt, steel_grade,
+                        f"REBAR PB: Pipe Cage ({n_long_bars} bars + {ring_idx} hoops)",
+                        f"Pipe Barrel Rebar Cage: {n_long_bars} Long Bars + {ring_idx} Spiral Hoops | Grade: {steel_grade}"
+                    )
+                    self.renderer.AddActor(pb_act)
+                    current_actors.append(pb_act)
+                    rebar_actors_list.append(pb_act)
+            # ===== VEDANT CHANGE keep_material_strictly_outside_drainage_and_merge_rebars END | 31-10-2026 15:24 =====
 
         self._drainage_rebar_actors = rebar_actors_list
 
