@@ -1164,7 +1164,12 @@ class PointCloudViewer(ApplicationUI):
             is_pipeline = config.get("is_pipeline", False)
             pipeline_design_layer = config.get("pipeline_design_layer", "None")
             pipeline_material_layer = config.get("pipeline_material_layer", "None")
-            pipeline_pipe_layer = config.get("pipeline_pipe_layer", "None")
+            pipeline_pipe_layer = config.get("pipeline_pipe_layer", "First Pipeline")
+            # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference START | 31-10-2026 16:53 =====
+            selected_baseline_ref = config.get("selected_baseline_reference", "road_surface_baseline")
+            pipeline_relative_pos = config.get("pipeline_relative_position", "Down")
+            pipeline_offset_dist_m = float(config.get("pipeline_offset_distance_m", 1.0))
+            # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:53 =====
             # ===== VEDANT CHANGE pipeline_layer_ui END | 28-10-2026 =====
 
             # Get current point cloud filename (from worksheet config or current state)
@@ -1203,6 +1208,11 @@ class PointCloudViewer(ApplicationUI):
                 full_config["pipeline_design_layer"] = pipeline_design_layer
                 full_config["pipeline_material_layer"] = pipeline_material_layer
                 full_config["pipeline_pipe_layer"] = pipeline_pipe_layer
+                # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference START | 31-10-2026 16:53 =====
+                full_config["selected_baseline_reference"] = selected_baseline_ref
+                full_config["pipeline_relative_position"] = pipeline_relative_pos
+                full_config["pipeline_offset_distance_m"] = pipeline_offset_dist_m
+                # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:53 =====
             # ===== VEDANT CHANGE pipeline_layer_ui END | 28-10-2026 =====
              # ==== Aniket added code for the layer id and worksheet id ==== 23 Sept 2026 ====
             # Inject server IDs
@@ -1232,6 +1242,11 @@ class PointCloudViewer(ApplicationUI):
                         "selected_design_layer": pipeline_design_layer,
                         "selected_material_layer": pipeline_material_layer,
                         "selected_pipe_layer": pipeline_pipe_layer,
+                        # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference START | 31-10-2026 16:53 =====
+                        "selected_baseline_reference": selected_baseline_ref,
+                        "pipeline_relative_position": pipeline_relative_pos,
+                        "pipeline_offset_distance_m": pipeline_offset_dist_m,
+                        # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:53 =====
                         "created_by": getattr(self, 'current_user', 'Unknown'),
                         "created_at": datetime.now().isoformat(),
                         "pipeline_material_config": {}
@@ -23607,8 +23622,34 @@ class PointCloudViewer(ApplicationUI):
                     comp_name = f"Road Plantation ({p_type})"
                     comp_details = "Environmental median greenery & landscaping"
                 elif getattr(picked_actor, '_is_drainage_actor', False) or getattr(picked_actor, '_is_drainage_component', False):
-                    comp_name = "Drainage Culvert Component"
-                    comp_details = "Stormwater management civil asset"
+                    # ===== VEDANT CHANGE drainage_smart_component_fallback START | 02-11-2026 10:40 =====
+                    # Intelligently resolve actual drainage component type from actor attributes, bounds, and data
+                    d_data = getattr(picked_actor, '_drainage_data', {}) or getattr(self, '_last_drainage_data', {})
+                    is_pipe = getattr(picked_actor, '_is_drainage_pipe', False)
+                    is_rebar = getattr(picked_actor, '_is_drainage_rebar', False)
+                    b = picked_actor.GetBounds() if hasattr(picked_actor, 'GetBounds') else (0, 0, 0, 0, 0, 0)
+                    dx = abs(b[1] - b[0])
+                    dy = abs(b[3] - b[2])
+                    dz = abs(b[5] - b[4])
+
+                    if is_pipe:
+                        comp_name = "Drainage Conduit Pipe"
+                        p_mat = str(d_data.get('pipe_material') or (d_data.get('pipeline_material_config') or {}).get('material') or 'RCC NP3').upper()
+                        p_dia = float(d_data.get('pipe_diameter_mm') or (d_data.get('pipeline_material_config') or {}).get('diameter_mm') or 600.0)
+                        comp_details = f"Conduit Pipe (Material: {p_mat}, Diameter: {p_dia:.0f}mm, Span: {max(dx, dy):.2f}m)"
+                    elif is_rebar:
+                        comp_name = "RCC Drainage Reinforcement"
+                        rc = d_data.get('rebar_cage') or (d_data.get('rcc') or {}).get('rebar_cage') or {}
+                        s_grd = rc.get('steel_grade', 'Fe500D TMT')
+                        m_dia = rc.get('main_bar_dia_mm', 12.0)
+                        comp_details = f"Rebar Cage ({s_grd}, Main: Ø{m_dia:.0f}mm, Cover: {rc.get('clear_cover_mm', 40):.0f}mm)"
+                    elif dz < 0.25 and max(dx, dy) > 1.0:
+                        comp_name = "Drainage Foundation PCC Bedding"
+                        comp_details = f"Plain Cement Concrete foundation bedding base (Thickness: {dz*1000:.0f}mm, Span: {max(dx, dy):.2f}m)"
+                    else:
+                        comp_name = "Drainage Network Structural Component"
+                        comp_details = f"Civil drainage infrastructure (Span: {max(dx, dy):.2f}m, Height: {dz:.2f}m)"
+                    # ===== VEDANT CHANGE drainage_smart_component_fallback END | 02-11-2026 10:40 =====
                 else:
                     comp_name = "Roadway Component"
 
@@ -23853,14 +23894,65 @@ class PointCloudViewer(ApplicationUI):
     # ===== VEDANT CHANGE all_assets_treat_like_object END | 19-10-2026 =====
     # ===== VEDANT CHANGE drainage_component_clash_of_clans_selection END | 14-10-2026 =====
 
-    # ===== VEDANT CHANGE hud_card_action_buttons START | 27-10-2026 =====
-    # Lightweight handler for the 4 HUD card dialog-box style action buttons (UI Preview)
+    # ===== VEDANT CHANGE hud_card_action_buttons START | 02-11-2026 10:40 =====
+    # Handler for HUD card action buttons (Edit Value, Info, Remove, Add Angle)
     def _on_hud_action_clicked(self, action_name):
         comp = getattr(self, '_selected_hud_comp_name', 'Selected Object')
+        act = getattr(self, '_selected_drainage_actor', None)
+
+        if action_name == "Edit Value":
+            # Open the Drainage Culvert / Embankment Drainage configuration dialog
+            if hasattr(self, 'open_drainage_culvert_dialog'):
+                self.open_drainage_culvert_dialog()
+            elif hasattr(self, 'statusBar') and self.statusBar():
+                self.statusBar().showMessage(f"Opening editor for: {comp}", 3000)
+            return
+
+        elif action_name == "Info":
+            # Display detailed engineering specifications dialog
+            from PyQt5.QtWidgets import QMessageBox
+            details = getattr(act, '_drainage_component_details', '') if act else ''
+            pos_key = getattr(act, '_drainage_pos_key', '') if act else ''
+            d_data = getattr(act, '_drainage_data', {}) if act else {}
+
+            lines = [f"<b>Component:</b> {comp}"]
+            if details:
+                lines.append(f"<b>Engineering Specifications:</b><br>{details}")
+            if pos_key:
+                lines.append(f"<b>Placement Position:</b> {pos_key.replace('_', ' ').title()}")
+
+            # Extract additional parameters from drainage_data if available
+            if d_data:
+                sys_t = d_data.get('system_type') or d_data.get('drainage_type', '')
+                if sys_t:
+                    lines.append(f"<b>System Type:</b> {sys_t.replace('_', ' ').title()}")
+                rc = d_data.get('rebar_cage') or (d_data.get('rcc') or {}).get('rebar_cage')
+                if rc and isinstance(rc, dict) and rc.get('enabled'):
+                    lines.append(f"<b>Reinforcement:</b> {rc.get('steel_grade', 'Fe500D')} | Main: Ø{rc.get('main_bar_dia_mm', 12)}@{rc.get('spacing_mm', 150)}mm | Dist: Ø{rc.get('distribution_bar_dia_mm', 10)}@{rc.get('distribution_spacing_mm', 200)}mm | Cover: {rc.get('clear_cover_mm', 40)}mm")
+                p_cfg = d_data.get('pipeline_material_config') or d_data.get('pipeline_configuration')
+                if p_cfg and isinstance(p_cfg, dict):
+                    lines.append(f"<b>Conduit:</b> {p_cfg.get('material', 'Concrete')} | Dia: {p_cfg.get('internal_diameter_mm', p_cfg.get('diameter_mm', ''))}mm")
+
+            if act and hasattr(act, 'GetBounds'):
+                b = act.GetBounds()
+                dx = abs(b[1] - b[0])
+                dy = abs(b[3] - b[2])
+                dz = abs(b[5] - b[4])
+                lines.append(f"<b>3D Extents:</b> ΔX: {dx:.2f}m, ΔY: {dy:.2f}m, ΔZ (Height): {dz:.2f}m")
+
+            info_box = QMessageBox(self)
+            info_box.setWindowTitle(f"Component Specifications — {comp}")
+            info_box.setText(f"<h3>{comp}</h3>")
+            info_box.setInformativeText("<br><br>".join(lines))
+            info_box.setIcon(QMessageBox.Information)
+            info_box.setStandardButtons(QMessageBox.Ok)
+            info_box.exec_()
+            return
+
         if hasattr(self, 'statusBar') and self.statusBar():
-            self.statusBar().showMessage(f"[{action_name}] option selected for: {comp} (UI Preview)", 4500)
+            self.statusBar().showMessage(f"[{action_name}] selected for: {comp}", 4500)
         print(f"[HUD Action] {action_name} clicked for component: {comp}")
-    # ===== VEDANT CHANGE hud_card_action_buttons END | 27-10-2026 =====
+    # ===== VEDANT CHANGE hud_card_action_buttons END | 02-11-2026 10:40 =====
 
     # ===== VEDANT CHANGE select_all_line_connected_only_and_deselect_on_click START | 30-10-2026 12:15 =====
     # Handler for 'Select All (Line)': selects only if 2 or more objects connect in the same line, and tracks properties
@@ -24030,6 +24122,23 @@ class PointCloudViewer(ApplicationUI):
                 prop_picker = vtk.vtkPropPicker()
                 if prop_picker.Pick(pos[0], pos[1], 0, self.renderer):
                     picked = prop_picker.GetViewProp()
+                    # ===== VEDANT CHANGE prioritize_inner_drainage_component_pick START | 02-11-2026 10:35 =====
+                    # When clicking through excavation trench cut, check if an inner component (pipe, rebar, bedding, manhole) was targeted
+                    if picked and hasattr(picked, '_drainage_component_name'):
+                        p_name = str(getattr(picked, '_drainage_component_name', '')).lower()
+                        if 'trench' in p_name or 'excavation' in p_name:
+                            picked.SetPickable(0)
+                            inner_picker = vtk.vtkPropPicker()
+                            if inner_picker.Pick(pos[0], pos[1], 0, self.renderer):
+                                cand_inner = inner_picker.GetViewProp()
+                                if cand_inner and (
+                                    getattr(cand_inner, '_is_drainage_component', False) or
+                                    getattr(cand_inner, '_is_drainage_actor', False) or
+                                    hasattr(cand_inner, '_drainage_component_name')
+                                ):
+                                    picked = cand_inner
+                            picked.SetPickable(1)
+                    # ===== VEDANT CHANGE prioritize_inner_drainage_component_pick END | 02-11-2026 10:35 =====
                     if picked and getattr(picked, '_is_drainage_info_button', False):
                         # ===== VEDANT CHANGE drainage_button_rotation_fix START | 03-10-2026 =====
                         # Abort VTK event propagation immediately so trackball camera NEVER starts rotation drag
@@ -47663,38 +47772,78 @@ class PointCloudViewer(ApplicationUI):
         end_ch_abs = parse_ch(to_km, to_ch)
 
         # ===== VEDANT CHANGE pipeline_drainage_road_edge_offset START | 30-10-2026 15:10 =====
-        # Resolve referenced design layer folder if layer_folder is a pipeline layer
+        # ===== VEDANT CHANGE pipeline_layer_formation_baseline_resolution START | 02-11-2026 10:20 =====
+        # Resolve referenced pipeline configuration and formation baseline from pipeline layer or drainage data
         design_folder = layer_folder
-        if layer_folder and not os.path.exists(os.path.join(layer_folder, "design_construction_config.json")):
-            pipe_cfg_file = os.path.join(layer_folder, "pipeline_material_config.json")
+        pipe_ref_baseline_key = None
+        pipe_rel_pos = "Down"
+        pipe_axis_offset = 0.0
+        ref_pipe_name = None
+
+        pipe_folder_cand = None
+        if layer_folder and os.path.exists(os.path.join(layer_folder, "pipeline_material_config.json")):
+            pipe_folder_cand = layer_folder
+        elif drainage_data.get('pipeline_layer_folder') and os.path.exists(drainage_data['pipeline_layer_folder']):
+            pipe_folder_cand = drainage_data['pipeline_layer_folder']
+        elif drainage_data.get('selected_pipeline_layer') and layer_folder:
+            sel_p = str(drainage_data.get('selected_pipeline_layer')).strip()
+            p_curr = layer_folder
+            ws_dir = os.path.dirname(layer_folder)
+            for _ in range(4):
+                p_parent = os.path.dirname(p_curr)
+                if not p_parent or p_parent == p_curr:
+                    break
+                if os.path.basename(p_parent).lower() in ["pipeline", "pipelines", "designs", "construction"]:
+                    ws_dir = os.path.dirname(p_parent)
+                    break
+                if os.path.exists(os.path.join(p_parent, "worksheet_config.txt")):
+                    ws_dir = p_parent
+                    break
+                p_curr = p_parent
+            if ws_dir:
+                cand_pipe = os.path.join(ws_dir, "pipeline", sel_p)
+                if os.path.exists(cand_pipe):
+                    pipe_folder_cand = cand_pipe
+
+        if pipe_folder_cand:
+            pipe_cfg_file = os.path.join(pipe_folder_cand, "pipeline_material_config.json")
             if os.path.exists(pipe_cfg_file):
                 try:
                     import json as _pipe_json
                     with open(pipe_cfg_file, 'r', encoding='utf-8') as pf:
                         pdata = _pipe_json.load(pf)
                     sel_d = pdata.get("selected_design_layer")
-                    p_curr = layer_folder
-                    ws_dir = os.path.dirname(layer_folder)
-                    for _ in range(4):
-                        p_parent = os.path.dirname(p_curr)
-                        if not p_parent or p_parent == p_curr:
-                            break
-                        if os.path.basename(p_parent).lower() in ["pipeline", "pipelines", "designs", "construction"]:
-                            ws_dir = os.path.dirname(p_parent)
-                            break
-                        if os.path.exists(os.path.join(p_parent, "worksheet_config.txt")):
-                            ws_dir = p_parent
-                            break
-                        p_curr = p_parent
-                    cand = os.path.join(ws_dir, "designs", sel_d) if (ws_dir and sel_d) else None
-                    if cand and os.path.exists(cand):
-                        design_folder = cand
-                    elif hasattr(self, 'current_design_layer_path') and self.current_design_layer_path and os.path.exists(self.current_design_layer_path):
-                        design_folder = self.current_design_layer_path
+                    ref_pipe_name = pdata.get("selected_pipe_layer")
+                    pipe_ref_baseline_key = pdata.get("selected_baseline_reference")
+                    pipe_rel_pos = pdata.get("pipeline_relative_position", "Down")
+                    pipe_axis_offset = float(pdata.get("pipeline_offset_distance_m", 0.0))
+                    if (not design_folder or not os.path.exists(os.path.join(design_folder, "design_construction_config.json"))) and sel_d:
+                        p_curr = pipe_folder_cand
+                        ws_dir = os.path.dirname(pipe_folder_cand)
+                        for _ in range(4):
+                            p_parent = os.path.dirname(p_curr)
+                            if not p_parent or p_parent == p_curr:
+                                break
+                            if os.path.basename(p_parent).lower() in ["pipeline", "pipelines", "designs", "construction"]:
+                                ws_dir = os.path.dirname(p_parent)
+                                break
+                            if os.path.exists(os.path.join(p_parent, "worksheet_config.txt")):
+                                ws_dir = p_parent
+                                break
+                            p_curr = p_parent
+                        cand = os.path.join(ws_dir, "designs", sel_d) if (ws_dir and sel_d) else None
+                        if cand and os.path.exists(cand):
+                            design_folder = cand
+                        elif hasattr(self, 'current_design_layer_path') and self.current_design_layer_path and os.path.exists(self.current_design_layer_path):
+                            design_folder = self.current_design_layer_path
                 except Exception:
                     pass
 
+        if not pipe_ref_baseline_key:
+            pipe_ref_baseline_key = drainage_data.get("selected_baseline_reference") or drainage_data.get("reference_line")
+
         global_start_offset = self._get_global_start_offset(design_folder)
+        # ===== VEDANT CHANGE pipeline_layer_formation_baseline_resolution END | 02-11-2026 10:20 =====
         # ===== VEDANT CHANGE pipeline_drainage_road_edge_offset END | 30-10-2026 15:10 =====
 
         # ===== VEDANT CHANGE require_open_design_eye_for_drainage START | 30-10-2026 15:35 =====
@@ -47713,9 +47862,17 @@ class PointCloudViewer(ApplicationUI):
             from json_manager import DesignConstructionManager
             # ===== VEDANT CHANGE pipeline_drainage_road_edge_offset START | 28-10-2026 =====
             # Load baseline points from resolved design_folder
-            road_data = DesignConstructionManager.load_baseline_from_unified(design_folder, 'road_surface_baseline')
+            # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference START | 31-10-2026 16:53 =====
+            # Load user-selected baseline reference from design layer (e.g. surface_baseline, construction_baseline, road_surface_baseline)
+            target_baseline_key = pipe_ref_baseline_key or 'road_surface_baseline'
+            road_data = DesignConstructionManager.load_baseline_from_unified(design_folder, target_baseline_key)
+            if not road_data and target_baseline_key != 'road_surface_baseline':
+                road_data = DesignConstructionManager.load_baseline_from_unified(design_folder, 'road_surface_baseline')
             if not road_data:
                 road_data = DesignConstructionManager.load_baseline_from_unified(design_folder, 'surface_baseline')
+            if not road_data:
+                road_data = DesignConstructionManager.load_baseline_from_unified(design_folder, 'construction_baseline')
+            # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:53 =====
             # ===== VEDANT CHANGE pipeline_drainage_road_edge_offset END | 28-10-2026 =====
             if road_data:
                 for poly in road_data.get("polylines", []):
@@ -47813,8 +47970,16 @@ class PointCloudViewer(ApplicationUI):
                 current_process_ch = ch_start + t_seg * segment_len
 
                 if current_process_ch >= valid_range_start - 0.01:
+                    # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference START | 31-10-2026 16:53 =====
+                    # ===== VEDANT CHANGE apply_pipeline_relative_axis_offset START | 02-11-2026 10:20 =====
+                    # Apply vertical axis shift according to user input (Up/Down and distance)
+                    axis_z_shift = 0.0
+                    if pipe_axis_offset >= 1.0:
+                        axis_z_shift = pipe_axis_offset if pipe_rel_pos == "Up" else -pipe_axis_offset
+                    # ===== VEDANT CHANGE apply_pipeline_relative_axis_offset END | 02-11-2026 10:20 =====
+                    # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:53 =====
                     rel_z = float(np.interp(current_process_ch, all_chs, all_zs))
-                    abs_z = base_z + rel_z
+                    abs_z = base_z + rel_z + axis_z_shift
                     path_3d_with_ch.append((current_process_ch, np.array([current_pos[0], current_pos[1], abs_z])))
 
                 if curve_data:
@@ -48019,7 +48184,12 @@ class PointCloudViewer(ApplicationUI):
             actor.GetProperty().SetSpecular(specular)
             actor.GetProperty().SetSpecularPower(spec_power)
             actor.GetProperty().SetBackfaceCulling(False)
+            # ===== VEDANT CHANGE open_drainage_actor_metadata START | 02-11-2026 10:30 =====
+            # Tag drainage component metadata and reference for 3D picking
             actor._is_drainage_actor = True
+            actor._is_drainage_component = True
+            actor._drainage_data = drainage_data
+            # ===== VEDANT CHANGE open_drainage_actor_metadata END | 02-11-2026 10:30 =====
             return actor
         # ===== VEDANT CHANGE open_drainage_roadside_pit END | 12-10-2026 =====
 
@@ -48313,6 +48483,12 @@ class PointCloudViewer(ApplicationUI):
 
             # Concrete open drainage canal actor (smooth clean concrete finish matching Image 2)
             actor_concrete = make_open_actor(c_pd, (0.80, 0.82, 0.82), opacity=1.0, ambient=0.35, diffuse=0.75)
+            # ===== VEDANT CHANGE drainage_object_actual_details START | 02-11-2026 10:25 =====
+            actor_concrete._drainage_component_name = "Roadside Open Drainage Channel"
+            actor_concrete._drainage_component_details = f"Station: Ch {start_ch_abs:.1f}m - {end_ch_abs:.1f}m | Invert Base: {base_w:.2f}m | Depth: {depth_h:.2f}m | Lining: {lining_thick*1000:.0f}mm PCC | Side Flare: 1:{flare_ratio:.2f}"
+            actor_concrete._is_drainage_component = True
+            actor_concrete._is_drainage_actor = True
+            actor_concrete._drainage_data = drainage_data
             self.renderer.AddActor(actor_concrete)
             current_actors.append(actor_concrete)
 
@@ -48332,6 +48508,9 @@ class PointCloudViewer(ApplicationUI):
                 act_j.GetProperty().SetAmbient(0.6)
                 act_j.GetProperty().SetDiffuse(0.4)
                 act_j._is_drainage_actor = True
+                act_j._is_drainage_component = True
+                act_j._drainage_component_name = "Canal Contraction Joint Grooves"
+                act_j._drainage_component_details = "Engineered contraction joints along drainage concrete channel (IRC 112)"
                 self.renderer.AddActor(act_j)
                 current_actors.append(act_j)
 
@@ -48340,14 +48519,26 @@ class PointCloudViewer(ApplicationUI):
                 is_st = ('steel' in cover_type.lower() or 'metal' in cover_type.lower() or 'grate' in cover_type.lower() or 'grating' in cover_type.lower())
                 cov_col = (0.28, 0.30, 0.32) if is_st else (0.74, 0.75, 0.74)
                 actor_cover = make_open_actor(cov_pd, cov_col, opacity=1.0, ambient=0.4, diffuse=0.7, specular=0.6 if is_st else 0.15)
+                actor_cover._drainage_component_name = f"Open Drainage Top Cover Slab ({cover_type})"
+                actor_cover._drainage_component_details = f"Cover Type: {cover_type} | Thickness: {lining_thick*1000:.0f}mm | Roadside protection"
+                actor_cover._is_drainage_component = True
+                actor_cover._is_drainage_actor = True
+                actor_cover._drainage_data = drainage_data
                 self.renderer.AddActor(actor_cover)
                 current_actors.append(actor_cover)
 
             if pipe_wanted:
                 pipe_pd = generate_pipe_mesh(sample_chs, 0.0, base_w, depth_h, align_to_road_edge=True, sign=sign, road_edge=road_outer_edge, flare_ratio=flare_ratio, lip_w=lip_w)
                 actor_pipe = make_open_actor(pipe_pd, (0.35, 0.38, 0.40), opacity=1.0, ambient=0.35, diffuse=0.7)
+                actor_pipe._drainage_component_name = "Roadside Sub-Drain Perforated Pipe"
+                actor_pipe._drainage_component_details = f"Conduit Diameter: {base_w*0.5*1000:.0f}mm | Sub-surface drainage conduit"
+                actor_pipe._is_drainage_component = True
+                actor_pipe._is_drainage_actor = True
+                actor_pipe._is_drainage_pipe = True
+                actor_pipe._drainage_data = drainage_data
                 self.renderer.AddActor(actor_pipe)
                 current_actors.append(actor_pipe)
+            # ===== VEDANT CHANGE drainage_object_actual_details END | 02-11-2026 10:25 =====
         # ===== VEDANT CHANGE open_drainage_roadside_pit END | 12-10-2026 =====
         else:
             # ===== VEDANT CHANGE shoulder_dims_toe_pipe_pieces_and_select_all START | 27-10-2026 =====
@@ -48372,12 +48563,18 @@ class PointCloudViewer(ApplicationUI):
             n_side = max(2, int((side_end_ch - start_ch_rel) / step_m) + 1)
             side_chs = np.linspace(start_ch_rel, side_end_ch, n_side)
 
+            # ===== VEDANT CHANGE shoulder_drain_actor_details START | 02-11-2026 10:30 =====
+            # Set explicit component metadata and engineering details on shoulder drain actors
             sc_pd, sw_pd = generate_channel_mesh(side_chs, offset_shoulder, side_base_w, side_depth_h, side_lining)
             act_side_conc = make_open_actor(sc_pd, (0.80, 0.82, 0.82), opacity=1.0, ambient=0.35, diffuse=0.75)
+            act_side_conc._drainage_component_name = "Catchment Shoulder Drain Concrete Channel"
+            act_side_conc._drainage_component_details = f"Trapezoidal Open Channel (Base: {side_base_w:.2f}m, Depth: {side_depth_h:.2f}m, Lining: {side_lining*1000:.0f}mm, Span: {side_end_ch-start_ch_rel:.1f}m)"
             self.renderer.AddActor(act_side_conc)
             current_actors.append(act_side_conc)
 
             act_side_wat = make_open_actor(sw_pd, (0.15, 0.55, 0.88), opacity=0.60, ambient=0.45, diffuse=0.6, specular=0.4)
+            act_side_wat._drainage_component_name = "Shoulder Drain Water Flow Line"
+            act_side_wat._drainage_component_details = f"Simulated stormwater runoff surface flow (Depth: {side_depth_h*0.35:.2f}m)"
             self.renderer.AddActor(act_side_wat)
             current_actors.append(act_side_wat)
 
@@ -48386,14 +48583,20 @@ class PointCloudViewer(ApplicationUI):
                 is_st = ('steel' in cover_type.lower() or 'metal' in cover_type.lower() or 'grate' in cover_type.lower())
                 cov_col = (0.28, 0.30, 0.32) if is_st else (0.74, 0.75, 0.74)
                 act_side_cov = make_open_actor(cov_pd, cov_col, opacity=1.0, ambient=0.4, diffuse=0.7, specular=0.6 if is_st else 0.15)
+                act_side_cov._drainage_component_name = f"Shoulder Drain {cover_type.title()} Cover"
+                act_side_cov._drainage_component_details = f"Protective top cover slab/grating ({cover_type.title()})"
                 self.renderer.AddActor(act_side_cov)
                 current_actors.append(act_side_cov)
 
             if pipe_wanted:
                 pipe_pd = generate_pipe_mesh(side_chs, offset_shoulder, side_base_w, side_depth_h)
                 act_side_pipe = make_open_actor(pipe_pd, (0.35, 0.38, 0.40), opacity=1.0, ambient=0.35, diffuse=0.7)
+                act_side_pipe._drainage_component_name = "Shoulder Sub-Surface Collector Pipe"
+                act_side_pipe._drainage_component_details = f"Perforated underdrain collector conduit (Dia: {side_base_w*0.5*1000:.0f}mm)"
+                act_side_pipe._is_drainage_pipe = True
                 self.renderer.AddActor(act_side_pipe)
                 current_actors.append(act_side_pipe)
+            # ===== VEDANT CHANGE shoulder_drain_actor_details END | 02-11-2026 10:30 =====
 
             # 2. Chute Drains & Inlets & Energy Dissipators
             chute_base_w = float(chute_cfg.get('base_width_m', 0.50) or 0.50)
@@ -48586,7 +48789,11 @@ class PointCloudViewer(ApplicationUI):
             chute_c_pd = vtk.vtkPolyData()
             chute_c_pd.SetPoints(chute_conc_pts)
             chute_c_pd.SetPolys(chute_conc_polys)
+            # ===== VEDANT CHANGE chute_drain_actor_details START | 02-11-2026 10:30 =====
+            # Set explicit component metadata and engineering details on chute drain actors
             act_chute_conc = make_open_actor(chute_c_pd, (0.80, 0.82, 0.82), opacity=1.0, ambient=0.35, diffuse=0.75)
+            act_chute_conc._drainage_component_name = "Concrete Slope Chute Drain & Inlet"
+            act_chute_conc._drainage_component_details = f"Embankment slope drainage flume (Base: {chute_base_w:.2f}m, Depth: {chute_depth_h:.2f}m, Spacing: {spacing_interval:.1f}m)"
             self.renderer.AddActor(act_chute_conc)
             current_actors.append(act_chute_conc)
 
@@ -48594,6 +48801,8 @@ class PointCloudViewer(ApplicationUI):
             chute_w_pd.SetPoints(chute_wat_pts)
             chute_w_pd.SetPolys(chute_wat_polys)
             act_chute_wat = make_open_actor(chute_w_pd, (0.15, 0.55, 0.88), opacity=0.60, ambient=0.45, diffuse=0.6, specular=0.4)
+            act_chute_wat._drainage_component_name = "Chute Drain Downward Flow Line"
+            act_chute_wat._drainage_component_details = "Supercritical slope runoff flow guide"
             self.renderer.AddActor(act_chute_wat)
             current_actors.append(act_chute_wat)
 
@@ -48601,8 +48810,11 @@ class PointCloudViewer(ApplicationUI):
             riprap_pd.SetPoints(riprap_pts)
             riprap_pd.SetPolys(riprap_polys)
             act_riprap = make_open_actor(riprap_pd, (0.38, 0.38, 0.40), opacity=1.0, ambient=0.3, diffuse=0.7, specular=0.2)
+            act_riprap._drainage_component_name = "Chute Stilling Basin & Energy Dissipator"
+            act_riprap._drainage_component_details = "Impact baffle blocks & riprap toe basin to dissipate hydraulic energy"
             self.renderer.AddActor(act_riprap)
             current_actors.append(act_riprap)
+            # ===== VEDANT CHANGE chute_drain_actor_details END | 02-11-2026 10:30 =====
 
             # ===== VEDANT CHANGE shoulder_dims_toe_pipe_pieces_and_select_all START | 27-10-2026 =====
             # 3. Longitudinal Toe Drain at Embankment Base with custom width, depth, lining, and length
@@ -48654,13 +48866,20 @@ class PointCloudViewer(ApplicationUI):
                 flare_ratio=0.30, lip_w=0.15, z_offset_func=z_toe_offset
             )
             # ===== VEDANT CHANGE dynamic_drainage_slope_and_material END | 21-10-2026 =====
+            # ===== VEDANT CHANGE toe_drain_actor_details START | 02-11-2026 10:30 =====
+            # Set explicit component metadata and engineering details on toe drain actors
             act_toe_conc = make_open_actor(tc_pd, (0.80, 0.82, 0.82), opacity=1.0, ambient=0.35, diffuse=0.75)
+            act_toe_conc._drainage_component_name = "Embankment Longitudinal Toe Drain Channel"
+            act_toe_conc._drainage_component_details = f"Toe collector drain (Base: {toe_base_w:.2f}m, Depth: {toe_depth_h:.2f}m, Lining: {toe_lining*1000:.0f}mm, Slope: {slope_pct:.1f}%)"
             self.renderer.AddActor(act_toe_conc)
             current_actors.append(act_toe_conc)
 
             act_toe_wat = make_open_actor(tw_pd, (0.15, 0.55, 0.88), opacity=0.60, ambient=0.45, diffuse=0.6, specular=0.4)
+            act_toe_wat._drainage_component_name = "Toe Drain Water Flow"
+            act_toe_wat._drainage_component_details = "Longitudinal toe drainage channel flow"
             self.renderer.AddActor(act_toe_wat)
             current_actors.append(act_toe_wat)
+            # ===== VEDANT CHANGE toe_drain_actor_details END | 02-11-2026 10:30 =====
     # ===== VEDANT CHANGE open_drainage_actor_visualization END | 12-10-2026 =====
 
     # ===== VEDANT CHANGE chute_and_toe_drain_actors START | 17-10-2026 =====
@@ -49443,36 +49662,76 @@ class PointCloudViewer(ApplicationUI):
                     layer_folder = cand
 
         # ===== VEDANT CHANGE pipeline_drainage_road_edge_offset START | 30-10-2026 15:10 =====
-        # Resolve referenced design layer folder if layer_folder is a pipeline layer
+        # ===== VEDANT CHANGE pipeline_layer_formation_baseline_resolution START | 02-11-2026 10:20 =====
+        # Resolve referenced pipeline configuration and formation baseline from pipeline layer or drainage data
         design_folder = layer_folder
-        if layer_folder and not os.path.exists(os.path.join(layer_folder, "design_construction_config.json")):
-            pipe_cfg_file = os.path.join(layer_folder, "pipeline_material_config.json")
+        pipe_ref_baseline_key = None
+        pipe_rel_pos = "Down"
+        pipe_axis_offset = 0.0
+        ref_pipe_name = None
+
+        pipe_folder_cand = None
+        if layer_folder and os.path.exists(os.path.join(layer_folder, "pipeline_material_config.json")):
+            pipe_folder_cand = layer_folder
+        elif drainage_data.get('pipeline_layer_folder') and os.path.exists(drainage_data['pipeline_layer_folder']):
+            pipe_folder_cand = drainage_data['pipeline_layer_folder']
+        elif drainage_data.get('selected_pipeline_layer') and layer_folder:
+            sel_p = str(drainage_data.get('selected_pipeline_layer')).strip()
+            p_curr = layer_folder
+            ws_dir = os.path.dirname(layer_folder)
+            for _ in range(4):
+                p_parent = os.path.dirname(p_curr)
+                if not p_parent or p_parent == p_curr:
+                    break
+                if os.path.basename(p_parent).lower() in ["pipeline", "pipelines", "designs", "construction"]:
+                    ws_dir = os.path.dirname(p_parent)
+                    break
+                if os.path.exists(os.path.join(p_parent, "worksheet_config.txt")):
+                    ws_dir = p_parent
+                    break
+                p_curr = p_parent
+            if ws_dir:
+                cand_pipe = os.path.join(ws_dir, "pipeline", sel_p)
+                if os.path.exists(cand_pipe):
+                    pipe_folder_cand = cand_pipe
+
+        if pipe_folder_cand:
+            pipe_cfg_file = os.path.join(pipe_folder_cand, "pipeline_material_config.json")
             if os.path.exists(pipe_cfg_file):
                 try:
                     import json as _pipe_json
                     with open(pipe_cfg_file, 'r', encoding='utf-8') as pf:
                         pdata = _pipe_json.load(pf)
                     sel_d = pdata.get("selected_design_layer")
-                    p_curr = layer_folder
-                    ws_dir = os.path.dirname(layer_folder)
-                    for _ in range(4):
-                        p_parent = os.path.dirname(p_curr)
-                        if not p_parent or p_parent == p_curr:
-                            break
-                        if os.path.basename(p_parent).lower() in ["pipeline", "pipelines", "designs", "construction"]:
-                            ws_dir = os.path.dirname(p_parent)
-                            break
-                        if os.path.exists(os.path.join(p_parent, "worksheet_config.txt")):
-                            ws_dir = p_parent
-                            break
-                        p_curr = p_parent
-                    cand = os.path.join(ws_dir, "designs", sel_d) if (ws_dir and sel_d) else None
-                    if cand and os.path.exists(cand):
-                        design_folder = cand
-                    elif hasattr(self, 'current_design_layer_path') and self.current_design_layer_path and os.path.exists(self.current_design_layer_path):
-                        design_folder = self.current_design_layer_path
+                    ref_pipe_name = pdata.get("selected_pipe_layer")
+                    pipe_ref_baseline_key = pdata.get("selected_baseline_reference")
+                    pipe_rel_pos = pdata.get("pipeline_relative_position", "Down")
+                    pipe_axis_offset = float(pdata.get("pipeline_offset_distance_m", 0.0))
+                    if (not design_folder or not os.path.exists(os.path.join(design_folder, "design_construction_config.json"))) and sel_d:
+                        p_curr = pipe_folder_cand
+                        ws_dir = os.path.dirname(pipe_folder_cand)
+                        for _ in range(4):
+                            p_parent = os.path.dirname(p_curr)
+                            if not p_parent or p_parent == p_curr:
+                                break
+                            if os.path.basename(p_parent).lower() in ["pipeline", "pipelines", "designs", "construction"]:
+                                ws_dir = os.path.dirname(p_parent)
+                                break
+                            if os.path.exists(os.path.join(p_parent, "worksheet_config.txt")):
+                                ws_dir = p_parent
+                                break
+                            p_curr = p_parent
+                        cand = os.path.join(ws_dir, "designs", sel_d) if (ws_dir and sel_d) else None
+                        if cand and os.path.exists(cand):
+                            design_folder = cand
+                        elif hasattr(self, 'current_design_layer_path') and self.current_design_layer_path and os.path.exists(self.current_design_layer_path):
+                            design_folder = self.current_design_layer_path
                 except Exception:
                     pass
+
+        if not pipe_ref_baseline_key:
+            pipe_ref_baseline_key = drainage_data.get("selected_baseline_reference") or drainage_data.get("reference_line")
+        # ===== VEDANT CHANGE pipeline_layer_formation_baseline_resolution END | 02-11-2026 10:20 =====
         # ===== VEDANT CHANGE pipeline_drainage_road_edge_offset END | 30-10-2026 15:10 =====
 
         # ===== VEDANT CHANGE require_open_design_eye_for_drainage START | 30-10-2026 15:35 =====
@@ -49595,9 +49854,17 @@ class PointCloudViewer(ApplicationUI):
             from json_manager import DesignConstructionManager
             # ===== VEDANT CHANGE pipeline_drainage_road_edge_offset START | 28-10-2026 =====
             # Use resolved design_folder to load road baseline for pipeline layers
-            road_data = DesignConstructionManager.load_baseline_from_unified(design_folder, 'road_surface_baseline')
+            # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference START | 31-10-2026 16:53 =====
+            # Load user-selected baseline reference from design layer (e.g. surface_baseline, construction_baseline, road_surface_baseline)
+            target_baseline_key = pipe_ref_baseline_key or 'road_surface_baseline'
+            road_data = DesignConstructionManager.load_baseline_from_unified(design_folder, target_baseline_key)
+            if not road_data and target_baseline_key != 'road_surface_baseline':
+                road_data = DesignConstructionManager.load_baseline_from_unified(design_folder, 'road_surface_baseline')
             if not road_data:
                 road_data = DesignConstructionManager.load_baseline_from_unified(design_folder, 'surface_baseline')
+            if not road_data:
+                road_data = DesignConstructionManager.load_baseline_from_unified(design_folder, 'construction_baseline')
+            # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:53 =====
             # ===== VEDANT CHANGE pipeline_drainage_road_edge_offset END | 28-10-2026 =====
             if road_data:
                 for poly in road_data.get("polylines", []):
@@ -50099,8 +50366,17 @@ class PointCloudViewer(ApplicationUI):
                     base_off = (parsed_ref // 1000) * 1000
                     ref_origin_ch = max(min(all_chs), parsed_ref - base_off)
 
+        # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference START | 31-10-2026 16:53 =====
+        # ===== VEDANT CHANGE apply_pipeline_relative_axis_offset START | 02-11-2026 10:20 =====
+        # Apply vertical axis offset according to user input (Up/Down and distance)
+        axis_z_shift = 0.0
+        if pipe_axis_offset >= 1.0:
+            axis_z_shift = pipe_axis_offset if pipe_rel_pos == "Up" else -pipe_axis_offset
+        # ===== VEDANT CHANGE apply_pipeline_relative_axis_offset END | 02-11-2026 10:20 =====
+        # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:53 =====
+
         ref_surf_rel_z = float(np.interp(ref_origin_ch, all_chs, all_zs))
-        ref_surf_abs_z = base_z + ref_surf_rel_z
+        ref_surf_abs_z = base_z + ref_surf_rel_z + axis_z_shift
         # ===== VEDANT CHANGE dynamic_drainage_slope_and_material END | 21-10-2026 =====
 
         for i in range(len(sorted_events) - 1):
@@ -50126,7 +50402,7 @@ class PointCloudViewer(ApplicationUI):
                     # ===== VEDANT CHANGE dynamic_drainage_slope_and_material START | 21-10-2026 =====
                     # Road surface elevation along 3D alignment so drainage top rim remains flush with roadway
                     rel_z = float(np.interp(current_process_ch, all_chs, all_zs))
-                    abs_z = base_z + rel_z
+                    abs_z = base_z + rel_z + axis_z_shift
                     path_3d_with_ch.append((current_process_ch, np.array([current_pos[0], current_pos[1], abs_z])))
                     # ===== VEDANT CHANGE dynamic_drainage_slope_and_material END | 21-10-2026 =====
 
@@ -50283,6 +50559,11 @@ class PointCloudViewer(ApplicationUI):
             # ===== VEDANT CHANGE remove_old_drainage_actors_on_update START | 05-10-2026 =====
             actor._is_drainage_actor = True
             # ===== VEDANT CHANGE remove_old_drainage_actors_on_update END | 05-10-2026 =====
+            # ===== VEDANT CHANGE drainage_culvert_actor_metadata START | 02-11-2026 10:30 =====
+            # Set drainage component metadata and reference for 3D selection and info card
+            actor._is_drainage_component = True
+            actor._drainage_data = drainage_data
+            # ===== VEDANT CHANGE drainage_culvert_actor_metadata END | 02-11-2026 10:30 =====
             return actor
 
         # -------------------------------------------------------------

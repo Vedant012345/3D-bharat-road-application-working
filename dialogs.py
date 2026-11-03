@@ -2218,14 +2218,31 @@ class DesignNewDialog(QDialog):
             }
         """)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(18)
+        # ===== VEDANT CHANGE compact_scrollable_design_new_dialog START | 31-10-2026 17:12 =====
+        # Pinned bottom buttons with smooth transparent scroll area so OK and Cancel are always 100% visible on any screen
+        self.setMinimumWidth(450)
+
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(14, 10, 14, 10)
+        main_layout.setSpacing(8)
+
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setFrameShape(QFrame.NoFrame)
+        scroll_area.setStyleSheet("QScrollArea { background: transparent; border: none; } QWidget#scrollContent { background: transparent; }")
+
+        scroll_content = QWidget()
+        scroll_content.setObjectName("scrollContent")
+        layout = QVBoxLayout(scroll_content)
+        layout.setContentsMargins(4, 4, 8, 4)
+        layout.setSpacing(10)
+        self.form_layout = layout
+        # ===== VEDANT CHANGE compact_scrollable_design_new_dialog END | 31-10-2026 17:12 =====
 
         # Title
         title = QLabel("Create New Design Layer")
         title.setAlignment(Qt.AlignCenter)
-        title.setStyleSheet("font-size: 18px; font-weight: bold; color: #4A148C; padding: 10px;")
+        title.setStyleSheet("font-size: 16px; font-weight: bold; color: #4A148C; padding: 4px;")
         layout.addWidget(title)
 
         # ------------------ Layer Name -----------------
@@ -2290,6 +2307,55 @@ class DesignNewDialog(QDialog):
         pipe_group_layout.addWidget(lbl_pipe_ref)
         pipe_group_layout.addWidget(self.combo_pipeline_pipe)
 
+        # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference START | 31-10-2026 16:52 =====
+        # Baseline reference dropdown (shown when 'First Pipeline' is selected)
+        self.baseline_ref_container = QWidget()
+        baseline_ref_layout = QVBoxLayout(self.baseline_ref_container)
+        baseline_ref_layout.setContentsMargins(0, 4, 0, 0)
+        baseline_ref_layout.setSpacing(4)
+        lbl_baseline_ref = QLabel("Select Reference Baseline:")
+        self.combo_baseline_ref = QComboBox()
+        baseline_ref_layout.addWidget(lbl_baseline_ref)
+        baseline_ref_layout.addWidget(self.combo_baseline_ref)
+        pipe_group_layout.addWidget(self.baseline_ref_container)
+
+        # Pipeline placement relative to reference pipeline axis (shown when existing pipeline is selected)
+        self.pipeline_axis_container = QWidget()
+        pipeline_axis_layout = QVBoxLayout(self.pipeline_axis_container)
+        pipeline_axis_layout.setContentsMargins(0, 4, 0, 0)
+        pipeline_axis_layout.setSpacing(6)
+
+        lbl_axis_pos = QLabel("Placement Relative to Pipeline Axis:")
+        pipeline_axis_layout.addWidget(lbl_axis_pos)
+
+        axis_radio_layout = QHBoxLayout()
+        self.radio_pipe_up = QRadioButton("Up")
+        self.radio_pipe_down = QRadioButton("Down")
+        self.radio_pipe_down.setChecked(True)
+        axis_radio_layout.addWidget(self.radio_pipe_up)
+        axis_radio_layout.addWidget(self.radio_pipe_down)
+        axis_radio_layout.addStretch()
+        pipeline_axis_layout.addLayout(axis_radio_layout)
+
+        axis_dist_layout = QHBoxLayout()
+        lbl_pipe_dist = QLabel("Distance between Pipelines (min 1.0 m):")
+        self.pipe_dist_spin = QDoubleSpinBox()
+        self.pipe_dist_spin.setRange(1.0, 1000.0)
+        self.pipe_dist_spin.setValue(1.0)
+        self.pipe_dist_spin.setSingleStep(0.5)
+        self.pipe_dist_spin.setDecimals(2)
+        self.pipe_dist_spin.setSuffix(" m")
+        axis_dist_layout.addWidget(lbl_pipe_dist)
+        axis_dist_layout.addWidget(self.pipe_dist_spin)
+        pipeline_axis_layout.addLayout(axis_dist_layout)
+
+        pipe_group_layout.addWidget(self.pipeline_axis_container)
+
+        # Connect signals for dynamic pipeline layer switching
+        self.combo_pipeline_pipe.currentIndexChanged.connect(self.on_pipe_layer_selection_changed)
+        self.combo_pipeline_design.currentIndexChanged.connect(self.update_available_baselines)
+        # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:52 =====
+
         self.pipeline_ref_group.setVisible(False)
         layout.addWidget(self.pipeline_ref_group)
         # ===== VEDANT CHANGE pipeline_layer_ui END | 28-10-2026 =====
@@ -2297,12 +2363,18 @@ class DesignNewDialog(QDialog):
         
         # === Create mode ===
         mode_group = QGroupBox("Create Mode")
-        mode_layout = QVBoxLayout(mode_group)
+        # ===== VEDANT CHANGE compact_scrollable_design_new_dialog START | 31-10-2026 17:12 =====
+        # Compact horizontal layout for create mode to save vertical screen space
+        mode_layout = QHBoxLayout(mode_group)
+        mode_layout.setContentsMargins(10, 6, 10, 6)
+        mode_layout.setSpacing(12)
         self.mode_design_radio = QRadioButton("Design")
         self.mode_design_with_material_radio = QRadioButton("Design with Material")
         self.mode_design_radio.setChecked(True)
         mode_layout.addWidget(self.mode_design_radio)
         mode_layout.addWidget(self.mode_design_with_material_radio)
+        mode_layout.addStretch()
+        # ===== VEDANT CHANGE compact_scrollable_design_new_dialog END | 31-10-2026 17:12 =====
         layout.addWidget(mode_group)
 
         # === Reference Layer Dropdown (Dynamic) ===
@@ -2322,7 +2394,13 @@ class DesignNewDialog(QDialog):
         self.radio_2d.toggled.connect(self.on_dimension_changed)
 
         # Buttons
+        # ===== VEDANT CHANGE compact_scrollable_design_new_dialog START | 31-10-2026 17:12 =====
+        # Pin OK and Cancel buttons outside the scroll area at the bottom so they are permanently visible
+        scroll_area.setWidget(scroll_content)
+        main_layout.addWidget(scroll_area, 1)
+
         btn_layout = QHBoxLayout()
+        btn_layout.setContentsMargins(0, 4, 0, 4)
         btn_layout.addStretch()
         ok_btn = QPushButton("OK")
         ok_btn.setObjectName("okBtn")
@@ -2332,7 +2410,14 @@ class DesignNewDialog(QDialog):
         cancel_btn.setObjectName("cancelBtn")
         cancel_btn.clicked.connect(self.reject)
         btn_layout.addWidget(cancel_btn)
-        layout.addLayout(btn_layout)
+        main_layout.addLayout(btn_layout)
+
+        screen = QApplication.primaryScreen()
+        if screen:
+            avail_h = screen.availableGeometry().height()
+            self.setMaximumHeight(min(680, max(460, avail_h - 70)))
+        self.resize(460, 580)
+        # ===== VEDANT CHANGE compact_scrollable_design_new_dialog END | 31-10-2026 17:12 =====
 
     # def on_dimension_changed(self, checked):
     #     if not checked:
@@ -2390,7 +2475,10 @@ class DesignNewDialog(QDialog):
                     cand = f"pipelayer{idx}"
                 self.name_edit.setText(cand)
             self.load_pipeline_reference_layers()
-        self.adjustSize()
+        # ===== VEDANT CHANGE compact_scrollable_design_new_dialog START | 31-10-2026 17:12 =====
+        # Update geometry smoothly without forcing dialog off-screen
+        self.updateGeometry()
+        # ===== VEDANT CHANGE compact_scrollable_design_new_dialog END | 31-10-2026 17:12 =====
 
     # ===== VEDANT CHANGE pipeline_layer_in_pipeline_folder START | 29-10-2026 =====
     # Check pipeline/pipelines folder for existing layers to prevent name collisions and populate references
@@ -2480,13 +2568,78 @@ class DesignNewDialog(QDialog):
         else:
             self.combo_pipeline_material.addItem("None")
 
+        # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference START | 31-10-2026 16:52 =====
+        # First option is 'First Pipeline', followed by existing pipeline layers
+        self.combo_pipeline_pipe.addItem("First Pipeline")
         if pipe_layers:
-            self.combo_pipeline_pipe.addItem("None")
             for p in pipe_layers:
-                self.combo_pipeline_pipe.addItem(p)
-        else:
-            self.combo_pipeline_pipe.addItem("None")
+                if p != "First Pipeline":
+                    self.combo_pipeline_pipe.addItem(p)
+        self.update_available_baselines()
+        self.on_pipe_layer_selection_changed()
+        # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:52 =====
     # ===== VEDANT CHANGE pipeline_layer_ui END | 28-10-2026 =====
+
+    # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference START | 31-10-2026 16:52 =====
+    # Toggle between Baseline Reference (for First Pipeline) and Axis Placement (for existing pipelines)
+    def on_pipe_layer_selection_changed(self, index=None):
+        pipe_choice = self.combo_pipeline_pipe.currentText().strip()
+        if pipe_choice == "First Pipeline":
+            if hasattr(self, 'baseline_ref_container'):
+                self.baseline_ref_container.setVisible(True)
+            if hasattr(self, 'pipeline_axis_container'):
+                self.pipeline_axis_container.setVisible(False)
+            self.update_available_baselines()
+        else:
+            if hasattr(self, 'baseline_ref_container'):
+                self.baseline_ref_container.setVisible(False)
+            if hasattr(self, 'pipeline_axis_container'):
+                self.pipeline_axis_container.setVisible(True)
+        # ===== VEDANT CHANGE compact_scrollable_design_new_dialog START | 31-10-2026 17:12 =====
+        # Update geometry smoothly without forcing dialog off-screen
+        self.updateGeometry()
+        # ===== VEDANT CHANGE compact_scrollable_design_new_dialog END | 31-10-2026 17:12 =====
+
+    # Dynamically inspect selected design layer's design_construction_config.json to load baseline options
+    def update_available_baselines(self, index=None):
+        if not hasattr(self, 'combo_baseline_ref'):
+            return
+        self.combo_baseline_ref.clear()
+        selected_design = self.combo_pipeline_design.currentText().strip() if hasattr(self, 'combo_pipeline_design') else "None"
+        if not selected_design or selected_design == "None":
+            self.combo_baseline_ref.addItem("Road Surface Baseline", "road_surface_baseline")
+            return
+        try:
+            parent = getattr(self, 'parent', None)
+            if parent and hasattr(parent, 'WORKSHEETS_BASE_DIR') and hasattr(parent, 'current_worksheet_name') and parent.current_worksheet_name:
+                ws_dir = os.path.join(parent.WORKSHEETS_BASE_DIR, parent.current_worksheet_name)
+                cfg_path = os.path.join(ws_dir, "designs", selected_design, "design_construction_config.json")
+                if os.path.exists(cfg_path):
+                    with open(cfg_path, 'r', encoding='utf-8') as f:
+                        data = json.load(f)
+                    design_obj = data.get("design", {})
+                    baseline_candidates = [
+                        ("road_surface_baseline", "Road Surface Baseline"),
+                        ("surface_baseline", "Surface Baseline"),
+                        ("construction_baseline", "Construction Baseline"),
+                    ]
+                    found = 0
+                    for b_key, b_label in baseline_candidates:
+                        if b_key in design_obj and design_obj[b_key]:
+                            self.combo_baseline_ref.addItem(b_label, b_key)
+                            found += 1
+                    if found == 0:
+                        for k, v in design_obj.items():
+                            if "baseline" in k and v:
+                                title = k.replace('_', ' ').title()
+                                self.combo_baseline_ref.addItem(title, k)
+                                found += 1
+        except Exception as e:
+            print(f"Error loading design baselines: {e}")
+
+        if self.combo_baseline_ref.count() == 0:
+            self.combo_baseline_ref.addItem("Road Surface Baseline", "road_surface_baseline")
+    # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:52 =====
 
     def validate_and_accept(self):
         layer_name = self.name_edit.text().strip()
@@ -2635,7 +2788,26 @@ class DesignNewDialog(QDialog):
         is_pipeline = bool(self.cb_pipeline.isChecked()) if hasattr(self, 'cb_pipeline') else False
         selected_design = self.combo_pipeline_design.currentText().strip() if (is_pipeline and hasattr(self, 'combo_pipeline_design')) else "None"
         selected_material = self.combo_pipeline_material.currentText().strip() if (is_pipeline and hasattr(self, 'combo_pipeline_material')) else "None"
-        selected_pipe = self.combo_pipeline_pipe.currentText().strip() if (is_pipeline and hasattr(self, 'combo_pipeline_pipe')) else "None"
+        selected_pipe = self.combo_pipeline_pipe.currentText().strip() if (is_pipeline and hasattr(self, 'combo_pipeline_pipe')) else "First Pipeline"
+
+        # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference START | 31-10-2026 16:52 =====
+        # Extract selected baseline reference and pipeline axis relative position & distance
+        selected_baseline = "road_surface_baseline"
+        if is_pipeline and hasattr(self, 'combo_baseline_ref'):
+            selected_baseline = self.combo_baseline_ref.currentData() or self.combo_baseline_ref.currentText().strip()
+            if not selected_baseline:
+                selected_baseline = "road_surface_baseline"
+
+        pipe_rel_pos = "Down"
+        if is_pipeline and hasattr(self, 'radio_pipe_up') and self.radio_pipe_up.isChecked():
+            pipe_rel_pos = "Up"
+
+        pipe_dist = 1.0
+        if is_pipeline and hasattr(self, 'pipe_dist_spin'):
+            pipe_dist = float(self.pipe_dist_spin.value())
+            if pipe_dist < 1.0:
+                pipe_dist = 1.0
+        # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:52 =====
 
         return {
             "layer_name": layer_name,
@@ -2648,6 +2820,11 @@ class DesignNewDialog(QDialog):
             "pipeline_design_layer": selected_design,
             "pipeline_material_layer": selected_material,
             "pipeline_pipe_layer": selected_pipe,
+            # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference START | 31-10-2026 16:52 =====
+            "selected_baseline_reference": selected_baseline,
+            "pipeline_relative_position": pipe_rel_pos,
+            "pipeline_offset_distance_m": pipe_dist,
+            # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:52 =====
         }
         # ===== VEDANT CHANGE pipeline_layer_ui END | 28-10-2026 =====
 
@@ -23326,115 +23503,237 @@ class PipeDrainageConfigDialog(QDialog):
             # ===== VEDANT CHANGE embankment_pipe_length_fields START | 27-10-2026 =====
             
             # ===== VEDANT CHANGE embankment_pipe_and_excavation_restore START | 29-10-2026 16:41 =====
-            # Restore user-defined shoulder and toe drain pipe length and dimensions from initial data
+            # ===== VEDANT CHANGE embankment_drainage_sequenced_load START | 02-11-2026 10:15 =====
+            # Restore user-defined shoulder, chute, toe drain, and catch pit parameters from sequenced or flat JSON schema
             emb_net_init = self.initial_data.get("embankment_drain_network") or {}
             if isinstance(emb_net_init, dict):
                 sh_d = emb_net_init.get("shoulder_drain") or {}
                 if isinstance(sh_d, dict):
-                    # ===== VEDANT CHANGE shoulder_drain_excavation_type_restore START | 30-10-2026 16:35 =====
-                    # Restore shoulder catchment drain excavation type
-                    if "excavation_type" in sh_d and hasattr(self, 'emb_sh_exc_type_combo'):
-                        t_idx = self.emb_sh_exc_type_combo.findText(str(sh_d["excavation_type"]))
+                    sh_exc = sh_d.get("excavation") if isinstance(sh_d.get("excavation"), dict) else {}
+                    sh_pcc = sh_d.get("pcc_bedding") if isinstance(sh_d.get("pcc_bedding"), dict) else {}
+                    sh_rcc = sh_d.get("rcc") if isinstance(sh_d.get("rcc"), dict) else {}
+                    sh_rebar = sh_rcc.get("rebar_cage") if isinstance(sh_rcc.get("rebar_cage"), dict) else {}
+                    sh_pipe = sh_d.get("pipeline") if isinstance(sh_d.get("pipeline"), dict) else {}
+                    sh_cov = sh_d.get("top_cover") if isinstance(sh_d.get("top_cover"), dict) else {}
+
+                    # Excavation fields
+                    sh_exc_type_val = sh_exc.get("excavation_type") or sh_d.get("excavation_type")
+                    if sh_exc_type_val and hasattr(self, 'emb_sh_exc_type_combo'):
+                        t_idx = self.emb_sh_exc_type_combo.findText(str(sh_exc_type_val))
                         if t_idx >= 0:
                             self.emb_sh_exc_type_combo.setCurrentIndex(t_idx)
-                    # ===== VEDANT CHANGE shoulder_drain_excavation_type_restore END | 30-10-2026 16:35 =====
-                    if hasattr(self, 'emb_sh_base_w') and sh_d.get("base_width_m") is not None:
-                        self.emb_sh_base_w.setValue(float(sh_d["base_width_m"]))
-                    if hasattr(self, 'emb_sh_depth') and sh_d.get("depth_m") is not None:
-                        self.emb_sh_depth.setValue(float(sh_d["depth_m"]))
-                    if hasattr(self, 'emb_sh_len') and sh_d.get("length_m") is not None:
-                        self.emb_sh_len.setValue(float(sh_d["length_m"]))
-                    if hasattr(self, 'emb_sh_slope') and sh_d.get("side_slope") is not None:
-                        self.emb_sh_slope.setValue(float(sh_d["side_slope"]))
-                    if hasattr(self, 'emb_sh_pipe_len'):
-                        l_val = sh_d.get("pipe_segment_length_m") or sh_d.get("pipe_length_m") or sh_d.get("segment_length_m")
-                        if l_val:
-                            self.emb_sh_pipe_len.setValue(float(l_val))
-                    if hasattr(self, 'emb_sh_pipe_dia') and sh_d.get("pipe_diameter_mm") is not None:
-                        self.emb_sh_pipe_dia.setValue(float(sh_d["pipe_diameter_mm"]))
-                    if hasattr(self, 'emb_sh_pipe_thick') and sh_d.get("pipe_thickness_mm") is not None:
-                        self.emb_sh_pipe_thick.setValue(float(sh_d["pipe_thickness_mm"]))
-                    if hasattr(self, 'emb_sh_mh_dist') and sh_d.get("manhole_interval_m") is not None:
-                        self.emb_sh_mh_dist.setValue(float(sh_d["manhole_interval_m"]))
-                    if hasattr(self, 'emb_sh_pipe_mat') and sh_d.get("pipe_material"):
-                        idx = self.emb_sh_pipe_mat.findText(str(sh_d["pipe_material"]))
-                        if idx >= 0:
-                            self.emb_sh_pipe_mat.setCurrentIndex(idx)
-                    if hasattr(self, 'emb_sh_pcc_thick') and sh_d.get("lining_thickness_mm") is not None:
-                        self.emb_sh_pcc_thick.setValue(float(sh_d["lining_thickness_mm"]))
-                    if hasattr(self, 'emb_sh_pcc_mix') and sh_d.get("concrete_mix"):
-                        idx = self.emb_sh_pcc_mix.findText(str(sh_d["concrete_mix"]))
-                        if idx >= 0:
-                            self.emb_sh_pcc_mix.setCurrentIndex(idx)
-                    if hasattr(self, 'emb_sh_rebar_dia') and sh_d.get("rebar_diameter_mm") is not None:
-                        self.emb_sh_rebar_dia.setValue(float(sh_d["rebar_diameter_mm"]))
-                    if hasattr(self, 'emb_sh_rebar_spacing') and sh_d.get("rebar_spacing_mm") is not None:
-                        self.emb_sh_rebar_spacing.setValue(float(sh_d["rebar_spacing_mm"]))
-                    if hasattr(self, 'emb_sh_tie_dia') and sh_d.get("tie_bar_dia_mm") is not None:
-                        self.emb_sh_tie_dia.setValue(float(sh_d["tie_bar_dia_mm"]))
-                    if hasattr(self, 'emb_sh_conc_mix') and sh_d.get("rcc_concrete_mix"):
-                        idx = self.emb_sh_conc_mix.findText(str(sh_d["rcc_concrete_mix"]))
-                        if idx >= 0:
-                            self.emb_sh_conc_mix.setCurrentIndex(idx)
-                    # ===== VEDANT CHANGE embankment_slope_restore START | 29-10-2026 17:05 =====
-                    if hasattr(self, 'emb_sh_slope_pct') and sh_d.get("longitudinal_slope_pct") is not None:
-                        self.emb_sh_slope_pct.setValue(float(sh_d["longitudinal_slope_pct"]))
-                    if hasattr(self, 'emb_sh_slope_direction') and sh_d.get("slope_direction"):
-                        idx = self.emb_sh_slope_direction.findText(str(sh_d["slope_direction"]))
+                    bw = sh_exc.get("base_width_m") if sh_exc.get("base_width_m") is not None else sh_d.get("base_width_m")
+                    if hasattr(self, 'emb_sh_base_w') and bw is not None:
+                        self.emb_sh_base_w.setValue(float(bw))
+                    dep = sh_exc.get("depth_m") if sh_exc.get("depth_m") is not None else sh_d.get("depth_m")
+                    if hasattr(self, 'emb_sh_depth') and dep is not None:
+                        self.emb_sh_depth.setValue(float(dep))
+                    l_val = sh_exc.get("length_m") if sh_exc.get("length_m") is not None else sh_d.get("length_m")
+                    if hasattr(self, 'emb_sh_len') and l_val is not None:
+                        self.emb_sh_len.setValue(float(l_val))
+                    sl_val = sh_exc.get("side_slope") if sh_exc.get("side_slope") is not None else sh_d.get("side_slope")
+                    if hasattr(self, 'emb_sh_slope') and sl_val is not None:
+                        self.emb_sh_slope.setValue(float(sl_val))
+                    sl_pct = sh_exc.get("longitudinal_slope_pct") if sh_exc.get("longitudinal_slope_pct") is not None else sh_d.get("longitudinal_slope_pct")
+                    if hasattr(self, 'emb_sh_slope_pct') and sl_pct is not None:
+                        self.emb_sh_slope_pct.setValue(float(sl_pct))
+                    sl_dir = sh_exc.get("slope_direction") or sh_d.get("slope_direction")
+                    if hasattr(self, 'emb_sh_slope_direction') and sl_dir:
+                        idx = self.emb_sh_slope_direction.findText(str(sl_dir))
                         if idx >= 0: self.emb_sh_slope_direction.setCurrentIndex(idx)
-                    if hasattr(self, 'emb_sh_slope_start_ch') and sh_d.get("slope_start_chainage"):
-                        self.emb_sh_slope_start_ch.setText(str(sh_d["slope_start_chainage"]))
-                    # ===== VEDANT CHANGE embankment_slope_restore END | 29-10-2026 17:05 =====
+                    sl_ch = sh_exc.get("slope_start_chainage") or sh_d.get("slope_start_chainage")
+                    if hasattr(self, 'emb_sh_slope_start_ch') and sl_ch:
+                        self.emb_sh_slope_start_ch.setText(str(sl_ch))
 
+                    # PCC bedding fields
+                    pcc_th = sh_pcc.get("lining_thickness_mm") if sh_pcc.get("lining_thickness_mm") is not None else sh_d.get("lining_thickness_mm")
+                    if hasattr(self, 'emb_sh_pcc_thick') and pcc_th is not None:
+                        self.emb_sh_pcc_thick.setValue(float(pcc_th))
+                    pcc_mx = sh_pcc.get("concrete_mix") or sh_d.get("concrete_mix")
+                    if hasattr(self, 'emb_sh_pcc_mix') and pcc_mx:
+                        idx = self.emb_sh_pcc_mix.findText(str(pcc_mx))
+                        if idx >= 0: self.emb_sh_pcc_mix.setCurrentIndex(idx)
+
+                    # RCC & Rebar fields
+                    rcc_mx = sh_rcc.get("concrete_mix") or sh_d.get("rcc_concrete_mix")
+                    if hasattr(self, 'emb_sh_conc_mix') and rcc_mx:
+                        idx = self.emb_sh_conc_mix.findText(str(rcc_mx))
+                        if idx >= 0: self.emb_sh_conc_mix.setCurrentIndex(idx)
+                    rb_dia = sh_rebar.get("main_bar_dia_mm") if sh_rebar.get("main_bar_dia_mm") is not None else sh_d.get("rebar_diameter_mm")
+                    if hasattr(self, 'emb_sh_rebar_dia') and rb_dia is not None:
+                        self.emb_sh_rebar_dia.setValue(float(rb_dia))
+                    rb_sp = sh_rebar.get("spacing_mm") if sh_rebar.get("spacing_mm") is not None else sh_d.get("rebar_spacing_mm")
+                    if hasattr(self, 'emb_sh_rebar_spacing') and rb_sp is not None:
+                        self.emb_sh_rebar_spacing.setValue(float(rb_sp))
+                    rb_tie = sh_rebar.get("distribution_bar_dia_mm") if sh_rebar.get("distribution_bar_dia_mm") is not None else sh_d.get("tie_bar_dia_mm")
+                    if hasattr(self, 'emb_sh_tie_dia') and rb_tie is not None:
+                        self.emb_sh_tie_dia.setValue(float(rb_tie))
+
+                    # Pipeline fields
+                    pl_val = sh_pipe.get("pipe_segment_length_m") or sh_pipe.get("pipe_length_m") or sh_d.get("pipe_segment_length_m") or sh_d.get("pipe_length_m") or sh_d.get("segment_length_m")
+                    if hasattr(self, 'emb_sh_pipe_len') and pl_val:
+                        self.emb_sh_pipe_len.setValue(float(pl_val))
+                    pd_val = sh_pipe.get("pipe_diameter_mm") if sh_pipe.get("pipe_diameter_mm") is not None else sh_d.get("pipe_diameter_mm")
+                    if hasattr(self, 'emb_sh_pipe_dia') and pd_val is not None:
+                        self.emb_sh_pipe_dia.setValue(float(pd_val))
+                    pt_val = sh_pipe.get("pipe_thickness_mm") if sh_pipe.get("pipe_thickness_mm") is not None else sh_d.get("pipe_thickness_mm")
+                    if hasattr(self, 'emb_sh_pipe_thick') and pt_val is not None:
+                        self.emb_sh_pipe_thick.setValue(float(pt_val))
+                    pmh_val = sh_pipe.get("manhole_interval_m") if sh_pipe.get("manhole_interval_m") is not None else sh_d.get("manhole_interval_m")
+                    if hasattr(self, 'emb_sh_mh_dist') and pmh_val is not None:
+                        self.emb_sh_mh_dist.setValue(float(pmh_val))
+                    pmat_val = sh_pipe.get("pipe_material") or sh_d.get("pipe_material")
+                    if hasattr(self, 'emb_sh_pipe_mat') and pmat_val:
+                        idx = self.emb_sh_pipe_mat.findText(str(pmat_val))
+                        if idx >= 0: self.emb_sh_pipe_mat.setCurrentIndex(idx)
+
+                    # Top cover fields
+                    if hasattr(self, 'emb_sh_cov_type') and sh_cov.get("cover_type"):
+                        idx = self.emb_sh_cov_type.findText(str(sh_cov["cover_type"]))
+                        if idx >= 0: self.emb_sh_cov_type.setCurrentIndex(idx)
+                    if hasattr(self, 'emb_sh_cov_thick') and sh_cov.get("cover_thickness_mm") is not None:
+                        self.emb_sh_cov_thick.setValue(float(sh_cov["cover_thickness_mm"]))
+                    if hasattr(self, 'emb_sh_cov_w') and sh_cov.get("cover_width_m") is not None:
+                        self.emb_sh_cov_w.setValue(float(sh_cov["cover_width_m"]))
+                    if hasattr(self, 'emb_sh_cov_dia') and sh_cov.get("rebar_dia_mm") is not None:
+                        self.emb_sh_cov_dia.setValue(float(sh_cov["rebar_dia_mm"]))
+
+                # Chute Drain fields
+                ch_d = emb_net_init.get("chute_drain") or {}
+                if isinstance(ch_d, dict):
+                    ch_exc = ch_d.get("excavation") if isinstance(ch_d.get("excavation"), dict) else {}
+                    ch_pcc = ch_d.get("pcc_bedding") if isinstance(ch_d.get("pcc_bedding"), dict) else {}
+                    ch_rcc = ch_d.get("rcc") if isinstance(ch_d.get("rcc"), dict) else {}
+                    ch_rebar = ch_rcc.get("rebar_cage") if isinstance(ch_rcc.get("rebar_cage"), dict) else {}
+
+                    ch_w_val = ch_exc.get("base_width_m") if ch_exc.get("base_width_m") is not None else ch_d.get("base_width_m")
+                    if hasattr(self, 'emb_ch_w') and ch_w_val is not None:
+                        self.emb_ch_w.setValue(float(ch_w_val))
+                    ch_d_val = ch_exc.get("depth_m") if ch_exc.get("depth_m") is not None else ch_d.get("depth_m")
+                    if hasattr(self, 'emb_ch_d') and ch_d_val is not None:
+                        self.emb_ch_d.setValue(float(ch_d_val))
+                    ch_sl_val = ch_exc.get("slope_length_m") if ch_exc.get("slope_length_m") is not None else ch_d.get("slope_length_m")
+                    if hasattr(self, 'emb_ch_slope_len') and ch_sl_val is not None:
+                        self.emb_ch_slope_len.setValue(float(ch_sl_val))
+                    ch_sp_val = ch_exc.get("spacing_interval_m") if ch_exc.get("spacing_interval_m") is not None else ch_d.get("spacing_interval_m")
+                    if hasattr(self, 'emb_ch_spacing') and ch_sp_val is not None:
+                        self.emb_ch_spacing.setValue(float(ch_sp_val))
+
+                    ch_pcc_th = ch_pcc.get("lining_thickness_mm") if ch_pcc.get("lining_thickness_mm") is not None else ch_d.get("lining_thickness_mm")
+                    if hasattr(self, 'emb_ch_pcc_thick') and ch_pcc_th is not None:
+                        self.emb_ch_pcc_thick.setValue(float(ch_pcc_th))
+                    ch_anc_sp = ch_pcc.get("anchor_lug_spacing_m") if ch_pcc.get("anchor_lug_spacing_m") is not None else ch_d.get("anchor_lug_spacing_m")
+                    if hasattr(self, 'emb_ch_pcc_anchor') and ch_anc_sp is not None:
+                        self.emb_ch_pcc_anchor.setValue(float(ch_anc_sp))
+
+                    ch_mx = ch_rcc.get("concrete_mix") or ch_d.get("rcc_concrete_mix")
+                    if hasattr(self, 'emb_ch_conc_mix') and ch_mx:
+                        idx = self.emb_ch_conc_mix.findText(str(ch_mx))
+                        if idx >= 0: self.emb_ch_conc_mix.setCurrentIndex(idx)
+                    ch_rb_dia = ch_rebar.get("main_bar_dia_mm") if ch_rebar.get("main_bar_dia_mm") is not None else ch_d.get("rebar_diameter_mm")
+                    if hasattr(self, 'emb_ch_rebar_dia') and ch_rb_dia is not None:
+                        self.emb_ch_rebar_dia.setValue(float(ch_rb_dia))
+                    ch_rb_sp = ch_rebar.get("spacing_mm") if ch_rebar.get("spacing_mm") is not None else ch_d.get("rebar_spacing_mm")
+                    if hasattr(self, 'emb_ch_rebar_spacing') and ch_rb_sp is not None:
+                        self.emb_ch_rebar_spacing.setValue(float(ch_rb_sp))
+                    ch_dwl = ch_rebar.get("distribution_bar_dia_mm") if ch_rebar.get("distribution_bar_dia_mm") is not None else ch_d.get("dowel_bar_dia_mm")
+                    if hasattr(self, 'emb_ch_dowel_dia') and ch_dwl is not None:
+                        self.emb_ch_dowel_dia.setValue(float(ch_dwl))
+
+                # Toe Drain fields
                 toe_d = emb_net_init.get("toe_drain") or {}
                 if isinstance(toe_d, dict):
-                    if hasattr(self, 'emb_toe_w') and toe_d.get("base_width_m") is not None:
-                        self.emb_toe_w.setValue(float(toe_d["base_width_m"]))
-                    if hasattr(self, 'emb_toe_d') and toe_d.get("depth_m") is not None:
-                        self.emb_toe_d.setValue(float(toe_d["depth_m"]))
-                    if hasattr(self, 'emb_toe_len') and toe_d.get("length_m") is not None:
-                        self.emb_toe_len.setValue(float(toe_d["length_m"]))
-                    if hasattr(self, 'emb_toe_slope') and toe_d.get("side_slope") is not None:
-                        self.emb_toe_slope.setValue(float(toe_d["side_slope"]))
-                    if hasattr(self, 'emb_toe_pipe_len'):
-                        l_val = toe_d.get("pipe_segment_length_m") or toe_d.get("pipe_length_m") or toe_d.get("segment_length_m")
-                        if l_val:
-                            self.emb_toe_pipe_len.setValue(float(l_val))
-                    if hasattr(self, 'emb_toe_pipe_dia') and (toe_d.get("pipe_diameter_mm") or toe_d.get("pipe_dia_mm")) is not None:
-                        self.emb_toe_pipe_dia.setValue(float(toe_d.get("pipe_diameter_mm") or toe_d.get("pipe_dia_mm")))
-                    if hasattr(self, 'emb_toe_pipe_thick') and toe_d.get("pipe_thickness_mm") is not None:
-                        self.emb_toe_pipe_thick.setValue(float(toe_d["pipe_thickness_mm"]))
-                    if hasattr(self, 'emb_toe_mh_dist') and toe_d.get("manhole_interval_m") is not None:
-                        self.emb_toe_mh_dist.setValue(float(toe_d["manhole_interval_m"]))
-                    if hasattr(self, 'emb_toe_pipe_mat') and toe_d.get("pipe_material"):
-                        idx = self.emb_toe_pipe_mat.findText(str(toe_d["pipe_material"]))
-                        if idx >= 0:
-                            self.emb_toe_pipe_mat.setCurrentIndex(idx)
-                    if hasattr(self, 'emb_toe_pcc_thick') and toe_d.get("lining_thickness_mm") is not None:
-                        self.emb_toe_pcc_thick.setValue(float(toe_d["lining_thickness_mm"]))
-                    if hasattr(self, 'emb_toe_pcc_mix') and toe_d.get("concrete_mix"):
-                        idx = self.emb_toe_pcc_mix.findText(str(toe_d["concrete_mix"]))
-                        if idx >= 0:
-                            self.emb_toe_pcc_mix.setCurrentIndex(idx)
-                    if hasattr(self, 'emb_toe_rebar_dia') and toe_d.get("rebar_diameter_mm") is not None:
-                        self.emb_toe_rebar_dia.setValue(float(toe_d["rebar_diameter_mm"]))
-                    if hasattr(self, 'emb_toe_rebar_spacing') and toe_d.get("rebar_spacing_mm") is not None:
-                        self.emb_toe_rebar_spacing.setValue(float(toe_d["rebar_spacing_mm"]))
-                    if hasattr(self, 'emb_toe_dist_dia') and toe_d.get("tie_bar_dia_mm") is not None:
-                        self.emb_toe_dist_dia.setValue(float(toe_d["tie_bar_dia_mm"]))
-                    if hasattr(self, 'emb_toe_conc_mix') and toe_d.get("rcc_concrete_mix"):
-                        idx = self.emb_toe_conc_mix.findText(str(toe_d["rcc_concrete_mix"]))
-                        if idx >= 0:
-                            self.emb_toe_conc_mix.setCurrentIndex(idx)
-                    # ===== VEDANT CHANGE embankment_slope_restore START | 29-10-2026 17:05 =====
-                    if hasattr(self, 'emb_toe_slope_pct') and toe_d.get("longitudinal_slope_pct") is not None:
-                        self.emb_toe_slope_pct.setValue(float(toe_d["longitudinal_slope_pct"]))
-                    if hasattr(self, 'emb_toe_slope_direction') and toe_d.get("slope_direction"):
-                        idx = self.emb_toe_slope_direction.findText(str(toe_d["slope_direction"]))
+                    toe_exc = toe_d.get("excavation") if isinstance(toe_d.get("excavation"), dict) else {}
+                    toe_pcc = toe_d.get("pcc_bedding") if isinstance(toe_d.get("pcc_bedding"), dict) else {}
+                    toe_rcc = toe_d.get("rcc") if isinstance(toe_d.get("rcc"), dict) else {}
+                    toe_rebar = toe_rcc.get("rebar_cage") if isinstance(toe_rcc.get("rebar_cage"), dict) else {}
+                    toe_pipe = toe_d.get("pipeline") if isinstance(toe_d.get("pipeline"), dict) else {}
+                    toe_cov = toe_d.get("top_cover") if isinstance(toe_d.get("top_cover"), dict) else {}
+
+                    tbw = toe_exc.get("base_width_m") if toe_exc.get("base_width_m") is not None else toe_d.get("base_width_m")
+                    if hasattr(self, 'emb_toe_w') and tbw is not None:
+                        self.emb_toe_w.setValue(float(tbw))
+                    tdep = toe_exc.get("depth_m") if toe_exc.get("depth_m") is not None else toe_d.get("depth_m")
+                    if hasattr(self, 'emb_toe_d') and tdep is not None:
+                        self.emb_toe_d.setValue(float(tdep))
+                    tlen = toe_exc.get("length_m") if toe_exc.get("length_m") is not None else toe_d.get("length_m")
+                    if hasattr(self, 'emb_toe_len') and tlen is not None:
+                        self.emb_toe_len.setValue(float(tlen))
+                    tslope = toe_exc.get("side_slope") if toe_exc.get("side_slope") is not None else toe_d.get("side_slope")
+                    if hasattr(self, 'emb_toe_slope') and tslope is not None:
+                        self.emb_toe_slope.setValue(float(tslope))
+                    tslope_pct = toe_exc.get("longitudinal_slope_pct") if toe_exc.get("longitudinal_slope_pct") is not None else toe_d.get("longitudinal_slope_pct")
+                    if hasattr(self, 'emb_toe_slope_pct') and tslope_pct is not None:
+                        self.emb_toe_slope_pct.setValue(float(tslope_pct))
+                    tslope_dir = toe_exc.get("slope_direction") or toe_d.get("slope_direction")
+                    if hasattr(self, 'emb_toe_slope_direction') and tslope_dir:
+                        idx = self.emb_toe_slope_direction.findText(str(tslope_dir))
                         if idx >= 0: self.emb_toe_slope_direction.setCurrentIndex(idx)
-                    if hasattr(self, 'emb_toe_slope_start_ch') and toe_d.get("slope_start_chainage"):
-                        self.emb_toe_slope_start_ch.setText(str(toe_d["slope_start_chainage"]))
-                    # ===== VEDANT CHANGE embankment_slope_restore END | 29-10-2026 17:05 =====
+                    tslope_ch = toe_exc.get("slope_start_chainage") or toe_d.get("slope_start_chainage")
+                    if hasattr(self, 'emb_toe_slope_start_ch') and tslope_ch:
+                        self.emb_toe_slope_start_ch.setText(str(tslope_ch))
+
+                    tpcc_th = toe_pcc.get("lining_thickness_mm") if toe_pcc.get("lining_thickness_mm") is not None else toe_d.get("lining_thickness_mm")
+                    if hasattr(self, 'emb_toe_pcc_thick') and tpcc_th is not None:
+                        self.emb_toe_pcc_thick.setValue(float(tpcc_th))
+                    tpcc_mx = toe_pcc.get("concrete_mix") or toe_d.get("concrete_mix")
+                    if hasattr(self, 'emb_toe_pcc_mix') and tpcc_mx:
+                        idx = self.emb_toe_pcc_mix.findText(str(tpcc_mx))
+                        if idx >= 0: self.emb_toe_pcc_mix.setCurrentIndex(idx)
+
+                    trcc_mx = toe_rcc.get("concrete_mix") or toe_d.get("rcc_concrete_mix")
+                    if hasattr(self, 'emb_toe_conc_mix') and trcc_mx:
+                        idx = self.emb_toe_conc_mix.findText(str(trcc_mx))
+                        if idx >= 0: self.emb_toe_conc_mix.setCurrentIndex(idx)
+                    trb_dia = toe_rebar.get("main_bar_dia_mm") if toe_rebar.get("main_bar_dia_mm") is not None else toe_d.get("rebar_diameter_mm")
+                    if hasattr(self, 'emb_toe_rebar_dia') and trb_dia is not None:
+                        self.emb_toe_rebar_dia.setValue(float(trb_dia))
+                    trb_sp = toe_rebar.get("spacing_mm") if toe_rebar.get("spacing_mm") is not None else toe_d.get("rebar_spacing_mm")
+                    if hasattr(self, 'emb_toe_rebar_spacing') and trb_sp is not None:
+                        self.emb_toe_rebar_spacing.setValue(float(trb_sp))
+                    trb_dist = toe_rebar.get("distribution_bar_dia_mm") if toe_rebar.get("distribution_bar_dia_mm") is not None else toe_d.get("tie_bar_dia_mm")
+                    if hasattr(self, 'emb_toe_dist_dia') and trb_dist is not None:
+                        self.emb_toe_dist_dia.setValue(float(trb_dist))
+
+                    tpl_val = toe_pipe.get("pipe_segment_length_m") or toe_pipe.get("pipe_length_m") or toe_d.get("pipe_segment_length_m") or toe_d.get("pipe_length_m") or toe_d.get("segment_length_m")
+                    if hasattr(self, 'emb_toe_pipe_len') and tpl_val:
+                        self.emb_toe_pipe_len.setValue(float(tpl_val))
+                    tpd_val = toe_pipe.get("pipe_diameter_mm") if toe_pipe.get("pipe_diameter_mm") is not None else (toe_d.get("pipe_diameter_mm") or toe_d.get("pipe_dia_mm"))
+                    if hasattr(self, 'emb_toe_pipe_dia') and tpd_val is not None:
+                        self.emb_toe_pipe_dia.setValue(float(tpd_val))
+                    tpt_val = toe_pipe.get("pipe_thickness_mm") if toe_pipe.get("pipe_thickness_mm") is not None else toe_d.get("pipe_thickness_mm")
+                    if hasattr(self, 'emb_toe_pipe_thick') and tpt_val is not None:
+                        self.emb_toe_pipe_thick.setValue(float(tpt_val))
+                    tpmh_val = toe_pipe.get("manhole_interval_m") if toe_pipe.get("manhole_interval_m") is not None else toe_d.get("manhole_interval_m")
+                    if hasattr(self, 'emb_toe_mh_dist') and tpmh_val is not None:
+                        self.emb_toe_mh_dist.setValue(float(tpmh_val))
+                    tpmat_val = toe_pipe.get("pipe_material") or toe_d.get("pipe_material")
+                    if hasattr(self, 'emb_toe_pipe_mat') and tpmat_val:
+                        idx = self.emb_toe_pipe_mat.findText(str(tpmat_val))
+                        if idx >= 0: self.emb_toe_pipe_mat.setCurrentIndex(idx)
+
+                    if hasattr(self, 'emb_toe_cov_type') and toe_cov.get("cover_type"):
+                        idx = self.emb_toe_cov_type.findText(str(toe_cov["cover_type"]))
+                        if idx >= 0: self.emb_toe_cov_type.setCurrentIndex(idx)
+                    if hasattr(self, 'emb_toe_cov_thick') and toe_cov.get("cover_thickness_mm") is not None:
+                        self.emb_toe_cov_thick.setValue(float(toe_cov["cover_thickness_mm"]))
+                    if hasattr(self, 'emb_toe_cov_w') and toe_cov.get("cover_width_m") is not None:
+                        self.emb_toe_cov_w.setValue(float(toe_cov["cover_width_m"]))
+
+                # Transition Catch Pit
+                cp_d = emb_net_init.get("catch_pit") or {}
+                if isinstance(cp_d, dict):
+                    if hasattr(self, 'emb_cp_w') and cp_d.get("inside_width_m") is not None:
+                        self.emb_cp_w.setValue(float(cp_d["inside_width_m"]))
+                    if hasattr(self, 'emb_cp_l_spin') and cp_d.get("inside_length_m") is not None:
+                        self.emb_cp_l_spin.setValue(float(cp_d["inside_length_m"]))
+                    if hasattr(self, 'emb_cp_sump') and cp_d.get("sump_depth_mm") is not None:
+                        self.emb_cp_sump.setValue(float(cp_d["sump_depth_mm"]))
+                    if hasattr(self, 'emb_cp_wall') and cp_d.get("wall_thickness_mm") is not None:
+                        self.emb_cp_wall.setValue(float(cp_d["wall_thickness_mm"]))
+                    if hasattr(self, 'emb_cp_spacing') and cp_d.get("catch_pit_interval_m") is not None:
+                        self.emb_cp_spacing.setValue(float(cp_d["catch_pit_interval_m"]))
+            # ===== VEDANT CHANGE embankment_drainage_sequenced_load END | 02-11-2026 10:15 =====
             # ===== VEDANT CHANGE embankment_pipe_and_excavation_restore END | 29-10-2026 16:41 =====
 
             # ===== VEDANT CHANGE embankment_drainage_components_dialog END | 17-10-2026 =====
@@ -27491,64 +27790,286 @@ class PipeDrainageConfigDialog(QDialog):
         )
         if has_emb or is_open_sys:
             # ===== VEDANT CHANGE embankment_separate_pipe_fields START | 29-10-2026 17:05 =====
-            # Save separate user-configurable dimensions, slopes, and modular pipe parameters for embankment drains
+            # ===== VEDANT CHANGE embankment_drainage_sequenced_json START | 02-11-2026 10:15 =====
+            # Save embankment drain network in exact dialog box input sequence: excavation -> pcc_bedding -> rcc (with standard rebar_cage) -> pipeline -> top_cover
+            sh_base_w = float(self.emb_sh_base_w.value()) if hasattr(self, 'emb_sh_base_w') else 0.60
+            sh_depth_m = float(self.emb_sh_depth.value()) if hasattr(self, 'emb_sh_depth') else 0.60
+            sh_len_m = float(self.emb_sh_len.value()) if hasattr(self, 'emb_sh_len') else total_len
+            sh_slope = float(self.emb_sh_slope.value()) if hasattr(self, 'emb_sh_slope') else 0.50
+            sh_slope_pct = float(self.emb_sh_slope_pct.value()) if hasattr(self, 'emb_sh_slope_pct') else slope_pct
+            sh_slope_dir = self.emb_sh_slope_direction.currentText() if hasattr(self, 'emb_sh_slope_direction') else "Down Gradient (Falling)"
+            sh_slope_start = self.emb_sh_slope_start_ch.text() if hasattr(self, 'emb_sh_slope_start_ch') else f"{from_km}+{str(int(from_ch)).zfill(3)}"
+            sh_exc_type = self.emb_sh_exc_type_combo.currentText() if hasattr(self, 'emb_sh_exc_type_combo') else "Trench Box Excavation (Shoring Shield / Safety Box)"
+            sh_pcc_thick = float(self.emb_sh_pcc_thick.value()) if hasattr(self, 'emb_sh_pcc_thick') else 150.0
+            sh_pcc_mix = self.emb_sh_pcc_mix.currentText() if hasattr(self, 'emb_sh_pcc_mix') else "M15 Plain Cement Concrete (PCC)"
+            sh_rcc_mix = self.emb_sh_conc_mix.currentText() if hasattr(self, 'emb_sh_conc_mix') else "M25 Structural Concrete"
+            sh_rebar_dia = float(self.emb_sh_rebar_dia.value()) if hasattr(self, 'emb_sh_rebar_dia') else 12.0
+            sh_rebar_sp = float(self.emb_sh_rebar_spacing.value()) if hasattr(self, 'emb_sh_rebar_spacing') else 150.0
+            sh_tie_dia = float(self.emb_sh_tie_dia.value()) if hasattr(self, 'emb_sh_tie_dia') else 10.0
+            sh_dist_sp = float(self.rebar_horiz_spacing_spin.value()) if hasattr(self, 'rebar_horiz_spacing_spin') else 200.0
+            sh_clear_cov = float(self.rebar_clear_cover_spin.value()) if hasattr(self, 'rebar_clear_cover_spin') else 40.0
+            sh_steel_gr = self.rebar_grade_combo.currentText() if hasattr(self, 'rebar_grade_combo') else "Fe500D TMT Rebar (IS 1786)"
+            sh_dbl_mesh = bool(self.chk_rebar_double_mesh.isChecked()) if hasattr(self, 'chk_rebar_double_mesh') else False
+            sh_p_mat = self.emb_sh_pipe_mat.currentText() if hasattr(self, 'emb_sh_pipe_mat') else "RCC IS 458 Class NP3"
+            sh_p_dia = float(self.emb_sh_pipe_dia.value()) if hasattr(self, 'emb_sh_pipe_dia') else 600.0
+            sh_p_th = float(self.emb_sh_pipe_thick.value()) if hasattr(self, 'emb_sh_pipe_thick') else 50.0
+            sh_mh_dist = float(self.emb_sh_mh_dist.value()) if hasattr(self, 'emb_sh_mh_dist') else 30.0
+            sh_p_len = float(self.emb_sh_pipe_len.value()) if hasattr(self, 'emb_sh_pipe_len') else 2.50
+            sh_cov_type = self.emb_sh_cov_type.currentText() if hasattr(self, 'emb_sh_cov_type') else "Precast RCC Concrete Cover Slab (Removable)"
+            sh_cov_th = float(self.emb_sh_cov_thick.value()) if hasattr(self, 'emb_sh_cov_thick') else 100.0
+            sh_cov_w = float(self.emb_sh_cov_w.value()) if hasattr(self, 'emb_sh_cov_w') else 0.80
+            sh_cov_dia = float(self.emb_sh_cov_dia.value()) if hasattr(self, 'emb_sh_cov_dia') else 10.0
+
+            ch_w = float(self.emb_ch_w.value()) if hasattr(self, 'emb_ch_w') else 0.50
+            ch_d = float(self.emb_ch_d.value()) if hasattr(self, 'emb_ch_d') else 0.40
+            ch_slope_len = float(self.emb_ch_slope_len.value()) if hasattr(self, 'emb_ch_slope_len') else 15.0
+            ch_spacing = float(self.emb_ch_spacing.value()) if hasattr(self, 'emb_ch_spacing') else 30.0
+            ch_pcc_th = float(self.emb_ch_pcc_thick.value()) if hasattr(self, 'emb_ch_pcc_thick') else 150.0
+            ch_anchor_sp = float(self.emb_ch_pcc_anchor.value()) if hasattr(self, 'emb_ch_pcc_anchor') else 3.0
+            ch_rcc_mix = self.emb_ch_conc_mix.currentText() if hasattr(self, 'emb_ch_conc_mix') else "M25 High Strength Concrete"
+            ch_rebar_dia = float(self.emb_ch_rebar_dia.value()) if hasattr(self, 'emb_ch_rebar_dia') else 10.0
+            ch_rebar_sp = float(self.emb_ch_rebar_spacing.value()) if hasattr(self, 'emb_ch_rebar_spacing') else 150.0
+            ch_dowel_dia = float(self.emb_ch_dowel_dia.value()) if hasattr(self, 'emb_ch_dowel_dia') else 12.0
+
+            toe_base_w = float(self.emb_toe_w.value()) if hasattr(self, 'emb_toe_w') else 0.80
+            toe_depth_m = float(self.emb_toe_d.value()) if hasattr(self, 'emb_toe_d') else 0.75
+            toe_len_m = float(self.emb_toe_len.value()) if hasattr(self, 'emb_toe_len') else total_len
+            toe_slope = float(self.emb_toe_slope.value()) if hasattr(self, 'emb_toe_slope') else 1.50
+            toe_slope_pct = float(self.emb_toe_slope_pct.value()) if hasattr(self, 'emb_toe_slope_pct') else slope_pct
+            toe_slope_dir = self.emb_toe_slope_direction.currentText() if hasattr(self, 'emb_toe_slope_direction') else "Down Gradient (Falling)"
+            toe_slope_start = self.emb_toe_slope_start_ch.text() if hasattr(self, 'emb_toe_slope_start_ch') else f"{from_km}+{str(int(from_ch)).zfill(3)}"
+            toe_pcc_thick = float(self.emb_toe_pcc_thick.value()) if hasattr(self, 'emb_toe_pcc_thick') else 150.0
+            toe_pcc_mix = self.emb_toe_pcc_mix.currentText() if hasattr(self, 'emb_toe_pcc_mix') else "M15 Plain Cement Concrete (PCC)"
+            toe_rcc_mix = self.emb_toe_conc_mix.currentText() if hasattr(self, 'emb_toe_conc_mix') else "M25 Structural Concrete"
+            toe_rebar_dia = float(self.emb_toe_rebar_dia.value()) if hasattr(self, 'emb_toe_rebar_dia') else 12.0
+            toe_rebar_sp = float(self.emb_toe_rebar_spacing.value()) if hasattr(self, 'emb_toe_rebar_spacing') else 150.0
+            toe_dist_dia = float(self.emb_toe_dist_dia.value()) if hasattr(self, 'emb_toe_dist_dia') else 10.0
+            toe_p_mat = self.emb_toe_pipe_mat.currentText() if hasattr(self, 'emb_toe_pipe_mat') else "Perforated RCC Sub-Drain"
+            toe_p_dia = float(self.emb_toe_pipe_dia.value()) if hasattr(self, 'emb_toe_pipe_dia') else 450.0
+            toe_p_th = float(self.emb_toe_pipe_thick.value()) if hasattr(self, 'emb_toe_pipe_thick') else 40.0
+            toe_mh_dist = float(self.emb_toe_mh_dist.value()) if hasattr(self, 'emb_toe_mh_dist') else 50.0
+            toe_p_len = float(self.emb_toe_pipe_len.value()) if hasattr(self, 'emb_toe_pipe_len') else 2.50
+            toe_cov_type = self.emb_toe_cov_type.currentText() if hasattr(self, 'emb_toe_cov_type') else "Open Channel (No Cover Slab)"
+            toe_cov_th = float(self.emb_toe_cov_thick.value()) if hasattr(self, 'emb_toe_cov_thick') else 100.0
+            toe_cov_w = float(self.emb_toe_cov_w.value()) if hasattr(self, 'emb_toe_cov_w') else 1.00
+
             system_json["embankment_drain_network"] = {
                 "enabled": has_emb,
                 "shoulder_drain": {
-                    # ===== VEDANT CHANGE shoulder_drain_excavation_type START | 30-10-2026 16:35 =====
-                    # Save shoulder drain excavation type selected by user
-                    "excavation_type": self.emb_sh_exc_type_combo.currentText() if hasattr(self, 'emb_sh_exc_type_combo') else "Trench Box Excavation (Shoring Shield / Safety Box)",
-                    # ===== VEDANT CHANGE shoulder_drain_excavation_type END | 30-10-2026 16:35 =====
-                    "base_width_m": float(self.emb_sh_base_w.value()) if hasattr(self, 'emb_sh_base_w') else 0.60,
-                    "depth_m": float(self.emb_sh_depth.value()) if hasattr(self, 'emb_sh_depth') else 0.60,
-                    "length_m": float(self.emb_sh_len.value()) if hasattr(self, 'emb_sh_len') else total_len,
-                    "side_slope": float(self.emb_sh_slope.value()) if hasattr(self, 'emb_sh_slope') else 0.50,
-                    "longitudinal_slope_pct": float(self.emb_sh_slope_pct.value()) if hasattr(self, 'emb_sh_slope_pct') else slope_pct,
-                    "slope_start_chainage": self.emb_sh_slope_start_ch.text() if hasattr(self, 'emb_sh_slope_start_ch') else f"{from_km}+{str(int(from_ch)).zfill(3)}",
-                    "slope_direction": self.emb_sh_slope_direction.currentText() if hasattr(self, 'emb_sh_slope_direction') else "Down Gradient (Falling)",
-                    "pipe_material": self.emb_sh_pipe_mat.currentText() if hasattr(self, 'emb_sh_pipe_mat') else "RCC IS 458 Class NP3",
-                    "pipe_diameter_mm": float(self.emb_sh_pipe_dia.value()) if hasattr(self, 'emb_sh_pipe_dia') else 600.0,
-                    "pipe_dia_mm": float(self.emb_sh_pipe_dia.value()) if hasattr(self, 'emb_sh_pipe_dia') else 600.0,
-                    "pipe_thickness_mm": float(self.emb_sh_pipe_thick.value()) if hasattr(self, 'emb_sh_pipe_thick') else 50.0,
-                    "manhole_interval_m": float(self.emb_sh_mh_dist.value()) if hasattr(self, 'emb_sh_mh_dist') else 30.0,
-                    "pipe_segment_length_m": float(self.emb_sh_pipe_len.value()) if hasattr(self, 'emb_sh_pipe_len') else 2.50,
-                    "pipe_length_m": float(self.emb_sh_pipe_len.value()) if hasattr(self, 'emb_sh_pipe_len') else 2.50,
-                    "lining_thickness_mm": float(self.emb_sh_pcc_thick.value()) if hasattr(self, 'emb_sh_pcc_thick') else 150.0,
-                    "concrete_mix": self.emb_sh_pcc_mix.currentText() if hasattr(self, 'emb_sh_pcc_mix') else "M15 Plain Cement Concrete (PCC)",
-                    "rebar_diameter_mm": float(self.emb_sh_rebar_dia.value()) if hasattr(self, 'emb_sh_rebar_dia') else 10.0,
-                    "rebar_spacing_mm": float(self.emb_sh_rebar_spacing.value()) if hasattr(self, 'emb_sh_rebar_spacing') else 150.0,
-                    "tie_bar_dia_mm": float(self.emb_sh_tie_dia.value()) if hasattr(self, 'emb_sh_tie_dia') else 8.0,
-                    "rcc_concrete_mix": self.emb_sh_conc_mix.currentText() if hasattr(self, 'emb_sh_conc_mix') else "M25 Structural Concrete"
+                    # 1. Shoulder Drain Excavation
+                    "excavation": {
+                        "excavation_type": sh_exc_type,
+                        "base_width_m": sh_base_w,
+                        "depth_m": sh_depth_m,
+                        "length_m": sh_len_m,
+                        "side_slope": sh_slope,
+                        "longitudinal_slope_pct": sh_slope_pct,
+                        "slope_direction": sh_slope_dir,
+                        "slope_start_chainage": sh_slope_start
+                    },
+                    # 2. Shoulder Drain PCC Bedding Foundation
+                    "pcc_bedding": {
+                        "enabled": True,
+                        "lining_thickness_mm": sh_pcc_thick,
+                        "concrete_mix": sh_pcc_mix
+                    },
+                    # 3. Shoulder Drain RCC & Standard Rebar Cage
+                    "rcc": {
+                        "enabled": True,
+                        "concrete_mix": sh_rcc_mix,
+                        "rebar_cage": {
+                            "enabled": True,
+                            "main_bar_dia_mm": sh_rebar_dia,
+                            "spacing_mm": sh_rebar_sp,
+                            "distribution_bar_dia_mm": sh_tie_dia,
+                            "distribution_spacing_mm": sh_dist_sp,
+                            "bottom_bar_dia_mm": sh_rebar_dia,
+                            "bottom_spacing_mm": sh_rebar_sp,
+                            "clear_cover_mm": sh_clear_cov,
+                            "steel_grade": sh_steel_gr,
+                            "double_mesh": sh_dbl_mesh
+                        }
+                    },
+                    # 4. Shoulder Drain Pipeline Conduit & Chambers
+                    "pipeline": {
+                        "enabled": True,
+                        "pipe_material": sh_p_mat,
+                        "pipe_diameter_mm": sh_p_dia,
+                        "pipe_dia_mm": sh_p_dia,
+                        "pipe_thickness_mm": sh_p_th,
+                        "pipe_segment_length_m": sh_p_len,
+                        "pipe_length_m": sh_p_len,
+                        "manhole_interval_m": sh_mh_dist
+                    },
+                    # 5. Shoulder Drain Top Cover
+                    "top_cover": {
+                        "enabled": True,
+                        "cover_type": sh_cov_type,
+                        "cover_thickness_mm": sh_cov_th,
+                        "cover_width_m": sh_cov_w,
+                        "rebar_dia_mm": sh_cov_dia
+                    },
+                    # Backward-compatibility flat keys
+                    "excavation_type": sh_exc_type,
+                    "base_width_m": sh_base_w,
+                    "depth_m": sh_depth_m,
+                    "length_m": sh_len_m,
+                    "side_slope": sh_slope,
+                    "longitudinal_slope_pct": sh_slope_pct,
+                    "slope_start_chainage": sh_slope_start,
+                    "slope_direction": sh_slope_dir,
+                    "pipe_material": sh_p_mat,
+                    "pipe_diameter_mm": sh_p_dia,
+                    "pipe_dia_mm": sh_p_dia,
+                    "pipe_thickness_mm": sh_p_th,
+                    "manhole_interval_m": sh_mh_dist,
+                    "pipe_segment_length_m": sh_p_len,
+                    "pipe_length_m": sh_p_len,
+                    "lining_thickness_mm": sh_pcc_thick,
+                    "concrete_mix": sh_pcc_mix,
+                    "rebar_diameter_mm": sh_rebar_dia,
+                    "rebar_spacing_mm": sh_rebar_sp,
+                    "tie_bar_dia_mm": sh_tie_dia,
+                    "rcc_concrete_mix": sh_rcc_mix
                 },
                 "chute_drain": {
-                    "base_width_m": float(self.emb_ch_w.value()) if hasattr(self, 'emb_ch_w') else 0.50,
-                    "depth_m": float(self.emb_ch_d.value()) if hasattr(self, 'emb_ch_d') else 0.40,
-                    "slope_length_m": float(self.emb_ch_slope_len.value()) if hasattr(self, 'emb_ch_slope_len') else 15.0,
-                    "spacing_interval_m": float(self.emb_ch_spacing.value()) if hasattr(self, 'emb_ch_spacing') else 30.0
+                    # 1. Chute Drain Excavation
+                    "excavation": {
+                        "base_width_m": ch_w,
+                        "depth_m": ch_d,
+                        "slope_length_m": ch_slope_len,
+                        "spacing_interval_m": ch_spacing
+                    },
+                    # 2. Chute Drain PCC Bedding
+                    "pcc_bedding": {
+                        "enabled": True,
+                        "lining_thickness_mm": ch_pcc_th,
+                        "anchor_lug_spacing_m": ch_anchor_sp,
+                        "concrete_mix": "M15 Plain Cement Concrete (PCC)"
+                    },
+                    # 3. Chute Drain RCC & Standard Rebar Cage
+                    "rcc": {
+                        "enabled": True,
+                        "concrete_mix": ch_rcc_mix,
+                        "rebar_cage": {
+                            "enabled": True,
+                            "main_bar_dia_mm": ch_rebar_dia,
+                            "spacing_mm": ch_rebar_sp,
+                            "distribution_bar_dia_mm": ch_dowel_dia,
+                            "distribution_spacing_mm": sh_dist_sp,
+                            "bottom_bar_dia_mm": ch_rebar_dia,
+                            "bottom_spacing_mm": ch_rebar_sp,
+                            "clear_cover_mm": sh_clear_cov,
+                            "steel_grade": sh_steel_gr,
+                            "double_mesh": sh_dbl_mesh
+                        }
+                    },
+                    # 4. Chute Drain Pipeline (Open Flume)
+                    "pipeline": {
+                        "enabled": False,
+                        "pipe_type": "Open High-Velocity Flume (No Conduit)"
+                    },
+                    # 5. Chute Drain Top Cover (Open)
+                    "top_cover": {
+                        "enabled": False,
+                        "cover_type": "Open Flume (No Cover Slab)"
+                    },
+                    # Backward-compatibility flat keys
+                    "base_width_m": ch_w,
+                    "depth_m": ch_d,
+                    "slope_length_m": ch_slope_len,
+                    "spacing_interval_m": ch_spacing,
+                    "lining_thickness_mm": ch_pcc_th,
+                    "anchor_lug_spacing_m": ch_anchor_sp,
+                    "rebar_diameter_mm": ch_rebar_dia,
+                    "rebar_spacing_mm": ch_rebar_sp,
+                    "dowel_bar_dia_mm": ch_dowel_dia,
+                    "rcc_concrete_mix": ch_rcc_mix
                 },
                 "toe_drain": {
-                    "base_width_m": float(self.emb_toe_w.value()) if hasattr(self, 'emb_toe_w') else 0.80,
-                    "depth_m": float(self.emb_toe_d.value()) if hasattr(self, 'emb_toe_d') else 0.75,
-                    "length_m": float(self.emb_toe_len.value()) if hasattr(self, 'emb_toe_len') else total_len,
-                    "side_slope": float(self.emb_toe_slope.value()) if hasattr(self, 'emb_toe_slope') else 1.50,
-                    "longitudinal_slope_pct": float(self.emb_toe_slope_pct.value()) if hasattr(self, 'emb_toe_slope_pct') else slope_pct,
-                    "slope_start_chainage": self.emb_toe_slope_start_ch.text() if hasattr(self, 'emb_toe_slope_start_ch') else f"{from_km}+{str(int(from_ch)).zfill(3)}",
-                    "slope_direction": self.emb_toe_slope_direction.currentText() if hasattr(self, 'emb_toe_slope_direction') else "Down Gradient (Falling)",
-                    "pipe_material": self.emb_toe_pipe_mat.currentText() if hasattr(self, 'emb_toe_pipe_mat') else "Perforated RCC Sub-Drain",
-                    "pipe_diameter_mm": float(self.emb_toe_pipe_dia.value()) if hasattr(self, 'emb_toe_pipe_dia') else 450.0,
-                    "pipe_dia_mm": float(self.emb_toe_pipe_dia.value()) if hasattr(self, 'emb_toe_pipe_dia') else 450.0,
-                    "pipe_thickness_mm": float(self.emb_toe_pipe_thick.value()) if hasattr(self, 'emb_toe_pipe_thick') else 40.0,
-                    "manhole_interval_m": float(self.emb_toe_mh_dist.value()) if hasattr(self, 'emb_toe_mh_dist') else 50.0,
-                    "pipe_segment_length_m": float(self.emb_toe_pipe_len.value()) if hasattr(self, 'emb_toe_pipe_len') else 2.50,
-                    "pipe_length_m": float(self.emb_toe_pipe_len.value()) if hasattr(self, 'emb_toe_pipe_len') else 2.50,
-                    "lining_thickness_mm": float(self.emb_toe_pcc_thick.value()) if hasattr(self, 'emb_toe_pcc_thick') else 150.0,
-                    "concrete_mix": self.emb_toe_pcc_mix.currentText() if hasattr(self, 'emb_toe_pcc_mix') else "M15 Plain Cement Concrete (PCC)",
-                    "rebar_diameter_mm": float(self.emb_toe_rebar_dia.value()) if hasattr(self, 'emb_toe_rebar_dia') else 12.0,
-                    "rebar_spacing_mm": float(self.emb_toe_rebar_spacing.value()) if hasattr(self, 'emb_toe_rebar_spacing') else 150.0,
-                    "tie_bar_dia_mm": float(self.emb_toe_dist_dia.value()) if hasattr(self, 'emb_toe_dist_dia') else 10.0,
-                    "rcc_concrete_mix": self.emb_toe_conc_mix.currentText() if hasattr(self, 'emb_toe_conc_mix') else "M25 Structural Concrete"
+                    # 1. Toe Drain Excavation
+                    "excavation": {
+                        "base_width_m": toe_base_w,
+                        "depth_m": toe_depth_m,
+                        "length_m": toe_len_m,
+                        "side_slope": toe_slope,
+                        "longitudinal_slope_pct": toe_slope_pct,
+                        "slope_direction": toe_slope_dir,
+                        "slope_start_chainage": toe_slope_start
+                    },
+                    # 2. Toe Drain PCC Foundation Bedding
+                    "pcc_bedding": {
+                        "enabled": True,
+                        "lining_thickness_mm": toe_pcc_thick,
+                        "concrete_mix": toe_pcc_mix
+                    },
+                    # 3. Toe Drain RCC & Standard Rebar Cage
+                    "rcc": {
+                        "enabled": True,
+                        "concrete_mix": toe_rcc_mix,
+                        "rebar_cage": {
+                            "enabled": True,
+                            "main_bar_dia_mm": toe_rebar_dia,
+                            "spacing_mm": toe_rebar_sp,
+                            "distribution_bar_dia_mm": toe_dist_dia,
+                            "distribution_spacing_mm": sh_dist_sp,
+                            "bottom_bar_dia_mm": toe_rebar_dia,
+                            "bottom_spacing_mm": toe_rebar_sp,
+                            "clear_cover_mm": sh_clear_cov,
+                            "steel_grade": sh_steel_gr,
+                            "double_mesh": sh_dbl_mesh
+                        }
+                    },
+                    # 4. Toe Drain Pipeline Conduit & Chambers
+                    "pipeline": {
+                        "enabled": True,
+                        "pipe_material": toe_p_mat,
+                        "pipe_diameter_mm": toe_p_dia,
+                        "pipe_dia_mm": toe_p_dia,
+                        "pipe_thickness_mm": toe_p_th,
+                        "pipe_segment_length_m": toe_p_len,
+                        "pipe_length_m": toe_p_len,
+                        "manhole_interval_m": toe_mh_dist
+                    },
+                    # 5. Toe Drain Top Cover
+                    "top_cover": {
+                        "enabled": True,
+                        "cover_type": toe_cov_type,
+                        "cover_thickness_mm": toe_cov_th,
+                        "cover_width_m": toe_cov_w
+                    },
+                    # Backward-compatibility flat keys
+                    "base_width_m": toe_base_w,
+                    "depth_m": toe_depth_m,
+                    "length_m": toe_len_m,
+                    "side_slope": toe_slope,
+                    "longitudinal_slope_pct": toe_slope_pct,
+                    "slope_start_chainage": toe_slope_start,
+                    "slope_direction": toe_slope_dir,
+                    "pipe_material": toe_p_mat,
+                    "pipe_diameter_mm": toe_p_dia,
+                    "pipe_dia_mm": toe_p_dia,
+                    "pipe_thickness_mm": toe_p_th,
+                    "manhole_interval_m": toe_mh_dist,
+                    "pipe_segment_length_m": toe_p_len,
+                    "pipe_length_m": toe_p_len,
+                    "lining_thickness_mm": toe_pcc_thick,
+                    "concrete_mix": toe_pcc_mix,
+                    "rebar_diameter_mm": toe_rebar_dia,
+                    "rebar_spacing_mm": toe_rebar_sp,
+                    "tie_bar_dia_mm": toe_dist_dia,
+                    "rcc_concrete_mix": toe_rcc_mix
+                },
+                # Transition Catch Pit (Shoulder to Chute Inlet Chamber)
+                "catch_pit": {
+                    "inside_width_m": float(self.emb_cp_w.value()) if hasattr(self, 'emb_cp_w') else 1.20,
+                    "inside_length_m": float(self.emb_cp_l_spin.value()) if hasattr(self, 'emb_cp_l_spin') else 1.20,
+                    "sump_depth_mm": float(self.emb_cp_sump.value()) if hasattr(self, 'emb_cp_sump') else 300.0,
+                    "wall_thickness_mm": float(self.emb_cp_wall.value()) if hasattr(self, 'emb_cp_wall') else 230.0,
+                    "catch_pit_interval_m": float(self.emb_cp_spacing.value()) if hasattr(self, 'emb_cp_spacing') else 30.0
                 }
             }
+            # ===== VEDANT CHANGE embankment_drainage_sequenced_json END | 02-11-2026 10:15 =====
             # ===== VEDANT CHANGE embankment_separate_pipe_fields END | 29-10-2026 17:05 =====
 
         # 16. If Open Drainage is selected, add open drain configuration section
@@ -32635,7 +33156,10 @@ class Plan2DCADCanvas(QWidget):
 
         # ===== VEDANT CHANGE 2d_plan_dynamic_clean_formatting START | 26-10-2026 =====
         # Surface Baseline Tag with clean pill badge
-        painter.setFont(QFont("Segoe UI", 7.5, QFont.Bold))
+        # ===== VEDANT CHANGE qfont_integer_point_size_fix START | 02-11-2026 11:35 =====
+        # Use integer point size for QFont to prevent TypeError on strict Python/PyQt environments
+        painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
         col_surf = QColor("#4ade80" if self.dark_mode else "#16a34a")
         painter.setPen(QPen(col_surf))
         tag_text_surf = f"▼ SURFACE BASELINE (N.G.L.) [W={surf_w:.2f}m]"
@@ -32740,7 +33264,10 @@ class Plan2DCADCanvas(QWidget):
 
         # ===== VEDANT CHANGE 2d_plan_dynamic_clean_formatting START | 26-10-2026 =====
         # Road Surface Baseline Callout Tag with clean pill badge
-        painter.setFont(QFont("Segoe UI", 7.5, QFont.Bold))
+        # ===== VEDANT CHANGE qfont_integer_point_size_fix START | 02-11-2026 11:35 =====
+        # Use integer point size for QFont to prevent TypeError on strict Python/PyQt environments
+        painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
         painter.setPen(QPen(cyan_col))
         tag_text_frl = f"▲ ROAD SURFACE BASELINE (FRL) [W={road_w:.2f}m]"
         tag_w_frl = painter.fontMetrics().width(tag_text_frl)
@@ -32759,7 +33286,10 @@ class Plan2DCADCanvas(QWidget):
 
         # ===== VEDANT CHANGE 2d_plan_dynamic_clean_formatting START | 26-10-2026 =====
         # Construction Baseline Callout Tag with clean pill badge
-        painter.setFont(QFont("Segoe UI", 7.5, QFont.Bold))
+        # ===== VEDANT CHANGE qfont_integer_point_size_fix START | 02-11-2026 11:35 =====
+        # Use integer point size for QFont to prevent TypeError on strict Python/PyQt environments
+        painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
         col_const = QColor("#f59e0b" if self.dark_mode else "#d97706")
         painter.setPen(QPen(col_const))
         tag_text_const = f"▲ CONSTRUCTION BASELINE [W={const_w:.2f}m]"
@@ -32928,7 +33458,10 @@ class Plan2DCADCanvas(QWidget):
                 painter.drawPoint(to_screen(px + arm_reach, py_base + p_h + 0.35))
                 
                 # Green pill badge above street pole
-                painter.setFont(QFont("Segoe UI", 7.5, QFont.Bold))
+                # ===== VEDANT CHANGE qfont_integer_point_size_fix START | 02-11-2026 11:35 =====
+                # Use integer point size for QFont to prevent TypeError on strict Python/PyQt environments
+                painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
                 pole_lbl = f"{s_side.upper()} POLE (H={p_h:.1f}m)"
                 pw = painter.fontMetrics().width(pole_lbl)
                 pole_pt = to_screen(px, py_base + p_h + 0.55)
@@ -33140,7 +33673,8 @@ class Plan2DCADCanvas(QWidget):
             painter.drawLine(to_screen(d_center_x, trench_top_y + 0.5), to_screen(d_center_x, trench_bot_y - 0.4))
 
             # Drainage labels with clean pill badges
-            painter.setFont(QFont("Segoe UI", 7.5, QFont.Bold))
+            painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+            # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
             if has_pipe_item:
                 if exc_mode == "trench_box":
                     type_name = "TRENCH BOX"
@@ -33181,7 +33715,8 @@ class Plan2DCADCanvas(QWidget):
 
         # ===== VEDANT CHANGE 2d_plan_dynamic_clean_formatting START | 26-10-2026 =====
         # 7. CROSSFALL SLOPES (CAMBER) WITH CLEAN PILL BADGES
-        slope_font = QFont("Segoe UI", 7.5, QFont.Bold)
+        slope_font = QFont("Segoe UI", 8, QFont.Bold)
+        # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
         painter.setFont(slope_font)
         painter.setPen(QPen(text_col))
         mid_l_x = -div_half - ((abs(l_shldr_edge) - div_half) / 2.0)
@@ -33227,7 +33762,8 @@ class Plan2DCADCanvas(QWidget):
                 painter.drawPolygon(poly_l)
                 painter.drawPolygon(poly_r)
             # Row 1: Dimension width above line
-            painter.setFont(QFont("Segoe UI", 7.5, QFont.Bold))
+            painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+            # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
             tw = painter.fontMetrics().width(top_txt)
             mid_x = (x1 + x2) / 2.0
             mask_t = QRectF(mid_x - tw / 2.0 - 3, y - 14, tw + 6, 12)
@@ -33236,7 +33772,8 @@ class Plan2DCADCanvas(QWidget):
             painter.drawText(int(mid_x - tw / 2.0), int(y - 4), top_txt)
             # Row 2: Lane name below line
             if bot_txt:
-                painter.setFont(QFont("Segoe UI", 7.0))
+                painter.setFont(QFont("Segoe UI", 7))
+                # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
                 bw = painter.fontMetrics().width(bot_txt)
                 mask_b = QRectF(mid_x - bw / 2.0 - 3, y + 3, bw + 6, 12)
                 painter.fillRect(mask_b, QColor("#1e222b") if self.dark_mode else QColor("#ffffff"))
@@ -33348,7 +33885,8 @@ class Plan2DCADCanvas(QWidget):
         painter.drawPolygon(poly_cr)
 
         # Centered dark green filled pill badge matching Image 2
-        painter.setFont(QFont("Segoe UI", 8.5, QFont.Bold))
+        painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
         cor_txt = f"TOTAL ROADWAY WIDTH = {total_road_w:.2f} m (CORRIDOR)"
         cor_w = painter.fontMetrics().width(cor_txt)
         cor_mid_x = (p_cor_l.x() + p_cor_r.x()) / 2.0
@@ -33381,7 +33919,8 @@ class Plan2DCADCanvas(QWidget):
             painter.setBrush(QBrush(QColor("#e8f4fc" if not self.dark_mode else "#161b22")))
             painter.setPen(QPen(QColor("#7cb9e8" if not self.dark_mode else "#30363d"), 1.2))
             painter.drawRoundedRect(sub_rect, 4.0, 4.0)
-            painter.setFont(QFont("Segoe UI", 8.5))
+            painter.setFont(QFont("Segoe UI", 8))
+            # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
             painter.setPen(QPen(QColor("#003366" if not self.dark_mode else "#8b949e")))
             ws_txt = f"Worksheet: {self.worksheet_name} | " if getattr(self, "worksheet_name", None) else ""
             mat_info = f"{len(ordered_layers)} Layers ({total_crust_thk*1000.0:.0f}mm)" if ordered_layers else "None"
@@ -33393,10 +33932,12 @@ class Plan2DCADCanvas(QWidget):
             painter.drawRoundedRect(QRectF(15, 92, view_w - 30, view_h - 104), 8.0, 8.0)
         else:
             # Clean title block directly on the CAD graph without outer card borders
-            painter.setFont(QFont("Segoe UI", 9.5, QFont.Bold))
+            painter.setFont(QFont("Segoe UI", 10, QFont.Bold))
+            # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
             painter.setPen(QPen(QColor("#61afef" if self.dark_mode else "#007bff")))
-            painter.drawText(16, 20, "1) FRONT VIEW — CROSS-SECTION")
-            painter.setFont(QFont("Segoe UI", 7.5))
+            painter.drawText(16, 20, "3D BHARAT ROAD FRONT VIEW — CROSS-SECTION")
+            painter.setFont(QFont("Segoe UI", 8))
+            # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
             painter.setPen(QPen(QColor("#abb2bf" if self.dark_mode else "#555555")))
             mat_info = f"{len(ordered_layers)} Layers" if ordered_layers else "None"
             painter.drawText(16, 33, f"Design: {self.layer_name} | Width: {total_road_w:.1f}m | Crust: {mat_info}")
@@ -34169,10 +34710,12 @@ class Plan2DCADCanvas(QWidget):
         # ===== VEDANT CHANGE 2d_top_view_concise_all_mode_title START | 27-10-2026 =====
         # Title Block (Top Left)
         if self.view_mode == "all":
-            painter.setFont(QFont("Segoe UI", 9.5, QFont.Bold))
+            painter.setFont(QFont("Segoe UI", 10, QFont.Bold))
+            # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
             painter.setPen(QPen(dim_col))
             painter.drawText(16, 20, "2) TOP VIEW — PLAN VIEW")
-            painter.setFont(QFont("Segoe UI", 7.5))
+            painter.setFont(QFont("Segoe UI", 8))
+            # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
             painter.setPen(QPen(QColor("#abb2bf" if self.dark_mode else "#555555")))
             painter.drawText(16, 33, f"Corridor Length: {disp_len:.1f}m | Footprint: {footprint_w:.1f}m")
         else:
@@ -34237,7 +34780,8 @@ class Plan2DCADCanvas(QWidget):
         # Clean pill badge on road line at Ch 8.0m (clear of left dimensions and pipe callout)
         rs_pos = to_long_screen(8.0, 0.0)
         rs_txt = "ROAD SURFACE (FRL)"
-        painter.setFont(QFont("Segoe UI", 7.5, QFont.Bold))
+        painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
         fm_rs = painter.fontMetrics()
         rs_w = fm_rs.width(rs_txt)
         mask_rs = QRectF(rs_pos.x() - rs_w / 2.0 - 5.0, rs_pos.y() - 8.0, rs_w + 10.0, 16.0)
@@ -34316,8 +34860,12 @@ class Plan2DCADCanvas(QWidget):
 
             # Formation level label placed cleanly at Ch 14m
             exc_pos = to_long_screen(14.0, trench_bot)
+            # ===== VEDANT CHANGE drainage_formation_label_syntax START | 02-11-2026 00:00 =====
+            # Show the configured trench depth in the formation level label
             exc_txt = f"{'EXCAVATION TRENCH' if has_pipe else 'OPEN CHANNEL'} FORMATION LEVEL (DEPTH = {trench_d:.2f}m)"
-            painter.setFont(QFont("Segoe UI", 7.5, QFont.Bold))
+            # ===== VEDANT CHANGE drainage_formation_label_syntax END | 02-11-2026 00:00 =====
+            painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+            # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
             fm_exc = painter.fontMetrics()
             exc_w = fm_exc.width(exc_txt)
             mask_exc = QRectF(exc_pos.x() - exc_w / 2.0 - 5.0, exc_pos.y() - 7.0, exc_w + 10.0, 15.0)
@@ -34523,10 +35071,12 @@ class Plan2DCADCanvas(QWidget):
         # ===== VEDANT CHANGE dynamic_left_right_side_views_and_empty_layer_fix START | 30-10-2026 12:15 =====
         # Dynamic side view title and metadata for Hume pipe vs open drain
         if self.view_mode == "all":
-            painter.setFont(QFont("Segoe UI", 9.5, QFont.Bold))
+            painter.setFont(QFont("Segoe UI", 10, QFont.Bold))
+            # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
             painter.setPen(QPen(QColor("#61afef" if self.dark_mode else "#007bff")))
             painter.drawText(16, 20, f"{view_num} {side.upper()} SIDE VIEW — LONGITUDINAL")
-            painter.setFont(QFont("Segoe UI", 7.5))
+            painter.setFont(QFont("Segoe UI", 8))
+            # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
             painter.setPen(QPen(QColor("#abb2bf" if self.dark_mode else "#555555")))
             if has_drainage:
                 if has_pipe:
@@ -34651,7 +35201,10 @@ class Plan2DCADCanvas(QWidget):
 
         # ===== VEDANT CHANGE 2d_plan_dynamic_clean_formatting START | 26-10-2026 =====
         # Text to right with clean background mask (AutoCAD-style)
-        font = QFont("Segoe UI", 7.5, QFont.Bold)
+        # ===== VEDANT CHANGE qfont_integer_point_size_fix START | 02-11-2026 11:35 =====
+        # Use integer point size for QFont to prevent TypeError on strict Python/PyQt environments
+        font = QFont("Segoe UI", 8, QFont.Bold)
+        # ===== VEDANT CHANGE qfont_integer_point_size_fix END | 02-11-2026 11:35 =====
         painter.setFont(font)
         fm = painter.fontMetrics()
         txt_w = fm.width(text)
@@ -35611,10 +36164,10 @@ class Plan2DSketchDialog(QDialog):
             # 12. Architectural Title Block Banner
             tblk_y = tier2_y + 1.80
             add_rect("TITLE_BLOCK", -half_sw, tblk_y, half_sw, tblk_y + 1.20)
-            add_text("TITLE_BLOCK", 0.0, tblk_y + 0.70, 0.35, "1) FRONT VIEW ROADWAY CROSS-SECTION (TYPICAL CORRIDOR)", align="center")
+            add_text("TITLE_BLOCK", 0.0, tblk_y + 0.70, 0.35, "1) 3D BHARAT ROAD DESIGN  CROSS-SECTION (TYPICAL CORRIDOR)", align="center")
             ws_txt = f"Worksheet {self.worksheet_name}   " if getattr(self, "worksheet_name", None) else ""
-            mat_info = f"Material Crust {total_crust_thk*1000.0:.0f}mm"
-            add_text("TITLE_BLOCK", 0.0, tblk_y + 0.25, 0.22, f"{ws_txt}Design {self.canvas.layer_name}   {mat_info}   Total Width {total_road_w:.2f}m", align="center")
+            #mat_info = f"Material Crust {total_crust_thk*1000.0:.0f}mm"
+            #add_text("TITLE_BLOCK", 0.0, tblk_y + 0.25, 0.22, f"{ws_txt}Design {self.canvas.layer_name}   {mat_info}   Total Width {total_road_w:.2f}m", align="center")
         # ===== VEDANT CHANGE 2d_cross_section_complete_dxf_export END | 26-10-2026 =====
 
         # ===== VEDANT CHANGE 2d_top_and_side_view_dxf_sync START | 27-10-2026 =====
