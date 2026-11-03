@@ -751,6 +751,8 @@ class DesignConstructionManager:
             if os.path.exists(direct) or "pipe" in os.path.basename(layer_root).lower():
                 return direct
 
+        # ===== VEDANT CHANGE pipeline_design_link_fallback START | 03-11-2026 11:58 =====
+        # Match pipeline layer to design layer using pipeline config and design_layer_config.txt
         def _matches_design(cand_path: str, req_d: str) -> bool:
             if not req_d:
                 return True
@@ -758,12 +760,19 @@ class DesignConstructionManager:
                 with open(cand_path, 'r', encoding='utf-8') as cf:
                     cdata = json.load(cf)
                 sel_d = str(cdata.get("selected_design_layer", "")).strip().lower()
+                if not sel_d or sel_d == "none":
+                    cfg_txt = os.path.join(os.path.dirname(cand_path), "design_layer_config.txt")
+                    if os.path.exists(cfg_txt):
+                        with open(cfg_txt, 'r', encoding='utf-8') as tf:
+                            tdata = json.load(tf)
+                        sel_d = str(tdata.get("pipeline_design_layer") or tdata.get("selected_design_layer", "")).strip().lower()
                 r_d = str(req_d).strip().lower()
                 if not sel_d or sel_d == "none":
-                    return False
+                    return True
                 return sel_d == r_d or r_d.endswith(sel_d) or sel_d.endswith(r_d)
             except Exception:
                 return False
+        # ===== VEDANT CHANGE pipeline_design_link_fallback END | 03-11-2026 11:58 =====
 
         # Find worksheet root folder
         curr = layer_root
@@ -785,19 +794,21 @@ class DesignConstructionManager:
 
         # 1. Search inside pipeline and pipelines subfolders under worksheet root
         cand_files = []
+        cfg_candidates = ["pipeline_material_config.json", "pipeline_construction_config.json", "pipeline_cunstruction_config.json"]
         for p_sub in ["pipeline", "pipelines"]:
             p_dir = os.path.join(ws_root, p_sub)
             if os.path.exists(p_dir):
                 for item in sorted(os.listdir(p_dir)):
                     sub_path = os.path.join(p_dir, item)
                     if os.path.isdir(sub_path):
-                        cand = os.path.join(sub_path, "pipeline_material_config.json")
-                        if os.path.exists(cand):
-                            if is_in_designs and not _matches_design(cand, req_design):
-                                continue
-                            if _has_culvert(cand):
-                                return cand
-                            cand_files.append(cand)
+                        for c_name in cfg_candidates:
+                            cand = os.path.join(sub_path, c_name)
+                            if os.path.exists(cand):
+                                if is_in_designs and not _matches_design(cand, req_design):
+                                    continue
+                                if _has_culvert(cand):
+                                    return cand
+                                cand_files.append(cand)
 
         # 2. Search direct legacy pipeline layer folders under worksheet root
         if os.path.exists(ws_root):
@@ -806,13 +817,14 @@ class DesignConstructionManager:
                     continue
                 sub_path = os.path.join(ws_root, item)
                 if os.path.isdir(sub_path):
-                    cand = os.path.join(sub_path, "pipeline_material_config.json")
-                    if os.path.exists(cand):
-                        if is_in_designs and not _matches_design(cand, req_design):
-                            continue
-                        if _has_culvert(cand):
-                            return cand
-                        cand_files.append(cand)
+                    for c_name in cfg_candidates:
+                        cand = os.path.join(sub_path, c_name)
+                        if os.path.exists(cand):
+                            if is_in_designs and not _matches_design(cand, req_design):
+                                continue
+                            if _has_culvert(cand):
+                                return cand
+                            cand_files.append(cand)
 
         if cand_files:
             return cand_files[0]
@@ -834,14 +846,19 @@ class DesignConstructionManager:
         if not pipe_cfg_path:
             print(f"Warning: No pipeline layer found to save drainage culvert for {layer_root}")
             return False
+        # ===== VEDANT CHANGE safe_pipeline_json_load START | 03-11-2026 11:43 =====
+        # Safely read pipeline_material_config.json handling 0-byte or empty states gracefully
         pipe_data = {}
-        if os.path.exists(pipe_cfg_path):
+        if os.path.exists(pipe_cfg_path) and os.path.getsize(pipe_cfg_path) > 0:
             try:
                 with open(pipe_cfg_path, 'r', encoding='utf-8') as pf:
-                    pipe_data = json.load(pf)
+                    content = pf.read().strip()
+                    if content:
+                        pipe_data = json.loads(content)
             except Exception as e:
                 print(f"Error loading {pipe_cfg_path}: {e}")
                 pipe_data = {}
+        # ===== VEDANT CHANGE safe_pipeline_json_load END | 03-11-2026 11:43 =====
 
         if not pipe_data:
             pipe_data = {
@@ -851,47 +868,70 @@ class DesignConstructionManager:
                 "pipeline_material_config": {}
             }
 
-        # ===== VEDANT CHANGE clean_drainage_json_pos_id START | 29-10-2026 15:52 =====
-        # Support both new clean road_reference structure and legacy reference keys to avoid duplicate entries
+        # ===== VEDANT CHANGE preserve_pipeline_design_link START | 03-11-2026 11:58 =====
+        # Ensure selected_design_layer is preserved from design_layer_config.txt if missing
+        if not pipe_data.get("selected_design_layer") or pipe_data.get("selected_design_layer") == "None":
+            txt_cfg = os.path.join(os.path.dirname(pipe_cfg_path), "design_layer_config.txt")
+            if os.path.exists(txt_cfg):
+                try:
+                    with open(txt_cfg, 'r', encoding='utf-8') as tf:
+                        tdata = json.load(tf)
+                    pipe_data["selected_design_layer"] = tdata.get("pipeline_design_layer") or tdata.get("selected_design_layer", "design layer 1")
+                    if "pipeline_material_layer" in tdata:
+                        pipe_data["selected_material_layer"] = tdata["pipeline_material_layer"]
+                    if "pipeline_pipe_layer" in tdata:
+                        pipe_data["selected_pipe_layer"] = tdata["pipeline_pipe_layer"]
+                    if "selected_baseline_reference" in tdata:
+                        pipe_data["selected_baseline_reference"] = tdata["selected_baseline_reference"]
+                except Exception:
+                    pass
+        # ===== VEDANT CHANGE preserve_pipeline_design_link END | 03-11-2026 11:58 =====
+
+        # ===== VEDANT CHANGE clean_drainage_json_pos_id START | 03-11-2026 12:20 =====
+        # Match position exactly by reference mode and lane/side so different lanes/sides coexist while same lane/side updates
         sys_type = drainage_data.get('drainage_system_type', 'closed_drainage')
         ref_mode = drainage_data.get('reference_mode') or (drainage_data.get('road_reference') or {}).get('reference_mode') or (drainage_data.get('formation_reference') or {}).get('reference_mode', 'side_of_road' if sys_type == 'open_drainage' else 'below_road')
         ref_lane = drainage_data.get('reference_lane') or (drainage_data.get('road_reference') or {}).get('reference_lane') or (drainage_data.get('formation_reference') or {}).get('selected_lane', 'main')
         ref_side = drainage_data.get('reference_side') or (drainage_data.get('road_reference') or {}).get('reference_side') or (drainage_data.get('formation_reference') or {}).get('selected_side', 'Left')
         pos_id = f"{ref_mode}_{ref_lane if ref_mode == 'below_road' else ref_side}".strip().lower()
 
+        def _is_same_drainage(item):
+            if not isinstance(item, dict):
+                return False
+            itype = item.get('drainage_system_type', 'closed_drainage')
+            imode = item.get('reference_mode') or (item.get('road_reference') or {}).get('reference_mode') or (item.get('formation_reference') or {}).get('reference_mode', 'side_of_road' if itype == 'open_drainage' else 'below_road')
+            ilane = item.get('reference_lane') or (item.get('road_reference') or {}).get('reference_lane') or (item.get('formation_reference') or {}).get('selected_lane', 'main')
+            iside = item.get('reference_side') or (item.get('road_reference') or {}).get('reference_side') or (item.get('formation_reference') or {}).get('selected_side', 'Left')
+
+            if imode != ref_mode:
+                return False
+
+            if ref_mode == 'side_of_road':
+                s_item = str(iside).strip().lower()
+                s_new = str(ref_side).strip().lower()
+                return (('left' in s_item and 'left' in s_new) or ('right' in s_item and 'right' in s_new))
+            elif ref_mode == 'below_road':
+                l_item = str(ilane).strip().lower()
+                l_new = str(ref_lane).strip().lower()
+                return l_item == l_new
+
+            ipos = f"{imode}_{ilane if imode == 'below_road' else iside}".strip().lower()
+            return ipos == pos_id
+
         def update_collection(existing):
             if existing is None:
                 return [drainage_data]
             if isinstance(existing, list):
-                res = []
-                for item in existing:
-                    if isinstance(item, dict):
-                        itype = item.get('drainage_system_type', 'closed_drainage')
-                        imode = item.get('reference_mode') or (item.get('road_reference') or {}).get('reference_mode') or (item.get('formation_reference') or {}).get('reference_mode', 'below_road')
-                        ilane = item.get('reference_lane') or (item.get('road_reference') or {}).get('reference_lane') or (item.get('formation_reference') or {}).get('selected_lane', 'main')
-                        iside = item.get('reference_side') or (item.get('road_reference') or {}).get('reference_side') or (item.get('formation_reference') or {}).get('selected_side', 'Left')
-                        ipos = f"{imode}_{ilane if imode == 'below_road' else iside}".strip().lower()
-                        if ipos == pos_id:
-                            continue
-                        if sys_type == 'open_drainage' and itype == 'closed_drainage' and len(existing) == 1:
-                            continue
-                        res.append(item)
-                    else:
-                        res.append(item)
+                res = [item for item in existing if not _is_same_drainage(item)]
                 res.append(drainage_data)
                 return res
             elif isinstance(existing, dict):
-                emode = existing.get('reference_mode') or (existing.get('road_reference') or {}).get('reference_mode') or (existing.get('formation_reference') or {}).get('reference_mode', 'below_road')
-                elane = existing.get('reference_lane') or (existing.get('road_reference') or {}).get('reference_lane') or (existing.get('formation_reference') or {}).get('selected_lane', 'main')
-                eside = existing.get('reference_side') or (existing.get('road_reference') or {}).get('reference_side') or (existing.get('formation_reference') or {}).get('selected_side', 'Left')
-                epos = f"{emode}_{elane if emode == 'below_road' else eside}".strip().lower()
-                etype = existing.get('drainage_system_type', 'closed_drainage')
-                if epos == pos_id or (sys_type == 'open_drainage' and etype == 'closed_drainage'):
+                if _is_same_drainage(existing):
                     return [drainage_data]
                 else:
                     return [existing, drainage_data]
-        # ===== VEDANT CHANGE clean_drainage_json_pos_id END | 29-10-2026 15:52 =====
             return [drainage_data]
+        # ===== VEDANT CHANGE clean_drainage_json_pos_id END | 03-11-2026 12:20 =====
 
         # ===== VEDANT CHANGE prioritize_pipeline_material_config START | 29-10-2026 =====
         # Prioritize pipeline_material_config dictionary as canonical configuration source
@@ -915,13 +955,19 @@ class DesignConstructionManager:
         pipe_data["pipeline_material_config"]["drainage_culvert"] = updated_list
         # ===== VEDANT CHANGE single_source_drainage_culvert END | 29-10-2026 =====
 
+        # ===== VEDANT CHANGE atomic_pipeline_json_save START | 03-11-2026 11:43 =====
+        # Atomic write with temp file to prevent 0-byte truncation while other processes read
         try:
             os.makedirs(os.path.dirname(pipe_cfg_path), exist_ok=True)
-            with open(pipe_cfg_path, 'w', encoding='utf-8') as pf:
-                json.dump(pipe_data, pf, indent=4)
+            json_str = json.dumps(pipe_data, indent=4, default=str)
+            temp_cfg_path = pipe_cfg_path + ".tmp"
+            with open(temp_cfg_path, 'w', encoding='utf-8') as pf:
+                pf.write(json_str)
+            os.replace(temp_cfg_path, pipe_cfg_path)
         except Exception as write_err:
             print(f"Error saving to {pipe_cfg_path}: {write_err}")
             return False
+        # ===== VEDANT CHANGE atomic_pipeline_json_save END | 03-11-2026 11:43 =====
 
         # Remove drainage_culvert from design_construction_config.json so it only resides in pipeline_material_config.json
         try:
@@ -950,10 +996,11 @@ class DesignConstructionManager:
         """
         if layer_root:
             pipe_cfg_path = DesignConstructionManager._find_pipeline_config_path(layer_root)
-            if pipe_cfg_path and os.path.exists(pipe_cfg_path):
+            if pipe_cfg_path and os.path.exists(pipe_cfg_path) and os.path.getsize(pipe_cfg_path) > 0:
                 try:
                     with open(pipe_cfg_path, 'r', encoding='utf-8') as pf:
-                        pdata = json.load(pf)
+                        content = pf.read().strip()
+                        pdata = json.loads(content) if content else {}
                     # ===== VEDANT CHANGE prioritize_pipeline_material_config START | 29-10-2026 =====
                     # Prioritize pipeline_material_config dictionary as canonical configuration source
                     culvert = None

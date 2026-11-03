@@ -12,7 +12,6 @@ warnings.filterwarnings("ignore", category=UserWarning, message=".*Glyph.*missin
 # ===== VEDANT CHANGE optimize_drainage_loading_smoothness END | 31-10-2026 14:55 =====
 import math
 from datetime import datetime
-
 #PyQt imports
 from PyQt5.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLabel, QWidget, QPushButton, QFileDialog, QMessageBox, QDialog, QApplication, QFrame, QGroupBox, QComboBox,
@@ -5125,17 +5124,22 @@ class PointCloudViewer(ApplicationUI):
                     item_path = os.path.join(pipe_dir, item)
                     if os.path.isdir(item_path):
                         pipe_cfg_path = os.path.join(item_path, "pipeline_material_config.json")
-                        if os.path.exists(pipe_cfg_path) and item_path not in loaded_pipe_paths:
+                        # ===== VEDANT CHANGE safe_pipeline_json_load START | 03-11-2026 11:43 =====
+                        # Safely read pipeline_material_config.json checking for non-empty content
+                        if os.path.exists(pipe_cfg_path) and os.path.getsize(pipe_cfg_path) > 0 and item_path not in loaded_pipe_paths:
                             try:
                                 with open(pipe_cfg_path, 'r', encoding='utf-8') as pf:
-                                    pdata = json.load(pf)
-                                sel_d = pdata.get("selected_design_layer", "None")
-                                sel_m = pdata.get("selected_material_layer", "None")
-                                sel_p = pdata.get("selected_pipe_layer", "None")
-                                self.add_pipeline_layer_to_2d_panel(item, sel_d, sel_m, sel_p, item_path)
-                                loaded_pipe_paths.add(item_path)
+                                    content = pf.read().strip()
+                                    pdata = json.loads(content) if content else {}
+                                if pdata:
+                                    sel_d = pdata.get("selected_design_layer", "None")
+                                    sel_m = pdata.get("selected_material_layer", "None")
+                                    sel_p = pdata.get("selected_pipe_layer", "None")
+                                    self.add_pipeline_layer_to_2d_panel(item, sel_d, sel_m, sel_p, item_path)
+                                    loaded_pipe_paths.add(item_path)
                             except Exception as pe:
                                 print(f"Error loading pipeline layer UI from {pipe_dir}: {pe}")
+                        # ===== VEDANT CHANGE safe_pipeline_json_load END | 03-11-2026 11:43 =====
 
         # Check direct legacy pipeline layer folders under worksheet folder
         if os.path.exists(folder_path):
@@ -5143,17 +5147,22 @@ class PointCloudViewer(ApplicationUI):
                 item_path = os.path.join(folder_path, item)
                 if os.path.isdir(item_path) and item not in ["designs", "construction", "merger", "measurements", "pipeline", "pipelines"]:
                     pipe_cfg_path = os.path.join(item_path, "pipeline_material_config.json")
-                    if os.path.exists(pipe_cfg_path) and item_path not in loaded_pipe_paths:
+                    # ===== VEDANT CHANGE safe_pipeline_json_load START | 03-11-2026 11:43 =====
+                    # Safely read legacy pipeline_material_config.json checking for non-empty content
+                    if os.path.exists(pipe_cfg_path) and os.path.getsize(pipe_cfg_path) > 0 and item_path not in loaded_pipe_paths:
                         try:
                             with open(pipe_cfg_path, 'r', encoding='utf-8') as pf:
-                                pdata = json.load(pf)
-                            sel_d = pdata.get("selected_design_layer", "None")
-                            sel_m = pdata.get("selected_material_layer", "None")
-                            sel_p = pdata.get("selected_pipe_layer", "None")
-                            self.add_pipeline_layer_to_2d_panel(item, sel_d, sel_m, sel_p, item_path)
-                            loaded_pipe_paths.add(item_path)
+                                content = pf.read().strip()
+                                pdata = json.loads(content) if content else {}
+                            if pdata:
+                                sel_d = pdata.get("selected_design_layer", "None")
+                                sel_m = pdata.get("selected_material_layer", "None")
+                                sel_p = pdata.get("selected_pipe_layer", "None")
+                                self.add_pipeline_layer_to_2d_panel(item, sel_d, sel_m, sel_p, item_path)
+                                loaded_pipe_paths.add(item_path)
                         except Exception as pe:
                             print(f"Error loading direct pipeline layer UI: {pe}")
+                    # ===== VEDANT CHANGE safe_pipeline_json_load END | 03-11-2026 11:43 =====
         # ===== VEDANT CHANGE pipeline_layer_in_pipeline_folder END | 29-10-2026 =====
 
         designs_path = os.path.join(folder_path, "designs")
@@ -5206,6 +5215,133 @@ class PointCloudViewer(ApplicationUI):
         return False
     # ===== VEDANT CHANGE is_design_layer_eye_open_helper END | 30-10-2026 15:35 =====
 
+    # ===== VEDANT CHANGE pipeline_drainage_bottom_and_top_relative_offset START | 03-11-2026 14:06 =====
+    # Helper to calculate reference drainage depth from saved pipeline configuration
+    def _get_pipeline_drainage_depth(self, pipe_folder: str, target_side: str = None) -> float:
+        if not pipe_folder or not os.path.exists(pipe_folder):
+            return 0.0
+        try:
+            from json_manager import DesignConstructionManager
+            culvert_data = DesignConstructionManager.get_drainage_culvert(pipe_folder)
+            if not culvert_data:
+                return 0.0
+            culvert_list = culvert_data if isinstance(culvert_data, list) else [culvert_data]
+
+            # ===== VEDANT CHANGE pipeline_drainage_bottom_and_top_relative_offset START | 03-11-2026 15:15 =====
+            # Helper to calculate reference drainage depth from saved pipeline configuration
+            def _extract_depth(d):
+                if not isinstance(d, dict):
+                    return 0.0
+                stype = d.get('drainage_system_type', 'closed_drainage')
+                if stype == 'open_drainage':
+                    open_cfg = d.get('open_drain') or d.get('open_drainage_configuration') or {}
+                    d_h = float(open_cfg.get('depth_m') or open_cfg.get('depth') or 1.0)
+                    cov = open_cfg.get('drainage_cover') or {}
+                    c_th = float(cov.get('thickness_mm', 100.0) or 100.0) / 1000.0 if cov.get('has_cover') else 0.0
+                    return d_h + c_th
+                else:
+                    sh_cfg = d.get('shoulder_drain_configuration') or d.get('shoulder_drain') or (d.get('embankment_drain_network') or {}).get('shoulder_drain') or {}
+                    if sh_cfg:
+                        sh_exc = sh_cfg.get('excavation') or {}
+                        sh_d = float(sh_exc.get('depth_m') or sh_cfg.get('depth_m') or 0.0)
+                        if sh_d > 0.0:
+                            return sh_d
+                    exc = d.get('excavation') or {}
+                    hd = float(d.get('excavation_depth_m') or exc.get('excavation_depth_m') or exc.get('depth_from_road_m') or (d.get('trench_depth_hd_mm', 0) / 1000.0) or 0.0)
+                    if hd <= 0.0:
+                        dia = float((d.get('pipe') or {}).get('internal_diameter_mm', 1200.0))
+                        th = float((d.get('pipe') or {}).get('wall_thickness_mm', 100.0))
+                        outer_d = float((d.get('pipe') or {}).get('outer_diameter_mm', dia + 2.0 * th)) / 1000.0
+                        cover = float(exc.get('earth_cover_height_m', 0.6))
+                        bed = float(exc.get('bedding_thickness_m', 0.15))
+                        hd = cover + outer_d + bed
+                    return hd
+
+            if target_side:
+                s_target = str(target_side).strip().lower()
+                for c in culvert_list:
+                    if isinstance(c, dict):
+                        c_side = str(c.get('reference_side') or (c.get('road_reference') or {}).get('reference_side') or (c.get('formation_reference') or {}).get('selected_side', '')).strip().lower()
+                        if c_side == s_target or s_target in c_side:
+                            dp = _extract_depth(c)
+                            if dp > 0.0:
+                                return dp
+
+            depths = [_extract_depth(c) for c in culvert_list if isinstance(c, dict)]
+            return max(depths) if depths else 0.0
+        except Exception as e:
+            print(f"Error computing pipeline drainage depth: {e}")
+            return 0.0
+
+    # Calculate cumulative vertical axis shift from bottom of reference layer (Down) or top (Up)
+    def _get_pipeline_cumulative_axis_shift(self, pipe_folder: str, target_side: str = None) -> float:
+        if not pipe_folder or not os.path.exists(pipe_folder):
+            return 0.0
+        ws_dir = None
+        p_curr = pipe_folder
+        for _ in range(4):
+            p_parent = os.path.dirname(p_curr)
+            if not p_parent or p_parent == p_curr:
+                break
+            if os.path.basename(p_parent).lower() in ["pipeline", "pipelines", "designs", "construction"] or os.path.exists(os.path.join(p_parent, "worksheet_config.txt")):
+                ws_dir = os.path.dirname(p_parent) if os.path.basename(p_parent).lower() in ["pipeline", "pipelines", "designs", "construction"] else p_parent
+                break
+            p_curr = p_parent
+
+        total_shift = 0.0
+        visited = set()
+        curr_dir = pipe_folder
+        while curr_dir and curr_dir not in visited and len(visited) < 10:
+            visited.add(curr_dir)
+            cfg_obj = {}
+            for cf_name in ["pipeline_material_config.json", "pipeline_construction_config.json", "design_layer_config.txt"]:
+                cf_path = os.path.join(curr_dir, cf_name)
+                if os.path.exists(cf_path) and os.path.getsize(cf_path) > 0:
+                    try:
+                        import json as _shift_json
+                        with open(cf_path, 'r', encoding='utf-8') as f_cf:
+                            cfg_obj = _shift_json.load(f_cf)
+                        if cfg_obj:
+                            break
+                    except Exception:
+                        pass
+            if not cfg_obj:
+                break
+            dist_val = float(cfg_obj.get("pipeline_offset_distance_m", 0.0) or 0.0)
+            pos_dir = str(cfg_obj.get("pipeline_relative_position", "Down")).strip()
+
+            # Check if this pipeline layer is positioned relative to another pipeline layer
+            parent_pipe = cfg_obj.get("selected_pipe_layer") or cfg_obj.get("pipeline_pipe_layer")
+            cand_parent = None
+            if parent_pipe and str(parent_pipe).strip().lower() not in ["first pipeline", "none", "", "road_surface", "road surface"]:
+                p_name = str(parent_pipe).strip()
+                if ws_dir:
+                    for sub in ["pipeline", "pipelines", ""]:
+                        test_p = os.path.join(ws_dir, sub, p_name) if sub else os.path.join(ws_dir, p_name)
+                        if os.path.exists(test_p):
+                            cand_parent = test_p
+                            break
+
+            if cand_parent and os.path.exists(cand_parent):
+                ref_drain_depth = self._get_pipeline_drainage_depth(cand_parent, target_side=target_side)
+                if ref_drain_depth <= 0.0:
+                    ref_drain_depth = 1.0
+                if pos_dir.lower() == "up":
+                    layer_shift = dist_val
+                else:
+                    # User requirement: when reference is down, place new drainage dist_val down from reference bottom
+                    layer_shift = -(ref_drain_depth + dist_val)
+                total_shift += layer_shift
+                curr_dir = cand_parent
+                continue
+            else:
+                layer_shift = dist_val if pos_dir.lower() == "up" else -dist_val
+                total_shift += layer_shift
+                break
+
+        return total_shift
+    # ===== VEDANT CHANGE pipeline_drainage_bottom_and_top_relative_offset END | 03-11-2026 15:15 =====
+
     # ===== VEDANT CHANGE pipeline_layer_ui START | 28-10-2026 =====
     # Add pipeline layer card to the top of 2D layers panel showing reference files
     def add_pipeline_layer_to_2d_panel(self, layer_name: str, selected_design: str, selected_material: str, selected_pipe: str, full_path: str = None):
@@ -5223,15 +5359,15 @@ class PointCloudViewer(ApplicationUI):
 
         if not hasattr(self, '_eye_open_states'):
             self._eye_open_states = {}
-        # ===== VEDANT CHANGE pipeline_eye_requires_design_eye START | 30-10-2026 15:35 =====
-        # Only open pipeline eye initially if the referenced design layer eye is actually open
+        # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence START | 03-11-2026 14:45 =====
+        # Only open pipeline eye initially if the referenced design layer eye is actually open; default to True when design eye is open
         is_des_open = self._is_design_layer_eye_open(selected_design)
         if full_path:
-            initial_eye = is_initial_match and is_des_open and self._eye_open_states.get(full_path, False)
+            initial_eye = is_des_open and self._eye_open_states.get(full_path, True)
             self._eye_open_states[full_path] = initial_eye
         else:
             initial_eye = False
-        # ===== VEDANT CHANGE pipeline_eye_requires_design_eye END | 30-10-2026 15:35 =====
+        # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence END | 03-11-2026 14:45 =====
 
         container_widget = QWidget()
         container_layout = QVBoxLayout(container_widget)
@@ -5334,21 +5470,7 @@ class PointCloudViewer(ApplicationUI):
             is_open = btn_eye.property("eye_open")
             new_state = not is_open
             if new_state:
-                # Check design eligibility before opening
-                cur_act_d = getattr(self, 'current_layer_name', '') or ''
-                if not cur_act_d and hasattr(self, 'current_design_layer_path') and self.current_design_layer_path:
-                    cur_act_d = os.path.basename(os.path.normpath(self.current_design_layer_path))
-                s_d = str(selected_design or '').strip().lower()
-                c_d = str(cur_act_d).strip().lower()
-                if s_d and s_d != 'none' and c_d and not (s_d == c_d or c_d.endswith(s_d) or s_d.endswith(c_d)):
-                    btn_eye.setProperty("eye_open", False)
-                    btn_eye.setText(_EYE_CLOSED)
-                    ref_widget.setVisible(False)
-                    if hasattr(self, 'message_text') and self.message_text:
-                        self.message_text.append(f"⚠ '{layer_name}' is configured for design '{selected_design}' and is not eligible for active design '{cur_act_d}'. Please create a new pipeline layer for {cur_act_d}.")
-                    return
-
-                # ===== VEDANT CHANGE pipeline_eye_requires_design_eye START | 30-10-2026 15:35 =====
+                # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence START | 03-11-2026 14:45 =====
                 # Ensure the referenced design layer eye is actually open before opening pipeline eye
                 if not self._is_design_layer_eye_open(selected_design):
                     btn_eye.setProperty("eye_open", False)
@@ -5357,7 +5479,7 @@ class PointCloudViewer(ApplicationUI):
                     if hasattr(self, 'message_text') and self.message_text:
                         self.message_text.append(f"⚠ Please open the design layer eye for '{selected_design}' first before viewing drainage culverts.")
                     return
-                # ===== VEDANT CHANGE pipeline_eye_requires_design_eye END | 30-10-2026 15:35 =====
+                # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence END | 03-11-2026 14:45 =====
 
                 btn_eye.setProperty("eye_open", True)
                 btn_eye.setText(_EYE_OPEN)
@@ -5429,32 +5551,33 @@ class PointCloudViewer(ApplicationUI):
                     }
                 """)
                 label.setStyleSheet("font-weight: bold; font-size: 13px; color: #78909C; background: transparent; border: none;")
-                # ===== VEDANT CHANGE pipeline_layer_drainage_actor_toggle START | 29-10-2026 =====
-                # Clean up drainage actors from 3D scene when pipeline layer eye is closed
+                # ===== VEDANT CHANGE pipeline_layer_drainage_actor_toggle START | 03-11-2026 12:20 =====
+                # Clean up drainage actors belonging only to this pipeline layer when its eye is closed
                 try:
                     if hasattr(self, 'drainage_culvert_actors_by_pos') and self.drainage_culvert_actors_by_pos:
-                        for act_list in list(self.drainage_culvert_actors_by_pos.values()):
-                            for act in act_list:
-                                if self.renderer and self.renderer.HasViewProp(act):
-                                    self.renderer.RemoveActor(act)
-                        self.drainage_culvert_actors_by_pos.clear()
-                    if hasattr(self, 'drainage_culvert_actors') and self.drainage_culvert_actors:
-                        for act in list(self.drainage_culvert_actors):
-                            if self.renderer and self.renderer.HasViewProp(act):
-                                self.renderer.RemoveActor(act)
-                        self.drainage_culvert_actors.clear()
-                    if hasattr(self, '_drainage_rebar_actors') and self._drainage_rebar_actors:
-                        for act in list(self._drainage_rebar_actors):
-                            if self.renderer and self.renderer.HasViewProp(act):
-                                self.renderer.RemoveActor(act)
-                        self._drainage_rebar_actors.clear()
+                        for k in list(self.drainage_culvert_actors_by_pos.keys()):
+                            if str(k).startswith(f"{layer_name}_") or str(k).startswith(f"{full_path}_"):
+                                for act in self.drainage_culvert_actors_by_pos[k]:
+                                    if self.renderer and self.renderer.HasViewProp(act):
+                                        self.renderer.RemoveActor(act)
+                                del self.drainage_culvert_actors_by_pos[k]
+                    if self.renderer:
+                        collection = self.renderer.GetActors()
+                        collection.InitTraversal()
+                        to_rem = []
+                        for _ in range(collection.GetNumberOfItems()):
+                            act = collection.GetNextActor()
+                            if getattr(act, '_pipeline_layer_name', None) == layer_name:
+                                to_rem.append(act)
+                        for act in to_rem:
+                            self.renderer.RemoveActor(act)
                     if hasattr(self, 'vtk_widget') and self.vtk_widget:
                         self.vtk_widget.GetRenderWindow().Render()
                     elif hasattr(self, 'render_window') and self.render_window:
                         self.render_window.Render()
                 except Exception as pipe_clean_err:
                     print(f"Error cleaning pipeline drainage actors: {pipe_clean_err}")
-                # ===== VEDANT CHANGE pipeline_layer_drainage_actor_toggle END | 29-10-2026 =====
+                # ===== VEDANT CHANGE pipeline_layer_drainage_actor_toggle END | 03-11-2026 12:20 =====
             if full_path:
                 self._eye_open_states[full_path] = new_state
             if hasattr(self, '_update_two_D_scroll_height'):
@@ -5462,30 +5585,23 @@ class PointCloudViewer(ApplicationUI):
 
         btn_eye.clicked.connect(toggle_pipe_eye)
 
-        # ===== VEDANT CHANGE auto_load_pipeline_actors_init START | 30-10-2026 15:35 =====
+        # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence START | 03-11-2026 14:45 =====
         # Only render drainage culvert actors if pipeline eye is open AND referenced design layer eye is open
         if full_path and self._eye_open_states.get(full_path, False) and is_des_open:
-            active_d = getattr(self, 'current_layer_name', '') or ''
-            if not active_d and hasattr(self, 'current_design_layer_path') and self.current_design_layer_path:
-                active_d = os.path.basename(os.path.normpath(self.current_design_layer_path))
-            s_des = str(selected_design or '').strip().lower()
-            act_d = str(active_d).strip().lower()
-            is_match = (not s_des or s_des == 'none' or not act_d or s_des == act_d or act_d.endswith(s_des) or s_des.endswith(act_d))
-            if is_match:
-                try:
-                    from json_manager import DesignConstructionManager
-                    saved_drain = DesignConstructionManager.get_drainage_culvert(full_path)
-                    if saved_drain:
-                        self.current_pipe_drainage_data = saved_drain[-1] if isinstance(saved_drain, list) and saved_drain else saved_drain
-                        if isinstance(saved_drain, list):
-                            for d_item in saved_drain:
-                                if isinstance(d_item, dict):
-                                    self.visualize_drainage_culvert(d_item, layer_path=full_path)
-                        elif isinstance(saved_drain, dict):
-                            self.visualize_drainage_culvert(saved_drain, layer_path=full_path)
-                except Exception as auto_drain_err:
-                    print(f"Notice: pipeline actors auto-load deferred: {auto_drain_err}")
-        # ===== VEDANT CHANGE auto_load_pipeline_actors_init END | 30-10-2026 15:35 =====
+            try:
+                from json_manager import DesignConstructionManager
+                saved_drain = DesignConstructionManager.get_drainage_culvert(full_path)
+                if saved_drain:
+                    self.current_pipe_drainage_data = saved_drain[-1] if isinstance(saved_drain, list) and saved_drain else saved_drain
+                    if isinstance(saved_drain, list):
+                        for d_item in saved_drain:
+                            if isinstance(d_item, dict):
+                                self.visualize_drainage_culvert(d_item, layer_path=full_path)
+                    elif isinstance(saved_drain, dict):
+                        self.visualize_drainage_culvert(saved_drain, layer_path=full_path)
+            except Exception as auto_drain_err:
+                print(f"Notice: pipeline actors auto-load deferred: {auto_drain_err}")
+        # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence END | 03-11-2026 14:45 =====
 
         # Insert at the VERY TOP (index 0) of the 2D layers panel without moving existing layers
         self.two_D_layers_layout.insertWidget(0, container_widget)
@@ -8041,8 +8157,8 @@ class PointCloudViewer(ApplicationUI):
             self.update_scale_ticks()
             self.scale_canvas.draw_idle()
 
-        # ===== VEDANT CHANGE auto_load_drainage_on_design_open START | 30-10-2026 14:45 =====
-        # Automatically load drainage culvert actors from pipeline layer only if it matches this design layer
+        # ===== VEDANT CHANGE auto_load_drainage_on_design_open START | 03-11-2026 14:45 =====
+        # Automatically load drainage culvert actors and open eyes for all pipeline layers present in worksheet
         try:
             # Clean previous drainage culvert actors from scene before checking new design layer
             if hasattr(self, 'drainage_culvert_actors_by_pos') and self.drainage_culvert_actors_by_pos:
@@ -8063,10 +8179,51 @@ class PointCloudViewer(ApplicationUI):
                 self._drainage_rebar_actors.clear()
 
             from json_manager import DesignConstructionManager
-            pipe_cfg_path = DesignConstructionManager._find_pipeline_config_path(full_layer_path)
-            if pipe_cfg_path and os.path.exists(pipe_cfg_path):
-                pipe_dir = os.path.dirname(pipe_cfg_path)
-                saved_drain = DesignConstructionManager.get_drainage_culvert(full_layer_path)
+
+            # Find worksheet root folder
+            p_curr = full_layer_path
+            ws_root = None
+            for _ in range(4):
+                p_parent = os.path.dirname(p_curr)
+                if not p_parent or p_parent == p_curr:
+                    break
+                if os.path.basename(p_parent).lower() in ["designs", "construction", "merger", "measurements", "pipeline", "pipelines"]:
+                    ws_root = os.path.dirname(p_parent)
+                    break
+                if os.path.exists(os.path.join(p_parent, "worksheet_config.txt")):
+                    ws_root = p_parent
+                    break
+                p_curr = p_parent
+            if not ws_root:
+                ws_root = os.path.dirname(full_layer_path)
+
+            pipe_folders = []
+            for p_sub in ["pipeline", "pipelines"]:
+                p_dir = os.path.join(ws_root, p_sub)
+                if os.path.exists(p_dir):
+                    for item in sorted(os.listdir(p_dir)):
+                        sub_path = os.path.join(p_dir, item)
+                        if os.path.isdir(sub_path):
+                            cfg_path = os.path.join(sub_path, "pipeline_material_config.json")
+                            if os.path.exists(cfg_path):
+                                pipe_folders.append(sub_path)
+
+            if os.path.exists(ws_root):
+                for item in sorted(os.listdir(ws_root)):
+                    if item.lower() not in ["designs", "construction", "merger", "measurements", "pipeline", "pipelines"]:
+                        sub_path = os.path.join(ws_root, item)
+                        if os.path.isdir(sub_path):
+                            cfg_path = os.path.join(sub_path, "pipeline_material_config.json")
+                            if os.path.exists(cfg_path) and sub_path not in pipe_folders:
+                                pipe_folders.append(sub_path)
+
+            # Open eye and load data for all pipeline layers present in worksheet
+            if not hasattr(self, '_eye_open_states'):
+                self._eye_open_states = {}
+            for pipe_dir in pipe_folders:
+                self._eye_open_states[pipe_dir] = True
+                self.current_pipeline_layer_path = pipe_dir
+                saved_drain = DesignConstructionManager.get_drainage_culvert(pipe_dir)
                 if saved_drain:
                     self.current_pipe_drainage_data = saved_drain[-1] if isinstance(saved_drain, list) and saved_drain else saved_drain
                     if isinstance(saved_drain, list):
@@ -8075,19 +8232,11 @@ class PointCloudViewer(ApplicationUI):
                                 self.visualize_drainage_culvert(d_item, layer_path=pipe_dir)
                     elif isinstance(saved_drain, dict):
                         self.visualize_drainage_culvert(saved_drain, layer_path=pipe_dir)
-                    if pipe_dir:
-                        if not hasattr(self, '_eye_open_states'):
-                            self._eye_open_states = {}
-                        self._eye_open_states[pipe_dir] = True
-                        self.current_pipeline_layer_path = pipe_dir
                     if hasattr(self, 'message_text') and self.message_text:
-                        self.message_text.append("✔ Drainage culvert actors loaded automatically on design load.")
-            else:
-                self.current_pipe_drainage_data = None
-                self.current_pipeline_layer_path = None
+                        self.message_text.append(f"✔ Drainage culvert network auto-loaded from {os.path.basename(pipe_dir)}")
         except Exception as auto_pipe_err:
             print(f"Error auto-loading drainage on design open: {auto_pipe_err}")
-        # ===== VEDANT CHANGE auto_load_drainage_on_design_open END | 30-10-2026 14:45 =====
+        # ===== VEDANT CHANGE auto_load_drainage_on_design_open END | 03-11-2026 14:45 =====
 
         if hasattr(self, 'vtk_widget'):
             self.vtk_widget.GetRenderWindow().Render()
@@ -23318,6 +23467,15 @@ class PointCloudViewer(ApplicationUI):
     def select_drainage_component(self, picked_actor):
         """Highlight and display details for a selected drainage component actor in 3D viewer with proper border highlight."""
         try:
+            # ===== VEDANT CHANGE drainage_mouth_restriction_and_remove_object START | 03-11-2026 16:28 =====
+            # Open Assets Library to add new object if user clicks an interactive red dot replacement slot
+            if picked_actor and getattr(picked_actor, '_is_asset_library_slot', False):
+                if hasattr(self, 'statusBar') and self.statusBar():
+                    self.statusBar().showMessage("🔴 Red dot selected: Opening Assets Library to add new object...", 4000)
+                if hasattr(self, 'open_assets_library'):
+                    self.open_assets_library()
+                return
+            # ===== VEDANT CHANGE drainage_mouth_restriction_and_remove_object END | 03-11-2026 16:28 =====
             # ===== VEDANT CHANGE select_all_line_connected_only_and_deselect_on_click START | 30-10-2026 12:15 =====
             # Restore all multi-selected line actors before new selection or on deselection
             if hasattr(self, '_multi_selected_drainage_actors') and self._multi_selected_drainage_actors:
@@ -23497,11 +23655,13 @@ class PointCloudViewer(ApplicationUI):
                         pass
             # ===== VEDANT CHANGE individual_component_selection_highlight END | 14-10-2026 =====
 
-            # ===== VEDANT CHANGE continuous_rebar_flow_animation START | 16-10-2026 =====
-            # When user clicks on the concrete drainage object, make concrete semi-transparent (bridge style opacity 0.25)
-            # and continuously flow inside rebar meshing until user clicks on the side (outside / empty space)
+            # ===== VEDANT CHANGE continuous_rebar_flow_animation START | 03-11-2026 15:15 =====
+            # When user clicks on the concrete drainage object with active rebar cage, make concrete semi-transparent
+            # and continuously flow inside rebar meshing until user clicks outside
             if getattr(picked_actor, '_is_drainage_concrete', False) or hasattr(picked_actor, '_associated_rebar_actors') or getattr(picked_actor, '_is_drainage_pipe', False):
-                assoc_rebars = getattr(picked_actor, '_associated_rebar_actors', None) or getattr(self, '_drainage_rebar_actors', [])
+                assoc_rebars = getattr(picked_actor, '_associated_rebar_actors', None)
+                if assoc_rebars is None:
+                    assoc_rebars = getattr(self, '_drainage_rebar_actors', [])
                 if assoc_rebars:
                     # Save original opacity before setting to semi-transparent 0.25 to reveal rebar inside
                     if not hasattr(picked_actor, '_original_opacity'):
@@ -23949,10 +24109,167 @@ class PointCloudViewer(ApplicationUI):
             info_box.exec_()
             return
 
+        elif action_name == "Remove":
+            # ===== VEDANT CHANGE drainage_mouth_restriction_and_remove_object START | 03-11-2026 16:28 =====
+            # Remove clicked/selected drainage object(s) and display interactive red dot marker
+            targets = []
+            if hasattr(self, '_multi_selected_drainage_actors') and self._multi_selected_drainage_actors:
+                targets = [a for a in self._multi_selected_drainage_actors if a]
+            elif act:
+                targets = [act]
+
+            if not targets:
+                return
+
+            if not hasattr(self, '_removed_object_red_dots'):
+                self._removed_object_red_dots = []
+
+            for target_act in targets:
+                if hasattr(target_act, 'GetCenter'):
+                    cx, cy, cz = target_act.GetCenter()
+                elif hasattr(target_act, 'GetBounds'):
+                    b = target_act.GetBounds()
+                    cx = (b[0] + b[1]) / 2.0
+                    cy = (b[2] + b[3]) / 2.0
+                    cz = (b[4] + b[5]) / 2.0
+                else:
+                    cx, cy, cz = 0.0, 0.0, 0.0
+
+                try:
+                    self.renderer.RemoveActor(target_act)
+                    if hasattr(self, 'drainage_culvert_actors') and target_act in self.drainage_culvert_actors:
+                        self.drainage_culvert_actors.remove(target_act)
+                    if hasattr(self, 'current_actors') and target_act in self.current_actors:
+                        self.current_actors.remove(target_act)
+                except Exception as e:
+                    print(f"Error removing actor: {e}")
+
+                try:
+                    import vtk
+                    sphere_src = vtk.vtkSphereSource()
+                    sphere_src.SetCenter(cx, cy, cz)
+                    sphere_src.SetRadius(0.22)
+                    sphere_src.SetPhiResolution(20)
+                    sphere_src.SetThetaResolution(20)
+                    sphere_src.Update()
+
+                    mapper = vtk.vtkPolyDataMapper()
+                    mapper.SetInputConnection(sphere_src.GetOutputPort())
+
+                    dot_act = vtk.vtkActor()
+                    dot_act.SetMapper(mapper)
+                    dot_act.GetProperty().SetColor(1.0, 0.05, 0.05)
+                    dot_act.GetProperty().SetAmbient(0.65)
+                    dot_act.GetProperty().SetDiffuse(0.85)
+                    dot_act.GetProperty().SetSpecular(0.95)
+                    dot_act.GetProperty().SetSpecularPower(45.0)
+
+                    dot_act._is_asset_library_slot = True
+                    dot_act._is_drainage_actor = True
+                    dot_act._is_drainage_component = True
+                    dot_act._slot_position = (cx, cy, cz)
+                    dot_act._drainage_pos_key = getattr(target_act, '_drainage_pos_key', None)
+                    dot_act._pipeline_layer_name = getattr(target_act, '_pipeline_layer_name', None)
+                    dot_act._slot_orig_comp_name = getattr(target_act, '_drainage_component_name', 'Drainage Object')
+                    dot_act._drainage_component_name = "Add Object from Assets Library"
+                    dot_act._drainage_component_details = f"Red placement point at ({cx:.2f}, {cy:.2f}, {cz:.2f}). Click to add new object from Assets Library."
+
+                    self.renderer.AddActor(dot_act)
+                    self._removed_object_red_dots.append(dot_act)
+                    if hasattr(self, 'drainage_culvert_actors'):
+                        self.drainage_culvert_actors.append(dot_act)
+                except Exception as e:
+                    print(f"Error creating red dot marker: {e}")
+
+            self._multi_selected_drainage_actors = []
+            self._multi_selected_drainage_props = {}
+            self.select_drainage_component(None)
+
+            if hasattr(self, 'vtk_widget') and self.vtk_widget:
+                self.vtk_widget.GetRenderWindow().Render()
+
+            num_removed = len(targets)
+            msg = f"Removed {num_removed} object(s). Red placement dot(s) created. Click the red dot to add a new object from the Assets Library."
+            if hasattr(self, 'statusBar') and self.statusBar():
+                self.statusBar().showMessage(msg, 6000)
+            if hasattr(self, 'message_text') and self.message_text:
+                self.message_text.append(f"<div style='color:#ef4444; font-weight:bold;'>🗑️ {msg}</div>")
+            return
+            # ===== VEDANT CHANGE drainage_mouth_restriction_and_remove_object END | 03-11-2026 16:28 =====
+
         if hasattr(self, 'statusBar') and self.statusBar():
             self.statusBar().showMessage(f"[{action_name}] selected for: {comp}", 4500)
         print(f"[HUD Action] {action_name} clicked for component: {comp}")
     # ===== VEDANT CHANGE hud_card_action_buttons END | 02-11-2026 10:40 =====
+
+    # ===== VEDANT CHANGE auto_remove_red_dot_on_object_placement START | 03-11-2026 16:46 =====
+    # Remove any interactive red dot marker whose 3D position is occupied by a newly placed/filled object
+    def remove_red_dots_at_positions(self, placed_actors):
+        if not hasattr(self, '_removed_object_red_dots') or not self._removed_object_red_dots:
+            return
+
+        if not placed_actors:
+            return
+
+        import math
+        dots_to_remove = set()
+
+        for dot_act in list(self._removed_object_red_dots):
+            if not dot_act:
+                dots_to_remove.add(dot_act)
+                continue
+
+            dot_pos = getattr(dot_act, '_slot_position', None)
+            if not dot_pos and hasattr(dot_act, 'GetCenter'):
+                try:
+                    dot_pos = dot_act.GetCenter()
+                except Exception:
+                    dot_pos = None
+
+            if not dot_pos:
+                continue
+
+            dx, dy, dz = dot_pos
+
+            for act in placed_actors:
+                if not act or act == dot_act:
+                    continue
+
+                # 1. Check actor bounding box overlap
+                if hasattr(act, 'GetBounds'):
+                    try:
+                        b = act.GetBounds()
+                        if b and b[0] <= b[1]:
+                            if (b[0] - 0.45 <= dx <= b[1] + 0.45 and
+                                b[2] - 0.45 <= dy <= b[3] + 0.45 and
+                                b[4] - 1.20 <= dz <= b[5] + 1.20):
+                                dots_to_remove.add(dot_act)
+                                break
+                    except Exception:
+                        pass
+
+                # 2. Check centroid Euclidean distance
+                if hasattr(act, 'GetCenter'):
+                    try:
+                        c = act.GetCenter()
+                        dist = math.sqrt((c[0] - dx)**2 + (c[1] - dy)**2 + (c[2] - dz)**2)
+                        if dist <= 2.5:
+                            dots_to_remove.add(dot_act)
+                            break
+                    except Exception:
+                        pass
+
+        for dot_act in dots_to_remove:
+            try:
+                if hasattr(self, 'renderer') and self.renderer:
+                    self.renderer.RemoveActor(dot_act)
+                if hasattr(self, 'drainage_culvert_actors') and dot_act in self.drainage_culvert_actors:
+                    self.drainage_culvert_actors.remove(dot_act)
+                if dot_act in self._removed_object_red_dots:
+                    self._removed_object_red_dots.remove(dot_act)
+            except Exception:
+                pass
+    # ===== VEDANT CHANGE auto_remove_red_dot_on_object_placement END | 03-11-2026 16:46 =====
 
     # ===== VEDANT CHANGE select_all_line_connected_only_and_deselect_on_click START | 30-10-2026 12:15 =====
     # Handler for 'Select All (Line)': selects only if 2 or more objects connect in the same line, and tracks properties
@@ -24122,12 +24439,15 @@ class PointCloudViewer(ApplicationUI):
                 prop_picker = vtk.vtkPropPicker()
                 if prop_picker.Pick(pos[0], pos[1], 0, self.renderer):
                     picked = prop_picker.GetViewProp()
-                    # ===== VEDANT CHANGE prioritize_inner_drainage_component_pick START | 02-11-2026 10:35 =====
-                    # When clicking through excavation trench cut, check if an inner component (pipe, rebar, bedding, manhole) was targeted
+                    # ===== VEDANT CHANGE prioritize_inner_drainage_component_pick START | 03-11-2026 15:15 =====
+                    # When clicking through excavation trench cut or shoring box, check if an inner component was targeted.
+                    # Never penetrate through or disable picking on actual concrete structures (e.g. Concrete Drainage Lining).
                     if picked and hasattr(picked, '_drainage_component_name'):
                         p_name = str(getattr(picked, '_drainage_component_name', '')).lower()
-                        if 'trench' in p_name or 'excavation' in p_name:
-                            picked.SetPickable(0)
+                        is_exc_cut = ('excavation' in p_name or 'shoring box' in p_name) and not getattr(picked, '_is_drainage_concrete', False) and 'concrete' not in p_name
+                        if is_exc_cut:
+                            orig_picked = picked
+                            orig_picked.SetPickable(0)
                             inner_picker = vtk.vtkPropPicker()
                             if inner_picker.Pick(pos[0], pos[1], 0, self.renderer):
                                 cand_inner = inner_picker.GetViewProp()
@@ -24137,8 +24457,8 @@ class PointCloudViewer(ApplicationUI):
                                     hasattr(cand_inner, '_drainage_component_name')
                                 ):
                                     picked = cand_inner
-                            picked.SetPickable(1)
-                    # ===== VEDANT CHANGE prioritize_inner_drainage_component_pick END | 02-11-2026 10:35 =====
+                            orig_picked.SetPickable(1)
+                    # ===== VEDANT CHANGE prioritize_inner_drainage_component_pick END | 03-11-2026 15:15 =====
                     if picked and getattr(picked, '_is_drainage_info_button', False):
                         # ===== VEDANT CHANGE drainage_button_rotation_fix START | 03-10-2026 =====
                         # Abort VTK event propagation immediately so trackball camera NEVER starts rotation drag
@@ -42315,6 +42635,11 @@ class PointCloudViewer(ApplicationUI):
         if not hasattr(self, 'road_asset_actors'):
             self.road_asset_actors = []
         self.road_asset_actors.append(actor)
+        # ===== VEDANT CHANGE auto_remove_red_dot_on_object_placement START | 03-11-2026 16:46 =====
+        # Remove any red dot at the newly placed road asset location
+        if hasattr(self, 'remove_red_dots_at_positions'):
+            self.remove_red_dots_at_positions([actor])
+        # ===== VEDANT CHANGE auto_remove_red_dot_on_object_placement END | 03-11-2026 16:46 =====
 
         # ===== VEDANT CHANGE realistic_drainage_cap_manhole START | 03-10-2026 =====
         # Apply drainage pit clipping across all assets including newly added actor on any lane
@@ -47807,17 +48132,39 @@ class PointCloudViewer(ApplicationUI):
 
         if pipe_folder_cand:
             pipe_cfg_file = os.path.join(pipe_folder_cand, "pipeline_material_config.json")
-            if os.path.exists(pipe_cfg_file):
+            if not os.path.exists(pipe_cfg_file):
+                for alt_cfg in ["pipeline_construction_config.json", "pipeline_cunstruction_config.json"]:
+                    cand_alt = os.path.join(pipe_folder_cand, alt_cfg)
+                    if os.path.exists(cand_alt):
+                        pipe_cfg_file = cand_alt
+                        break
+            # ===== VEDANT CHANGE safe_pipeline_json_load START | 03-11-2026 11:43 =====
+            # Check non-empty file before loading to prevent JSONDecodeError
+            if os.path.exists(pipe_cfg_file) and os.path.getsize(pipe_cfg_file) > 0:
                 try:
                     import json as _pipe_json
                     with open(pipe_cfg_file, 'r', encoding='utf-8') as pf:
-                        pdata = _pipe_json.load(pf)
+                        content = pf.read().strip()
+                        pdata = _pipe_json.loads(content) if content else {}
+            # ===== VEDANT CHANGE safe_pipeline_json_load END | 03-11-2026 11:43 =====
                     sel_d = pdata.get("selected_design_layer")
+                    # ===== VEDANT CHANGE pipeline_design_link_fallback START | 03-11-2026 11:58 =====
+                    # Fallback to design_layer_config.txt in pipeline folder if selected_design_layer is missing
+                    if not sel_d or str(sel_d).strip().lower() in ["none", ""]:
+                        txt_cfg = os.path.join(pipe_folder_cand, "design_layer_config.txt")
+                        if os.path.exists(txt_cfg):
+                            try:
+                                with open(txt_cfg, 'r', encoding='utf-8') as tf:
+                                    tdata = _pipe_json.load(tf)
+                                sel_d = tdata.get("pipeline_design_layer") or tdata.get("selected_design_layer")
+                            except Exception:
+                                pass
+                    # ===== VEDANT CHANGE pipeline_design_link_fallback END | 03-11-2026 11:58 =====
                     ref_pipe_name = pdata.get("selected_pipe_layer")
                     pipe_ref_baseline_key = pdata.get("selected_baseline_reference")
                     pipe_rel_pos = pdata.get("pipeline_relative_position", "Down")
                     pipe_axis_offset = float(pdata.get("pipeline_offset_distance_m", 0.0))
-                    if (not design_folder or not os.path.exists(os.path.join(design_folder, "design_construction_config.json"))) and sel_d:
+                    if (not design_folder or not os.path.exists(os.path.join(design_folder, "design_construction_config.json"))):
                         p_curr = pipe_folder_cand
                         ws_dir = os.path.dirname(pipe_folder_cand)
                         for _ in range(4):
@@ -47836,6 +48183,10 @@ class PointCloudViewer(ApplicationUI):
                             design_folder = cand
                         elif hasattr(self, 'current_design_layer_path') and self.current_design_layer_path and os.path.exists(self.current_design_layer_path):
                             design_folder = self.current_design_layer_path
+                        elif ws_dir and os.path.exists(os.path.join(ws_dir, "designs")):
+                            d_sub = [os.path.join(ws_dir, "designs", d) for d in os.listdir(os.path.join(ws_dir, "designs")) if os.path.isdir(os.path.join(ws_dir, "designs", d))]
+                            if d_sub:
+                                design_folder = d_sub[0]
                 except Exception:
                     pass
 
@@ -47970,14 +48321,10 @@ class PointCloudViewer(ApplicationUI):
                 current_process_ch = ch_start + t_seg * segment_len
 
                 if current_process_ch >= valid_range_start - 0.01:
-                    # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference START | 31-10-2026 16:53 =====
-                    # ===== VEDANT CHANGE apply_pipeline_relative_axis_offset START | 02-11-2026 10:20 =====
-                    # Apply vertical axis shift according to user input (Up/Down and distance)
-                    axis_z_shift = 0.0
-                    if pipe_axis_offset >= 1.0:
-                        axis_z_shift = pipe_axis_offset if pipe_rel_pos == "Up" else -pipe_axis_offset
-                    # ===== VEDANT CHANGE apply_pipeline_relative_axis_offset END | 02-11-2026 10:20 =====
-                    # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:53 =====
+                    # ===== VEDANT CHANGE apply_pipeline_relative_axis_offset START | 03-11-2026 12:20 =====
+                    # Apply vertical axis shift according to cumulative pipeline layer offset
+                    axis_z_shift = self._get_pipeline_cumulative_axis_shift(pipe_folder_cand)
+                    # ===== VEDANT CHANGE apply_pipeline_relative_axis_offset END | 03-11-2026 12:20 =====
                     rel_z = float(np.interp(current_process_ch, all_chs, all_zs))
                     abs_z = base_z + rel_z + axis_z_shift
                     path_3d_with_ch.append((current_process_ch, np.array([current_pos[0], current_pos[1], abs_z])))
@@ -48001,7 +48348,7 @@ class PointCloudViewer(ApplicationUI):
                 current_pos += current_dir * step_len
 
         rel_z_last = float(np.interp(all_chs[-1], all_chs, all_zs))
-        path_3d_with_ch.append((all_chs[-1], np.array([current_pos[0], current_pos[1], base_z + rel_z_last])))
+        path_3d_with_ch.append((all_chs[-1], np.array([current_pos[0], current_pos[1], base_z + rel_z_last + axis_z_shift])))
         path_chs = [pt[0] for pt in path_3d_with_ch]
 
         import bisect
@@ -48017,7 +48364,7 @@ class PointCloudViewer(ApplicationUI):
             if not path_3d_with_ch:
                 c_xy = z_start[:2] + dir_vec[:2] * ch_target + np.array([-dir_vec[1], dir_vec[0]]) * lateral_off
                 rel_z = float(np.interp(ch_target, all_chs, all_zs))
-                surf_z = base_z + rel_z
+                surf_z = base_z + rel_z + axis_z_shift
                 perp = np.array([-dir_vec[1], dir_vec[0], 0.0])
                 tan = np.array([dir_vec[0], dir_vec[1], 0.0])
                 return np.array([c_xy[0], c_xy[1], surf_z]), perp, tan, surf_z
@@ -48567,8 +48914,13 @@ class PointCloudViewer(ApplicationUI):
             # Set explicit component metadata and engineering details on shoulder drain actors
             sc_pd, sw_pd = generate_channel_mesh(side_chs, offset_shoulder, side_base_w, side_depth_h, side_lining)
             act_side_conc = make_open_actor(sc_pd, (0.80, 0.82, 0.82), opacity=1.0, ambient=0.35, diffuse=0.75)
+            # ===== VEDANT CHANGE shoulder_drain_actor_details START | 03-11-2026 15:15 =====
             act_side_conc._drainage_component_name = "Catchment Shoulder Drain Concrete Channel"
             act_side_conc._drainage_component_details = f"Trapezoidal Open Channel (Base: {side_base_w:.2f}m, Depth: {side_depth_h:.2f}m, Lining: {side_lining*1000:.0f}mm, Span: {side_end_ch-start_ch_rel:.1f}m)"
+            act_side_conc._is_drainage_component = True
+            act_side_conc._is_drainage_actor = True
+            act_side_conc._is_drainage_concrete = True
+            # ===== VEDANT CHANGE shoulder_drain_actor_details END | 03-11-2026 15:15 =====
             self.renderer.AddActor(act_side_conc)
             current_actors.append(act_side_conc)
 
@@ -49505,8 +49857,13 @@ class PointCloudViewer(ApplicationUI):
         toe_conc_pd.SetPoints(toe_conc_pts)
         toe_conc_pd.SetPolys(toe_conc_polys)
         act_toe_conc = make_actor(toe_conc_pd, (0.78, 0.80, 0.82), opacity=1.0, ambient=0.35, diffuse=0.75)
+        # ===== VEDANT CHANGE toe_drain_actor_details START | 03-11-2026 15:15 =====
         act_toe_conc._drainage_component_name = "Longitudinal Toe Drain Canal"
         act_toe_conc._drainage_component_details = f"Embankment base collector drain (Base: {toe_base_w:.2f}m, Depth: {toe_depth_h:.2f}m, Slope: 1:{toe_slope_z:.1f})"
+        act_toe_conc._is_drainage_component = True
+        act_toe_conc._is_drainage_actor = True
+        act_toe_conc._is_drainage_concrete = True
+        # ===== VEDANT CHANGE toe_drain_actor_details END | 03-11-2026 15:15 =====
         self.renderer.AddActor(act_toe_conc)
         current_actors.append(act_toe_conc)
 
@@ -49697,17 +50054,39 @@ class PointCloudViewer(ApplicationUI):
 
         if pipe_folder_cand:
             pipe_cfg_file = os.path.join(pipe_folder_cand, "pipeline_material_config.json")
-            if os.path.exists(pipe_cfg_file):
+            if not os.path.exists(pipe_cfg_file):
+                for alt_cfg in ["pipeline_construction_config.json", "pipeline_cunstruction_config.json"]:
+                    cand_alt = os.path.join(pipe_folder_cand, alt_cfg)
+                    if os.path.exists(cand_alt):
+                        pipe_cfg_file = cand_alt
+                        break
+            # ===== VEDANT CHANGE safe_pipeline_json_load START | 03-11-2026 11:43 =====
+            # Check non-empty file before loading to prevent JSONDecodeError
+            if os.path.exists(pipe_cfg_file) and os.path.getsize(pipe_cfg_file) > 0:
                 try:
                     import json as _pipe_json
                     with open(pipe_cfg_file, 'r', encoding='utf-8') as pf:
-                        pdata = _pipe_json.load(pf)
+                        content = pf.read().strip()
+                        pdata = _pipe_json.loads(content) if content else {}
+            # ===== VEDANT CHANGE safe_pipeline_json_load END | 03-11-2026 11:43 =====
                     sel_d = pdata.get("selected_design_layer")
+                    # ===== VEDANT CHANGE pipeline_design_link_fallback START | 03-11-2026 11:58 =====
+                    # Fallback to design_layer_config.txt in pipeline folder if selected_design_layer is missing
+                    if not sel_d or str(sel_d).strip().lower() in ["none", ""]:
+                        txt_cfg = os.path.join(pipe_folder_cand, "design_layer_config.txt")
+                        if os.path.exists(txt_cfg):
+                            try:
+                                with open(txt_cfg, 'r', encoding='utf-8') as tf:
+                                    tdata = _pipe_json.load(tf)
+                                sel_d = tdata.get("pipeline_design_layer") or tdata.get("selected_design_layer")
+                            except Exception:
+                                pass
+                    # ===== VEDANT CHANGE pipeline_design_link_fallback END | 03-11-2026 11:58 =====
                     ref_pipe_name = pdata.get("selected_pipe_layer")
                     pipe_ref_baseline_key = pdata.get("selected_baseline_reference")
                     pipe_rel_pos = pdata.get("pipeline_relative_position", "Down")
                     pipe_axis_offset = float(pdata.get("pipeline_offset_distance_m", 0.0))
-                    if (not design_folder or not os.path.exists(os.path.join(design_folder, "design_construction_config.json"))) and sel_d:
+                    if (not design_folder or not os.path.exists(os.path.join(design_folder, "design_construction_config.json"))):
                         p_curr = pipe_folder_cand
                         ws_dir = os.path.dirname(pipe_folder_cand)
                         for _ in range(4):
@@ -49726,6 +50105,10 @@ class PointCloudViewer(ApplicationUI):
                             design_folder = cand
                         elif hasattr(self, 'current_design_layer_path') and self.current_design_layer_path and os.path.exists(self.current_design_layer_path):
                             design_folder = self.current_design_layer_path
+                        elif ws_dir and os.path.exists(os.path.join(ws_dir, "designs")):
+                            d_sub = [os.path.join(ws_dir, "designs", d) for d in os.listdir(os.path.join(ws_dir, "designs")) if os.path.isdir(os.path.join(ws_dir, "designs", d))]
+                            if d_sub:
+                                design_folder = d_sub[0]
                 except Exception:
                     pass
 
@@ -49751,38 +50134,46 @@ class PointCloudViewer(ApplicationUI):
         legacy_pos_key = pos_key
         # ===== VEDANT CHANGE clean_json_road_reference_pos_key END | 29-10-2026 16:15 =====
 
-        # ===== VEDANT CHANGE drainage_ram_cache START | 29-10-2026 =====
-        # Fast RAM cache check: if data signature and actors are already resident in memory, render immediately
+        # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence START | 03-11-2026 14:45 =====
+        # Unique layer-scoped position key so multiple pipeline layers coexist simultaneously without overwriting
+        pipe_layer_name = os.path.basename(pipe_folder_cand) if pipe_folder_cand else (os.path.basename(layer_folder) if layer_folder else "default_pipe")
+        layer_pos_key = f"{pipe_layer_name}_{pos_key}"
+
+        # Fast RAM cache check scoped strictly by layer_pos_key
         import hashlib, json
         data_sig = hashlib.md5(json.dumps(drainage_data, sort_keys=True, default=str).encode('utf-8')).hexdigest()
         if not hasattr(self, '_drainage_ram_cache'):
             self._drainage_ram_cache = {}
 
-        cached_entry = self._drainage_ram_cache.get(pos_key)
+        cached_entry = self._drainage_ram_cache.get(layer_pos_key)
         if cached_entry and cached_entry.get("sig") == data_sig:
-            existing_acts = self.drainage_culvert_actors_by_pos.get(pos_key, [])
+            existing_acts = self.drainage_culvert_actors_by_pos.get(layer_pos_key, [])
             if existing_acts and all(hasattr(self, 'renderer') and self.renderer and self.renderer.HasViewProp(a) for a in existing_acts):
                 for a in existing_acts:
                     a.SetVisibility(True)
                 if hasattr(self, 'vtk_widget') and self.vtk_widget:
                     self.vtk_widget.GetRenderWindow().Render()
                 return
-        # ===== VEDANT CHANGE drainage_ram_cache END | 29-10-2026 =====
 
-        # ===== VEDANT CHANGE position_specific_drainage_actor_replacement START | 05-10-2026 =====
-        # Only remove old actors belonging to this specific lane/side (pos_key).
-        # Other lanes and sides remain untouched and coexist simultaneously.
+        # Only remove old actors belonging to this specific pipeline layer and lane/side
         if not hasattr(self, 'drainage_culvert_actors_by_pos'):
             self.drainage_culvert_actors_by_pos = {}
 
-        keys_to_clean = [
-            pos_key,
-            f"closed_drainage_{pos_key}",
-            f"open_drainage_{pos_key}",
-            f"{sys_type}_{pos_key}"
-        ]
+        keys_to_clean = {
+            layer_pos_key,
+            f"closed_drainage_{layer_pos_key}",
+            f"open_drainage_{layer_pos_key}",
+            f"{sys_type}_{layer_pos_key}",
+        }
+        if ref_mode == 'side_of_road' and ref_side:
+            s_low = str(ref_side).strip().lower()
+            keys_to_clean.update([
+                f"{pipe_layer_name}_side_of_road_{s_low}",
+                f"closed_drainage_{pipe_layer_name}_side_of_road_{s_low}",
+                f"open_drainage_{pipe_layer_name}_side_of_road_{s_low}"
+            ])
 
-        for k_clean in keys_to_clean:
+        for k_clean in list(keys_to_clean):
             if k_clean in self.drainage_culvert_actors_by_pos:
                 for old_act in self.drainage_culvert_actors_by_pos.get(k_clean, []):
                     try:
@@ -49791,7 +50182,7 @@ class PointCloudViewer(ApplicationUI):
                         pass
                 self.drainage_culvert_actors_by_pos[k_clean] = []
 
-        # Also remove any lingering actors tagged with this exact pos_key from the renderer
+        # Also remove any lingering actors tagged with these keys or position asset key from the renderer
         try:
             collection = self.renderer.GetActors()
             collection.InitTraversal()
@@ -49799,14 +50190,29 @@ class PointCloudViewer(ApplicationUI):
             for _ in range(collection.GetNumberOfItems()):
                 act = collection.GetNextActor()
                 act_k = getattr(act, '_drainage_pos_key', None)
+                act_lyr = getattr(act, '_pipeline_layer_name', None)
+                pos_asset_k = getattr(act, '_position_asset_key', None)
                 if act_k in keys_to_clean:
-                    to_remove.append(act)
+                    if not act_lyr or act_lyr == pipe_layer_name:
+                        to_remove.append(act)
+                elif isinstance(pos_asset_k, (list, tuple)) and len(pos_asset_k) >= 3 and pos_asset_k[2] in keys_to_clean:
+                    if not act_lyr or act_lyr == pipe_layer_name:
+                        to_remove.append(act)
+                # ===== VEDANT CHANGE auto_remove_red_dot_on_object_placement START | 03-11-2026 16:46 =====
+                elif getattr(act, '_is_asset_library_slot', False):
+                    if act_lyr == pipe_layer_name or act_k in keys_to_clean:
+                        to_remove.append(act)
+                # ===== VEDANT CHANGE auto_remove_red_dot_on_object_placement END | 03-11-2026 16:46 =====
             for act in to_remove:
                 self.renderer.RemoveActor(act)
+                # ===== VEDANT CHANGE auto_remove_red_dot_on_object_placement START | 03-11-2026 16:46 =====
+                if hasattr(self, '_removed_object_red_dots') and act in self._removed_object_red_dots:
+                    self._removed_object_red_dots.remove(act)
+                # ===== VEDANT CHANGE auto_remove_red_dot_on_object_placement END | 03-11-2026 16:46 =====
         except Exception:
             pass
 
-        # Clear clip boxes only for this specific position to prevent clipping artifacts
+        # Clear clip boxes only for this specific layer position to prevent clipping artifacts
         for k_clean in keys_to_clean:
             if hasattr(self, '_drainage_pit_clip_boxes_by_pos') and k_clean in self._drainage_pit_clip_boxes_by_pos:
                 del self._drainage_pit_clip_boxes_by_pos[k_clean]
@@ -49817,7 +50223,7 @@ class PointCloudViewer(ApplicationUI):
             self._drainage_pit_clip_boxes = all_boxes
             if hasattr(self, '_apply_drainage_pit_clipping_to_assets'):
                 self._apply_drainage_pit_clipping_to_assets()
-        # ===== VEDANT CHANGE position_specific_drainage_actor_replacement END | 05-10-2026 =====
+        # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence END | 03-11-2026 14:45 =====
 
         current_actors = []
 
@@ -49826,11 +50232,17 @@ class PointCloudViewer(ApplicationUI):
         if sys_type == 'open_drainage':
             self._visualize_open_drainage(drainage_data, layer_folder, pos_key, current_actors)
             for act in current_actors:
-                act._drainage_pos_key = pos_key
+                act._drainage_pos_key = layer_pos_key
+                act._pipeline_layer_name = pipe_layer_name
                 act._is_drainage_actor = True
-            self.drainage_culvert_actors_by_pos[pos_key] = current_actors
+            # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence START | 03-11-2026 14:45 =====
+            self.drainage_culvert_actors_by_pos[layer_pos_key] = current_actors
             self.drainage_culvert_actors = [act for group in self.drainage_culvert_actors_by_pos.values() for act in group]
-            full_key = ("drainage_culvert", os.path.normcase(os.path.abspath(layer_folder)), pos_key)
+            # ===== VEDANT CHANGE auto_remove_red_dot_on_object_placement START | 03-11-2026 16:46 =====
+            if hasattr(self, 'remove_red_dots_at_positions'):
+                self.remove_red_dots_at_positions(current_actors)
+            # ===== VEDANT CHANGE auto_remove_red_dot_on_object_placement END | 03-11-2026 16:46 =====
+            full_key = ("drainage_culvert", os.path.normcase(os.path.abspath(layer_folder)), layer_pos_key)
             if hasattr(self, '_replace_position_asset_group'):
                 self._replace_position_asset_group(full_key, current_actors)
             if hasattr(self, 'vtk_widget') and self.vtk_widget:
@@ -49839,12 +50251,11 @@ class PointCloudViewer(ApplicationUI):
                 self.render_window.Render()
             if hasattr(self, 'message_text') and self.message_text:
                 self.message_text.append(f"Open Drainage System displayed on {ref_side} Shoulder.")
-            # ===== VEDANT CHANGE drainage_ram_cache START | 29-10-2026 =====
-            # Update RAM cache for open drainage
+            # Update RAM cache for open drainage scoped to layer
             if not hasattr(self, '_drainage_ram_cache'):
                 self._drainage_ram_cache = {}
-            self._drainage_ram_cache[pos_key] = {"sig": data_sig}
-            # ===== VEDANT CHANGE drainage_ram_cache END | 29-10-2026 =====
+            self._drainage_ram_cache[layer_pos_key] = {"sig": data_sig}
+            # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence END | 03-11-2026 14:45 =====
             return
         # ===== VEDANT CHANGE open_drainage_actor_visualization END | 12-10-2026 =====
 
@@ -49949,7 +50360,7 @@ class PointCloudViewer(ApplicationUI):
         emb_net = drainage_data.get('embankment_drain_network') or (drainage_data.get('open_drainage_configuration') or {}).get('embankment_drain_network') or {}
         sh_cfg = emb_net.get('shoulder_drain') or {}
         if sh_cfg:
-            sh_custom_len = float(sh_cfg.get('length_m') or 0.0)
+            sh_custom_len = float(sh_cfg.get('length_m') or (sh_cfg.get('excavation') or {}).get('length_m') or 0.0)
             if sh_custom_len > 0.0:
                 end_ch_rel = min(end_ch_rel, start_ch_rel + sh_custom_len)
         # ===== VEDANT CHANGE shoulder_dims_toe_pipe_pieces_and_select_all END | 27-10-2026 =====
@@ -49975,16 +50386,32 @@ class PointCloudViewer(ApplicationUI):
         # ===== VEDANT CHANGE drainage_actor_depth_and_zero_line_fix END | 29-10-2026 =====
         # ===== VEDANT CHANGE simplified_drainage_json_reading END | 29-10-2026 =====
 
-        # ===== VEDANT CHANGE shoulder_dims_toe_pipe_pieces_and_select_all START | 27-10-2026 =====
-        # Override trench base width and depth with custom shoulder drain settings when present
+        # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit START | 03-11-2026 10:55 =====
+        # Override trench dimensions with user shoulder drain excavation settings when embankment is present
         if sh_cfg:
-            sh_base_w = float(sh_cfg.get('base_width_m') or 0.0)
+            sh_exc = sh_cfg.get('excavation') or {}
+            sh_base_w = float(sh_exc.get('base_width_m') or sh_cfg.get('base_width_m') or 0.0)
             if sh_base_w > 0.0:
                 bd_m = sh_base_w
-            sh_depth = float(sh_cfg.get('depth_m') or 0.0)
+            sh_depth = float(sh_exc.get('depth_m') or sh_cfg.get('depth_m') or 0.0)
             if sh_depth > 0.0:
                 hd_m = sh_depth
-        # ===== VEDANT CHANGE shoulder_dims_toe_pipe_pieces_and_select_all END | 27-10-2026 ======
+            sh_pcc = sh_cfg.get('pcc_bedding') or {}
+            sh_pcc_th = float(sh_pcc.get('lining_thickness_mm') or sh_cfg.get('lining_thickness_mm') or 0.0)
+            if sh_pcc_th > 0.0:
+                tb_m = sh_pcc_th / 1000.0
+            sh_pipe = sh_cfg.get('pipeline') or {}
+            sh_p_dia = float(sh_pipe.get('pipe_diameter_mm') or sh_pipe.get('pipe_dia_mm') or sh_cfg.get('pipe_diameter_mm') or 0.0)
+            sh_p_th = float(sh_pipe.get('pipe_thickness_mm') or sh_cfg.get('pipe_thickness_mm') or 0.0)
+            if sh_p_dia > 0.0:
+                dia_mm = sh_p_dia
+                thick_mm = sh_p_th if sh_p_th > 0.0 else (dia_mm * 0.08)
+                outer_dia_mm = dia_mm + 2.0 * thick_mm
+                r_out = (outer_dia_mm / 2.0) / 1000.0
+                r_in = (dia_mm / 2.0) / 1000.0
+                bc_m = outer_dia_mm / 1000.0
+            hc_m = max(0.10, hd_m - bc_m - tb_m)
+        # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit END | 03-11-2026 10:55 =====
 
         # ===== VEDANT CHANGE simplified_drainage_json_reading START | 29-10-2026 =====
         # Extract pipe segment length, cap interval, and material from simplified drainage JSON schema
@@ -50023,6 +50450,30 @@ class PointCloudViewer(ApplicationUI):
             show_inlets = _check_comp(['inlets', 'water_mouths'], ('road_surface_water_mouth_details' in drainage_data or 'inflow_pipe_distance' in drainage_data or 'water_mouths' in drainage_data))
             show_shoring = _check_comp(['shoring', 'step_5_shoring'], False)
             # ===== VEDANT CHANGE clean_json_component_visibility END | 29-10-2026 15:55 =====
+            # ===== VEDANT CHANGE drainage_type_restrictions_and_coupler START | 03-11-2026 15:58 =====
+            # Strict drainage type component rules:
+            # 1. Embankment ONLY allowed for Stormwater Drainage (Sewage and all others disallowed).
+            # 2. Water pipeline: ONLY pipes and conditional manholes.
+            # 3. Petroleum, Gas, Lateral: ONLY pipes (no manhole, no embankment, no chutes/open covers).
+            drain_type_cur = str(drainage_data.get('drainage_type') or drainage_data.get('drainage_system_type', 'Stormwater Drainage'))
+            drain_t_l = drain_type_cur.lower()
+
+            if "storm" not in drain_t_l:
+                show_embankment = False
+                show_inlets = False
+
+            if "water" in drain_t_l and "storm" not in drain_t_l:
+                show_embankment = False
+                show_inlets = False
+                show_drainage_cover = False
+                show_rebar_cage = False
+            elif any(k in drain_t_l for k in ("petroleum", "chemical", "gas", "lateral")):
+                show_embankment = False
+                show_manholes = False
+                show_inlets = False
+                show_drainage_cover = False
+                show_rebar_cage = False
+            # ===== VEDANT CHANGE drainage_type_restrictions_and_coupler END | 03-11-2026 15:58 =====
         else:
             # Fallback for legacy data without selected_components: infer strictly from presence in JSON
             # ===== VEDANT CHANGE clean_json_component_fallback START | 29-10-2026 15:55 =====
@@ -50099,28 +50550,27 @@ class PointCloudViewer(ApplicationUI):
             # Incorporate excavation slope width into drainage offset so that the excavation bed,
             # bedding layer, pipe, and manholes all share the exact same aligned centerline,
             # while the excavation inner top edge meets the road surface last edge flush
-            # ===== VEDANT CHANGE shoulder_excavation_type_offset START | 31-10-2026 10:00 =====
-            # Incorporate shoulder drain open cut or trapezoidal excavation slope into road edge offset
+            # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit START | 03-11-2026 10:55 =====
+            # Incorporate shoulder drain excavation method and side slope into road edge offset
             exc_details = drainage_data.get('excavation_details') or {}
             emb_net = drainage_data.get('embankment_drain_network') or (drainage_data.get('open_drainage_configuration') or {}).get('embankment_drain_network') or {}
             sh_cfg = emb_net.get('shoulder_drain') or {}
-            exc_type_str = str(sh_cfg.get('excavation_type') or exc_details.get('excavation_type', '')).lower()
+            sh_exc = sh_cfg.get('excavation') or {}
+            exc_type_str = str(sh_exc.get('excavation_type') or sh_cfg.get('excavation_type') or exc_details.get('excavation_type', '')).lower()
             is_sloped_trench = "trench excavation" in exc_type_str or "batter" in exc_type_str or "sloped" in exc_type_str or "open cut" in exc_type_str
             is_channel_exc = "channel" in exc_type_str or "trapezoidal" in exc_type_str
-            exc_base_w = float(sh_cfg.get('base_width_m') or exc_details.get('base_width_m') or bd_m)
+            exc_base_w = float(sh_exc.get('base_width_m') or sh_cfg.get('base_width_m') or exc_details.get('base_width_m') or bd_m)
             half_base_w = exc_base_w / 2.0
 
-            if is_sloped_trench:
-                z_slope = float(sh_cfg.get('side_slope') or exc_details.get('trench_side_slope_ratio') or 0.50)
-                margin_w = z_slope * hd_m
-            elif is_channel_exc:
-                z_slope = float(sh_cfg.get('side_slope') or exc_details.get('channel_side_slope_z') or 1.0)
+            if is_sloped_trench or is_channel_exc:
+                z_slope = float(sh_exc.get('side_slope') or sh_cfg.get('side_slope') or exc_details.get('trench_side_slope_ratio') or (1.0 if is_channel_exc else 0.50))
                 margin_w = z_slope * hd_m
             else:
+                z_slope = 0.0
                 margin_w = 0.30  # Safety clearance beyond road outer edge for vertical box trench
 
             offset = sign * (road_outer_edge + margin_w + half_base_w)
-            # ===== VEDANT CHANGE shoulder_excavation_type_offset END | 31-10-2026 10:00 =====
+            # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit END | 03-11-2026 10:55 =====
 
         # ===== VEDANT CHANGE drain_cap_surface_asset_height START | 02-10-2026 =====
         # If no asset added on road surface, get drain cap height base on road surface (extra_h = 0.0).
@@ -50367,12 +50817,10 @@ class PointCloudViewer(ApplicationUI):
                     ref_origin_ch = max(min(all_chs), parsed_ref - base_off)
 
         # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference START | 31-10-2026 16:53 =====
-        # ===== VEDANT CHANGE apply_pipeline_relative_axis_offset START | 02-11-2026 10:20 =====
-        # Apply vertical axis offset according to user input (Up/Down and distance)
-        axis_z_shift = 0.0
-        if pipe_axis_offset >= 1.0:
-            axis_z_shift = pipe_axis_offset if pipe_rel_pos == "Up" else -pipe_axis_offset
-        # ===== VEDANT CHANGE apply_pipeline_relative_axis_offset END | 02-11-2026 10:20 =====
+        # ===== VEDANT CHANGE apply_pipeline_relative_axis_offset START | 03-11-2026 12:20 =====
+        # Apply vertical axis offset calculated cumulatively across pipeline layers
+        axis_z_shift = self._get_pipeline_cumulative_axis_shift(pipe_folder_cand)
+        # ===== VEDANT CHANGE apply_pipeline_relative_axis_offset END | 03-11-2026 12:20 =====
         # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:53 =====
 
         ref_surf_rel_z = float(np.interp(ref_origin_ch, all_chs, all_zs))
@@ -50426,7 +50874,7 @@ class PointCloudViewer(ApplicationUI):
 
         # ===== VEDANT CHANGE dynamic_drainage_slope_and_material START | 21-10-2026 =====
         rel_z_last = float(np.interp(all_chs[-1], all_chs, all_zs))
-        path_3d_with_ch.append((all_chs[-1], np.array([current_pos[0], current_pos[1], base_z + rel_z_last])))
+        path_3d_with_ch.append((all_chs[-1], np.array([current_pos[0], current_pos[1], base_z + rel_z_last + axis_z_shift])))
         # ===== VEDANT CHANGE dynamic_drainage_slope_and_material END | 21-10-2026 =====
 
         # ===== VEDANT CHANGE define_path_chs START | 02-10-2026 =====
@@ -50446,7 +50894,7 @@ class PointCloudViewer(ApplicationUI):
             if not path_3d_with_ch:
                 c_xy = z_start[:2] + dir_vec[:2] * ch_target + np.array([-dir_vec[1], dir_vec[0]]) * offset
                 rel_z = float(np.interp(ch_target, all_chs, all_zs))
-                surf_z = base_z + rel_z
+                surf_z = base_z + rel_z + axis_z_shift
                 perp = np.array([-dir_vec[1], dir_vec[0], 0.0])
                 tan = np.array([dir_vec[0], dir_vec[1], 0.0])
                 return np.array([c_xy[0], c_xy[1], surf_z]), perp, tan, surf_z
@@ -50502,10 +50950,13 @@ class PointCloudViewer(ApplicationUI):
         # ===== VEDANT CHANGE dynamic_drainage_slope_and_material START | 21-10-2026 =====
         # Calculate sloped bed elevation originating from user-defined reference origin chainage
         ref_c_center, _, _, ref_road_surf_z = get_road_frame_at(ref_origin_ch)
-        # ===== VEDANT CHANGE drainage_actor_depth_and_zero_line_fix START | 29-10-2026 =====
-        # Set bed top and invert matching exact excavation depth Hd
-        ref_bed_top_z = ref_road_surf_z - hd_m + tb_m if hd_m > (bc_m + tb_m) else (ref_road_surf_z - hc_m - bc_m)
-        # ===== VEDANT CHANGE drainage_actor_depth_and_zero_line_fix END | 29-10-2026 =====
+        # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit START | 03-11-2026 10:55 =====
+        # Set bed top and invert matching exact excavation depth Hd without extra subterranean excavation
+        if sh_cfg or hd_m > (bc_m + tb_m):
+            ref_bed_top_z = ref_road_surf_z - hd_m + tb_m
+        else:
+            ref_bed_top_z = ref_road_surf_z - hc_m - bc_m
+        # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit END | 03-11-2026 10:55 =====
 
         for ch in sample_chs:
             c_center, pk, dk, surf_z = get_road_frame_at(ch)
@@ -50518,10 +50969,13 @@ class PointCloudViewer(ApplicationUI):
                 else:
                     bed_top_z = ref_bed_top_z - (ch - ref_origin_ch) * (slope_pct / 100.0)
             else:
-                # ===== VEDANT CHANGE drainage_actor_depth_and_zero_line_fix START | 29-10-2026 =====
+                # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit START | 03-11-2026 10:55 =====
                 # Exact excavation invert bottom matching specified depth
-                bed_top_z = surf_z - hd_m + tb_m if hd_m > (bc_m + tb_m) else (surf_z - hc_m - bc_m)
-                # ===== VEDANT CHANGE drainage_actor_depth_and_zero_line_fix END | 29-10-2026 =====
+                if sh_cfg or hd_m > (bc_m + tb_m):
+                    bed_top_z = surf_z - hd_m + tb_m
+                else:
+                    bed_top_z = surf_z - hc_m - bc_m
+                # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit END | 03-11-2026 10:55 =====
 
             bed_bot_z = bed_top_z - tb_m
             pipe_axis_z = bed_top_z + bc_m - r_out
@@ -50630,12 +51084,6 @@ class PointCloudViewer(ApplicationUI):
         # B. 5 Distinct Unique Pipe Barrel Geometries
         # -------------------------------------------------------------
         # ===== VEDANT CHANGE realistic_concrete_interlocking_pipe START | 08-10-2026 =====
-        # ===== VEDANT CHANGE individual_component_selection_highlight START | 14-10-2026 =====
-        # Render each pipe segment as an individual 3D actor so clicking a pipe highlights ONLY that specific pipe segment
-        # ===== VEDANT CHANGE realistic_manhole_and_pipe_connection START | 16-10-2026 =====
-        # ===== VEDANT CHANGE manhole_inside_excavation_bounds START | 16-10-2026 =====
-        # Position first and last manholes completely inside excavation bounds so no portion sticks outside
-        # ===== VEDANT CHANGE clean_json_manhole_reading START | 29-10-2026 15:56 =====
         # Extract manhole chamber parameters from clean JSON schema or legacy fields
         mh_info = drainage_data.get('manhole') or drainage_data.get('manhole_and_catch_pit_details') or drainage_data.get('calc_manhole') or (drainage_data.get('3d_construction_parameters') or {}).get('catch_pit_geometry') or {}
         l_int = float(mh_info.get('chamber_length_m') or mh_info.get('chamber_internal_length_m') or drainage_data.get('manhole_length_m') or mh_info.get('length_m') or 1.20)
@@ -50717,8 +51165,32 @@ class PointCloudViewer(ApplicationUI):
             eff_seg_len = seg_len if seg_len >= 0.8 else 2.5
             segment_bounds = _calculate_pipe_segment_runs(eff_seg_len)
 
-            pipe_color = (0.71, 0.73, 0.75)  # Authentic cured precast concrete stone grey
-            ambient_val, diff_val, spec_val, spec_pow = 0.38, 0.80, 0.10, 8.0
+            # ===== VEDANT CHANGE drainage_type_restrictions_and_coupler START | 03-11-2026 15:58 =====
+            # Pipe color based on conveyance type per IS 2379 & IRC Standards
+            drain_type_cur = str(drainage_data.get('drainage_type') or drainage_data.get('drainage_system_type', 'Stormwater Drainage'))
+            drain_t_l = drain_type_cur.lower()
+            if "storm" in drain_t_l:
+                pipe_color = (0.71, 0.73, 0.75)  # IRC:SP:20 Cl. 7.7.2 Precast Concrete NP3 Stone Grey
+                ambient_val, diff_val, spec_val, spec_pow = 0.38, 0.80, 0.10, 8.0
+            elif "water" in drain_t_l:
+                pipe_color = (0.12, 0.47, 0.85)  # IS 2379 Sky Blue (Water Supply)
+                ambient_val, diff_val, spec_val, spec_pow = 0.35, 0.80, 0.40, 20.0
+            elif "sewage" in drain_t_l or "waste" in drain_t_l:
+                pipe_color = (0.40, 0.25, 0.15)  # IS 2379 Dark Brown (Sewage / Wastewater)
+                ambient_val, diff_val, spec_val, spec_pow = 0.35, 0.80, 0.25, 12.0
+            elif "gas" in drain_t_l:
+                pipe_color = (0.95, 0.80, 0.10)  # IS 2379 Canary Yellow (Gas Pipeline)
+                ambient_val, diff_val, spec_val, spec_pow = 0.30, 0.85, 0.65, 30.0
+            elif "petroleum" in drain_t_l or "oil" in drain_t_l or "chemical" in drain_t_l:
+                pipe_color = (0.65, 0.20, 0.10)  # IS 2379 Dark Red / Crimson (Petroleum / Fuel)
+                ambient_val, diff_val, spec_val, spec_pow = 0.30, 0.85, 0.65, 30.0
+            elif "lateral" in drain_t_l or "duct" in drain_t_l or "utility" in drain_t_l:
+                pipe_color = (0.95, 0.50, 0.08)  # IS 2379 Utility Orange (Lateral / Cable Duct)
+                ambient_val, diff_val, spec_val, spec_pow = 0.32, 0.82, 0.45, 22.0
+            else:
+                pipe_color = (0.71, 0.73, 0.75)  # IRC:SP:20 Cl. 7.7.2 Precast Concrete NP3 Stone Grey
+                ambient_val, diff_val, spec_val, spec_pow = 0.38, 0.80, 0.10, 8.0
+            # ===== VEDANT CHANGE drainage_type_restrictions_and_coupler END | 03-11-2026 15:58 =====
 
             for seg_idx, (s_beg, s_fin) in enumerate(segment_bounds):
                 s_span = s_fin - s_beg
@@ -50815,7 +51287,29 @@ class PointCloudViewer(ApplicationUI):
             cos_a = np.cos(angles)
             sin_a = np.sin(angles)
 
-            if is_hdpe:
+            # ===== VEDANT CHANGE drainage_type_restrictions_and_coupler START | 03-11-2026 15:58 =====
+            # Pipe color based on conveyance type per IS 2379 & IRC Standards
+            drain_type_cur = str(drainage_data.get('drainage_type') or drainage_data.get('drainage_system_type', 'Stormwater Drainage'))
+            drain_t_l = drain_type_cur.lower()
+            if "storm" in drain_t_l:
+                pipe_color = (0.71, 0.73, 0.75)  # IRC:SP:20 Cl. 7.7.2 Precast Concrete NP3 Stone Grey
+                ambient_val, diff_val, spec_val, spec_pow = 0.38, 0.80, 0.10, 8.0
+            elif "water" in drain_t_l:
+                pipe_color = (0.12, 0.47, 0.85)  # IS 2379 Sky Blue (Water Supply)
+                ambient_val, diff_val, spec_val, spec_pow = 0.35, 0.80, 0.40, 20.0
+            elif "sewage" in drain_t_l or "waste" in drain_t_l:
+                pipe_color = (0.40, 0.25, 0.15)  # IS 2379 Dark Brown (Sewage / Wastewater)
+                ambient_val, diff_val, spec_val, spec_pow = 0.35, 0.80, 0.25, 12.0
+            elif "gas" in drain_t_l:
+                pipe_color = (0.95, 0.80, 0.10)  # IS 2379 Canary Yellow (Gas Pipeline)
+                ambient_val, diff_val, spec_val, spec_pow = 0.30, 0.85, 0.65, 30.0
+            elif "petroleum" in drain_t_l or "oil" in drain_t_l or "chemical" in drain_t_l:
+                pipe_color = (0.65, 0.20, 0.10)  # IS 2379 Dark Red / Crimson (Petroleum / Fuel)
+                ambient_val, diff_val, spec_val, spec_pow = 0.30, 0.85, 0.65, 30.0
+            elif "lateral" in drain_t_l or "duct" in drain_t_l or "utility" in drain_t_l:
+                pipe_color = (0.95, 0.50, 0.08)  # IS 2379 Utility Orange (Lateral / Cable Duct)
+                ambient_val, diff_val, spec_val, spec_pow = 0.32, 0.82, 0.45, 22.0
+            elif is_hdpe:
                 pipe_color = (0.06, 0.42, 0.82)
                 ambient_val, diff_val, spec_val, spec_pow = 0.30, 0.85, 0.50, 25.0
             elif is_pvc:
@@ -50827,6 +51321,7 @@ class PointCloudViewer(ApplicationUI):
             else:
                 pipe_color = (0.80, 0.83, 0.86)
                 ambient_val, diff_val, spec_val, spec_pow = 0.35, 0.75, 0.75, 30.0
+            # ===== VEDANT CHANGE drainage_type_restrictions_and_coupler END | 03-11-2026 15:58 =====
 
             for seg_idx, (s_beg, s_fin) in enumerate(segment_bounds):
                 s_span = s_fin - s_beg
@@ -50949,25 +51444,78 @@ class PointCloudViewer(ApplicationUI):
             c_pt = np.array([c_center[0], c_center[1], p_axis_z])
             # ===== VEDANT CHANGE dynamic_drainage_slope_and_material END | 21-10-2026 =====
 
-            c_pt1 = c_pt - dk * (joint_w / 2.0)
-            c_pt2 = c_pt + dk * (joint_w / 2.0)
+            # ===== VEDANT CHANGE drainage_type_restrictions_and_coupler START | 03-11-2026 15:58 =====
+            # Realistic mechanical screw coupler / threaded sleeve collar joining ("cupple scroo")
+            j_w = max(0.20, min(0.35, r_out * 0.75))
+            r_joint_base = r_out + max(0.016, min(0.040, r_out * 0.08))
+            d_nut = max(0.008, min(0.018, r_out * 0.035))
+            d_th = max(0.005, min(0.012, r_out * 0.022))
 
-            c_base = joint_count * n_sides * 2
-            for ca, sa in zip(cos_a, sin_a):
-                p1 = c_pt1 + pk * (r_joint * ca) + up * (r_joint * sa)
-                joint_pts.InsertNextPoint(p1[0], p1[1], p1[2])
-            for ca, sa in zip(cos_a, sin_a):
-                p2 = c_pt2 + pk * (r_joint * ca) + up * (r_joint * sa)
-                joint_pts.InsertNextPoint(p2[0], p2[1], p2[2])
+            # Longitudinal profile stations with threaded ridges and lock collars
+            coupler_profile = [
+                (-j_w * 0.50, r_joint_base),
+                (-j_w * 0.40, r_joint_base + d_nut),
+                (-j_w * 0.30, r_joint_base),
+                (-j_w * 0.20, r_joint_base + d_th),
+                (-j_w * 0.10, r_joint_base),
+                ( 0.0,        r_joint_base + d_th),
+                ( j_w * 0.10, r_joint_base),
+                ( j_w * 0.20, r_joint_base + d_th),
+                ( j_w * 0.30, r_joint_base),
+                ( j_w * 0.40, r_joint_base + d_nut),
+                ( j_w * 0.50, r_joint_base)
+            ]
+            n_rings = len(coupler_profile)
+            base_pt_idx = joint_pts.GetNumberOfPoints()
 
+            for u_off, r_val in coupler_profile:
+                c_ring = c_pt + dk * u_off
+                for ca, sa in zip(cos_a, sin_a):
+                    p = c_ring + pk * (r_val * ca) + up * (r_val * sa)
+                    joint_pts.InsertNextPoint(p[0], p[1], p[2])
+
+            for r_i in range(n_rings - 1):
+                b1 = base_pt_idx + r_i * n_sides
+                b2 = base_pt_idx + (r_i + 1) * n_sides
+                for i in range(n_sides):
+                    ni = (i + 1) % n_sides
+                    q = vtk.vtkQuad()
+                    q.GetPointIds().SetId(0, b1 + i)
+                    q.GetPointIds().SetId(1, b1 + ni)
+                    q.GetPointIds().SetId(2, b2 + ni)
+                    q.GetPointIds().SetId(3, b2 + i)
+                    joint_polys.InsertNextCell(q)
+
+            # End caps sealing coupler sleeve against pipe outer radius
+            c_front = c_pt - dk * (j_w * 0.50)
+            idx_front_inner = joint_pts.GetNumberOfPoints()
+            for ca, sa in zip(cos_a, sin_a):
+                p = c_front + pk * (r_out * ca) + up * (r_out * sa)
+                joint_pts.InsertNextPoint(p[0], p[1], p[2])
+
+            c_back = c_pt + dk * (j_w * 0.50)
+            idx_back_inner = joint_pts.GetNumberOfPoints()
+            for ca, sa in zip(cos_a, sin_a):
+                p = c_back + pk * (r_out * ca) + up * (r_out * sa)
+                joint_pts.InsertNextPoint(p[0], p[1], p[2])
+
+            b_front_outer = base_pt_idx
+            b_back_outer = base_pt_idx + (n_rings - 1) * n_sides
             for i in range(n_sides):
                 ni = (i + 1) % n_sides
-                q = vtk.vtkQuad()
-                q.GetPointIds().SetId(0, c_base + i)
-                q.GetPointIds().SetId(1, c_base + ni)
-                q.GetPointIds().SetId(2, c_base + n_sides + ni)
-                q.GetPointIds().SetId(3, c_base + n_sides + i)
-                joint_polys.InsertNextCell(q)
+                q_f = vtk.vtkQuad()
+                q_f.GetPointIds().SetId(0, idx_front_inner + i)
+                q_f.GetPointIds().SetId(1, idx_front_inner + ni)
+                q_f.GetPointIds().SetId(2, b_front_outer + ni)
+                q_f.GetPointIds().SetId(3, b_front_outer + i)
+                joint_polys.InsertNextCell(q_f)
+
+                q_b = vtk.vtkQuad()
+                q_b.GetPointIds().SetId(0, b_back_outer + i)
+                q_b.GetPointIds().SetId(1, b_back_outer + ni)
+                q_b.GetPointIds().SetId(2, idx_back_inner + ni)
+                q_b.GetPointIds().SetId(3, idx_back_inner + i)
+                joint_polys.InsertNextCell(q_b)
 
             joint_count += 1
             cur_ch += seg_len
@@ -50978,12 +51526,14 @@ class PointCloudViewer(ApplicationUI):
             joint_pd = vtk.vtkPolyData()
             joint_pd.SetPoints(joint_pts)
             joint_pd.SetPolys(joint_polys)
-            joint_actor = make_actor(joint_pd, joint_color, opacity=1.0, ambient=0.3, diffuse=0.7, specular=j_spec, spec_power=j_pow)
-            joint_actor._drainage_component_name = "Pipe Interlocking Joint Collar / Coupler"
-            joint_actor._drainage_component_details = f"Joint spacing: {seg_len:.2f} m, Type: {material_str.upper()} joint collar"
+            coupler_color = (0.45, 0.48, 0.52)  # Metallic threaded steel coupler
+            joint_actor = make_actor(joint_pd, coupler_color, opacity=1.0, ambient=0.30, diffuse=0.75, specular=0.85, spec_power=35.0)
+            joint_actor._drainage_component_name = "Threaded Pipe Coupler / Screw Joint"
+            joint_actor._drainage_component_details = f"Threaded screw coupler joint at {seg_len:.2f} m spacing"
             self.renderer.AddActor(joint_actor)
             current_actors.append(joint_actor)
         # ===== VEDANT CHANGE work_sequence_component_selection END | 14-10-2026 =====
+        # ===== VEDANT CHANGE drainage_type_restrictions_and_coupler END | 03-11-2026 15:58 =====
 
         # -------------------------------------------------------------
         # D. Intermediate Catch Pits (Inspection Chambers) & Authentic Iron Mat Grates
@@ -51223,9 +51773,11 @@ class PointCloudViewer(ApplicationUI):
                     'up': up
                 })
 
+        # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence START | 03-11-2026 14:45 =====
         if not hasattr(self, '_drainage_pit_clip_boxes_by_pos'):
             self._drainage_pit_clip_boxes_by_pos = {}
-        self._drainage_pit_clip_boxes_by_pos[pos_key] = box_clips
+        self._drainage_pit_clip_boxes_by_pos[layer_pos_key] = box_clips
+        # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence END | 03-11-2026 14:45 =====
 
         all_boxes = []
         for b_list in self._drainage_pit_clip_boxes_by_pos.values():
@@ -51238,19 +51790,20 @@ class PointCloudViewer(ApplicationUI):
         # -------------------------------------------------------------
         # E. Translucent Excavation Trench Profile Cut
         # -------------------------------------------------------------
-        # ===== VEDANT CHANGE shoulder_drain_excavation_type_and_mesh START | 30-10-2026 16:53 =====
-        # Support user-selected shoulder drain excavation types: Trench Box Shoring, Trench Sloped Batter, Channel Berm Excavation
+        # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit START | 03-11-2026 10:55 =====
+        # Support user-selected shoulder drain excavation types and side slopes: Trench Sloped Batter, Channel Berm, Trench Box
         exc_details = drainage_data.get('excavation_details') or {}
-        exc_type_str = str(sh_cfg.get('excavation_type') or exc_details.get('excavation_type', '')).lower()
-        sh_base_w = float((sh_cfg.get('base_width_m') if sh_cfg else None) or exc_details.get('base_width_m') or (half_bd * 2.0))
-        sh_depth = float((sh_cfg.get('depth_m') if sh_cfg else None) or exc_details.get('depth_m') or hd_m)
+        sh_exc = sh_cfg.get('excavation') or {}
+        exc_type_str = str(sh_exc.get('excavation_type') or sh_cfg.get('excavation_type') or exc_details.get('excavation_type', '')).lower()
+        sh_base_w = float(sh_exc.get('base_width_m') or sh_cfg.get('base_width_m') or exc_details.get('base_width_m') or (half_bd * 2.0))
+        sh_depth = float(sh_exc.get('depth_m') or sh_cfg.get('depth_m') or exc_details.get('depth_m') or hd_m)
         exc_base_w = sh_base_w
         half_base_w = exc_base_w / 2.0
 
         tr_pts = vtk.vtkPoints()
         tr_polys = vtk.vtkCellArray()
 
-        is_sloped_trench = "sloped" in exc_type_str or "batter" in exc_type_str
+        is_sloped_trench = "sloped" in exc_type_str or "batter" in exc_type_str or "open cut" in exc_type_str or "trench excavation" in exc_type_str
         is_channel_exc = "channel" in exc_type_str or "trapezoidal" in exc_type_str
 
         for k in bed_idx_list:
@@ -51261,14 +51814,13 @@ class PointCloudViewer(ApplicationUI):
             h_k = max(0.40, z_top - z_bot)
             pk = perps[k]
 
-            # ===== VEDANT CHANGE shoulder_trapezoidal_and_open_cut_actor START | 31-10-2026 10:00 =====
-            # Build proper trapezoidal or open cut sloped excavation actor instead of vertical trench box
+            # Build proper trapezoidal, open cut sloped, or trench box excavation actor based on user side and type
             if is_sloped_trench or is_channel_exc:
                 if is_sloped_trench:
-                    z_slope = float(sh_cfg.get('side_slope') or exc_details.get('trench_side_slope_ratio') or 0.50)
+                    z_slope = float(sh_exc.get('side_slope') or sh_cfg.get('side_slope') or exc_details.get('trench_side_slope_ratio') or 0.50)
                     berm = 0.0
                 else:
-                    z_slope = float(sh_cfg.get('side_slope') or exc_details.get('channel_side_slope_z') or 1.0)
+                    z_slope = float(sh_exc.get('side_slope') or sh_cfg.get('side_slope') or exc_details.get('channel_side_slope_z') or 1.0)
                     berm = float(exc_details.get('channel_berm_width_m') or 0.50)
 
                 top_w_outer = half_base_w + z_slope * h_k + berm
@@ -51308,8 +51860,7 @@ class PointCloudViewer(ApplicationUI):
                 tr_pts.InsertNextPoint(p_xy[0] + pk[0] * w_pos, p_xy[1] + pk[1] * w_pos, z_bot)
                 tr_pts.InsertNextPoint(p_xy[0] + pk[0] * w_pos, p_xy[1] + pk[1] * w_pos, z_top)
                 tr_pts.InsertNextPoint(p_xy[0] - pk[0] * w_neg, p_xy[1] - pk[1] * w_neg, z_top)
-            # ===== VEDANT CHANGE shoulder_trapezoidal_and_open_cut_actor END | 31-10-2026 10:00 =====
-        # ===== VEDANT CHANGE shoulder_drain_excavation_type_and_mesh END | 30-10-2026 16:53 =====
+        # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit END | 03-11-2026 10:55 =====
 
         # ===== VEDANT CHANGE excavation_types_and_reference_reorder START | 30-10-2026 14:35 =====
         # Connect solid excavation trench including bottom bed, side walls, and end faces
@@ -51424,39 +51975,46 @@ class PointCloudViewer(ApplicationUI):
         # -------------------------------------------------------------
         # Rebar Cage Reinforcement (IRC:SP:42 / IRC:112 standard RCC drain cage per construction video)
         # -------------------------------------------------------------
-        # ===== VEDANT CHANGE shoulder_drain_excavation_type_and_mesh START | 30-10-2026 16:54 =====
-        # Calculate IRC 112:2011 & IS 2502:1999 rebar meshing and concrete lining matching shoulder excavation shape and dimensions
+        # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit START | 03-11-2026 10:55 =====
+        # Calculate IRC rebar meshing and concrete lining matching exact shoulder excavation shape and side orientation
         exc_details = drainage_data.get('excavation_details') or {}
-        exc_type_str = str(sh_cfg.get('excavation_type') or exc_details.get('excavation_type', '')).lower()
-        is_sloped_trench = "sloped" in exc_type_str or "batter" in exc_type_str
+        sh_exc = sh_cfg.get('excavation') or {}
+        exc_type_str = str(sh_exc.get('excavation_type') or sh_cfg.get('excavation_type') or exc_details.get('excavation_type', '')).lower()
+        is_sloped_trench = "sloped" in exc_type_str or "batter" in exc_type_str or "open cut" in exc_type_str or "trench excavation" in exc_type_str
         is_channel_exc = "channel" in exc_type_str or "trapezoidal" in exc_type_str
 
         def _get_exc_widths(h_val):
             """Return (half_bot_w, top_w_neg, top_w_pos) matching the active excavation profile."""
             if is_sloped_trench or is_channel_exc:
                 if is_sloped_trench:
-                    z_sl = float(sh_cfg.get('side_slope') or exc_details.get('trench_side_slope_ratio') or 0.50)
+                    z_sl = float(sh_exc.get('side_slope') or sh_cfg.get('side_slope') or exc_details.get('trench_side_slope_ratio') or 0.50)
                     b_lip = 0.0
                 else:
-                    z_sl = float(sh_cfg.get('side_slope') or exc_details.get('channel_side_slope_z') or 1.0)
+                    z_sl = float(sh_exc.get('side_slope') or sh_cfg.get('side_slope') or exc_details.get('channel_side_slope_z') or 1.0)
                     b_lip = float(exc_details.get('channel_berm_width_m') or 0.50)
-        # ===== VEDANT CHANGE shoulder_drain_excavation_type_and_mesh END | 30-10-2026 16:54 =====
-                t_out = half_base_w + z_sl * h_val + b_lip
-                t_in = max(half_base_w, abs(offset) - road_outer_edge)
+
+                top_w_outer = half_base_w + z_sl * h_val + b_lip
+                top_w_inner = half_base_w + z_sl * h_val
                 if sign >= 0:
-                    w_neg = t_in
-                    w_pos = t_out
+                    w_neg = top_w_inner  # road side (inner)
+                    w_pos = top_w_outer  # away side (outer)
                 else:
-                    w_neg = t_out
-                    w_pos = t_in
+                    w_neg = top_w_outer  # away side (outer)
+                    w_pos = top_w_inner  # road side (inner)
                 w_bot = half_base_w
             else:
                 clearance = float(exc_details.get('trench_box_clearance_m') or 0.20)
                 plate_m = float(exc_details.get('trench_box_plate_thickness_mm') or 100.0) / 1000.0
                 w_bot = half_base_w + clearance + plate_m
-                w_neg = w_bot
-                w_pos = w_bot
+                w_inner = max(w_bot, abs(offset) - road_outer_edge)
+                if sign >= 0:
+                    w_neg = w_inner
+                    w_pos = w_bot
+                else:
+                    w_neg = w_bot
+                    w_pos = w_inner
             return w_bot, w_neg, w_pos
+        # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit END | 03-11-2026 10:55 =====
 
         rebar_actors_list = []
         if show_rebar_cage and len(sample_chs) > 1:
@@ -51891,9 +52449,8 @@ class PointCloudViewer(ApplicationUI):
                 pass
         # ===== VEDANT CHANGE hide_rebar_until_object_click END | 16-10-2026 =====
 
-        # -------------------------------------------------------------
+        # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit START | 03-11-2026 10:55 =====
         # Real-life concrete drainage canal/lining matching excavation boundaries and IRC rules
-        # -------------------------------------------------------------
         if (show_concrete_filling or show_encasement) and len(bed_idx_list) > 1:
             conc_append = vtk.vtkAppendPolyData()
             rim_append = vtk.vtkAppendPolyData()
@@ -51901,15 +52458,12 @@ class PointCloudViewer(ApplicationUI):
 
             t_base_conc = 0.15   # 150mm solid concrete base invert bed (IRC 112 / MOrTH Cl. 309)
             t_wall_conc = 0.16   # 160mm solid concrete lining wall thickness
-            coping_lip_w = 0.25  # 250mm realistic top coping lip / edge berm
+            coping_lip_w = max(0.25, float(exc_details.get('channel_berm_width_m') or 0.50)) if is_channel_exc else 0.0
 
-            if is_sloped_trench:
-                slope_z = float(exc_details.get('trench_side_slope_ratio') or 1.0)
-            elif is_channel_exc:
-                slope_z = float(exc_details.get('channel_side_slope_z') or 1.5)
-                coping_lip_w = max(coping_lip_w, float(exc_details.get('channel_berm_width_m') or 0.50))
+            if is_sloped_trench or is_channel_exc:
+                slope_z = float(sh_exc.get('side_slope') or sh_cfg.get('side_slope') or exc_details.get('trench_side_slope_ratio') or (1.0 if is_channel_exc else 0.50))
             else:
-                slope_z = float(exc_details.get('trench_side_slope_ratio', 0.0) or 0.0)
+                slope_z = 0.0
 
             half_b = half_base_w
 
@@ -51934,11 +52488,12 @@ class PointCloudViewer(ApplicationUI):
 
                     half_top_neg = w_neg_k
                     half_top_pos = w_pos_k
-                    half_lip_neg = half_top_neg + (coping_lip_w if is_channel_exc else 0.0)
-                    half_lip_pos = half_top_pos + (coping_lip_w if is_channel_exc else 0.0)
+                    half_lip_neg = half_top_neg + coping_lip_w
+                    half_lip_pos = half_top_pos + coping_lip_w
                     z_bed_top = z_bot + t_base_conc
-                    z_coping_bot = z_top - t_wall_conc
+                    z_coping_bot = (z_top - t_wall_conc) if coping_lip_w > 0.0 else z_top
                     under_b = w_bot_k
+        # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit END | 03-11-2026 10:55 =====
 
                     # 10 cross-section vertices:
                     # 0: Left outer coping drop bottom
@@ -52128,6 +52683,10 @@ class PointCloudViewer(ApplicationUI):
                 j_act.GetProperty().SetColor(0.20, 0.20, 0.20)
                 j_act.GetProperty().SetAmbient(0.60)
                 j_act.GetProperty().SetDiffuse(0.40)
+                # ===== VEDANT CHANGE contraction_joints_pickable_off START | 03-11-2026 15:15 =====
+                # Make thin decorative joint lines unpickable so user clicks always select the concrete trench
+                j_act.PickableOff()
+                # ===== VEDANT CHANGE contraction_joints_pickable_off END | 03-11-2026 15:15 =====
                 j_act._is_drainage_actor = True
                 self.renderer.AddActor(j_act)
                 current_actors.append(j_act)
@@ -52427,8 +52986,8 @@ class PointCloudViewer(ApplicationUI):
         # ===== VEDANT CHANGE cover_slab_width_match_excavation_slope END | 16-10-2026 =====
 
         # Embankment Slope: side of road excavation connecting road edge and drainage with dark fill soil
-        # ===== VEDANT CHANGE restore_chute_and_toe_seamless_connection START | 30-10-2026 16:55 =====
-        # Connect dynamic user-configured embankment slope ratio to 3D slope wedge
+        # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit START | 03-11-2026 10:55 =====
+        # Connect dynamic user-configured embankment slope ratio directly to shoulder excavation outer boundary
         if show_embankment and not is_below_road and len(bed_idx_list) > 1:
             emb_z = float(
                 (drainage_data.get('embankment_details') or {}).get('slope_ratio_h_v')
@@ -52442,16 +53001,18 @@ class PointCloudViewer(ApplicationUI):
                 p_drain_center = surface_pts[k][:2]
                 z_drain_top = surface_pts[k][2] - 0.02
                 z_drain_bot = bed_bot_pts[k][2]
+                h_k = max(0.40, z_drain_top - z_drain_bot)
 
                 center_road_xy = p_drain_center - pk[:2] * offset
                 p_road_edge = center_road_xy + pk[:2] * (sign * road_outer_edge)
                 z_road_edge = surface_pts[k][2]
 
-                p_drain_near = p_drain_center - pk[:2] * (sign * half_base_w)
-                p_drain_far = p_drain_center + pk[:2] * (sign * half_base_w)
+                top_outer_w = half_base_w + (z_slope * h_k if (is_sloped_trench or is_channel_exc) else 0.0) + (float(exc_details.get('channel_berm_width_m') or 0.50) if is_channel_exc else 0.0)
+                p_drain_near = p_road_edge
+                p_drain_far = p_drain_center + pk[:2] * (sign * top_outer_w)
                 p_toe = p_drain_far + pk[:2] * (sign * max(0.40, emb_z * hd_m))
                 z_toe = z_drain_bot
-        # ===== VEDANT CHANGE restore_chute_and_toe_seamless_connection END | 30-10-2026 16:55 =====
+        # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit END | 03-11-2026 10:55 =====
 
                 emb_pts.InsertNextPoint(p_road_edge[0], p_road_edge[1], z_road_edge)
                 emb_pts.InsertNextPoint(p_drain_near[0], p_drain_near[1], z_drain_top)
@@ -52853,19 +53414,21 @@ class PointCloudViewer(ApplicationUI):
                     self.renderer.AddActor(pipe_actor)
                     current_actors.append(pipe_actor)
 
-                # Re-apply asset clipping with both drainage pits and water mouth boxes across all mouths
+                # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence START | 03-11-2026 14:45 =====
+                # Re-apply asset clipping with both drainage pits and water mouth boxes across all mouths scoped to layer
                 if mouth_clip_boxes:
                     if not hasattr(self, '_drainage_pit_clip_boxes_by_pos'):
                         self._drainage_pit_clip_boxes_by_pos = {}
-                    cur_boxes = list(self._drainage_pit_clip_boxes_by_pos.get(pos_key, []))
+                    cur_boxes = list(self._drainage_pit_clip_boxes_by_pos.get(layer_pos_key, []))
                     cur_boxes.extend(mouth_clip_boxes)
-                    self._drainage_pit_clip_boxes_by_pos[pos_key] = cur_boxes
+                    self._drainage_pit_clip_boxes_by_pos[layer_pos_key] = cur_boxes
 
                     all_boxes = []
                     for b_list in self._drainage_pit_clip_boxes_by_pos.values():
                         all_boxes.extend(b_list)
                     self._drainage_pit_clip_boxes = all_boxes
                     self._apply_drainage_pit_clipping_to_assets()
+                # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence END | 03-11-2026 14:45 =====
             # ===== VEDANT CHANGE realistic_road_water_mouth END | 03-10-2026 =====
 
         # ===== VEDANT CHANGE chute_and_toe_drain_actors START | 17-10-2026 =====
@@ -52880,23 +53443,37 @@ class PointCloudViewer(ApplicationUI):
             print(f"Error rendering embankment chute and toe drain actors: {emb_act_err}")
         # ===== VEDANT CHANGE chute_and_toe_drain_actors END | 17-10-2026 =====
 
-        # 8. Register Actors by position key for multi-lane coexistence & replacement
-        self.drainage_culvert_actors_by_pos[pos_key] = current_actors
+        # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence START | 03-11-2026 14:45 =====
+        # 8. Register Actors strictly by layer_pos_key for multi-pipeline-layer coexistence & replacement
+        self.drainage_culvert_actors_by_pos[layer_pos_key] = current_actors
         self.drainage_culvert_actors = [act for group in self.drainage_culvert_actors_by_pos.values() for act in group]
+        # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence END | 03-11-2026 14:45 =====
+        # ===== VEDANT CHANGE auto_remove_red_dot_on_object_placement START | 03-11-2026 16:46 =====
+        # Automatically remove any red dot whose position is occupied by a newly placed/filled object
+        if hasattr(self, 'remove_red_dots_at_positions'):
+            self.remove_red_dots_at_positions(current_actors)
+        # ===== VEDANT CHANGE auto_remove_red_dot_on_object_placement END | 03-11-2026 16:46 =====
 
         # ===== VEDANT CHANGE tag_drainage_actors_with_pos_key START | 14-10-2026 =====
         # Tag position key on each actor for position asset replacement system, per-layer eye tracking, and 3D mouse click selection
         norm_lf = os.path.normcase(os.path.abspath(layer_folder)) if layer_folder else ""
         for act in current_actors:
-            act._drainage_pos_key = pos_key
+            act._drainage_pos_key = layer_pos_key
+            act._pipeline_layer_name = pipe_layer_name
             act._is_drainage_actor = True
             act._is_drainage_component = True
             act._drainage_data = drainage_data
-            act._position_asset_key = ("drainage_culvert", norm_lf, pos_key)
+            act._position_asset_key = ("drainage_culvert", norm_lf, layer_pos_key)
             act.layer_folder = layer_folder
             act.layer_path = layer_folder
-        full_key = ("drainage_culvert", norm_lf, pos_key)
+        full_key = ("drainage_culvert", norm_lf, layer_pos_key)
         self._replace_position_asset_group(full_key, current_actors)
+
+        # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence START | 03-11-2026 14:45 =====
+        if not hasattr(self, '_drainage_ram_cache'):
+            self._drainage_ram_cache = {}
+        self._drainage_ram_cache[layer_pos_key] = {"sig": data_sig}
+        # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence END | 03-11-2026 14:45 =====
 
         # Register in _per_layer_actors so when user closes layer eye, all drainage actors are cleanly removed
         if layer_folder and hasattr(self, '_per_layer_actors'):
@@ -52917,12 +53494,12 @@ class PointCloudViewer(ApplicationUI):
             pos_label = ref_lane if ref_mode == 'below_road' else f"{ref_side} Shoulder"
             self.message_text.append(f"Drainage Culvert ({dia_mm:.0f}mm {material_str}) displayed on {pos_label} with authentic iron mat grate.")
 
-        # ===== VEDANT CHANGE drainage_ram_cache START | 29-10-2026 =====
-        # Update in-memory RAM cache with verified data signature
+        # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence START | 03-11-2026 14:45 =====
+        # Update in-memory RAM cache with verified data signature scoped to layer
         if not hasattr(self, '_drainage_ram_cache'):
             self._drainage_ram_cache = {}
-        self._drainage_ram_cache[pos_key] = {"sig": data_sig}
-        # ===== VEDANT CHANGE drainage_ram_cache END | 29-10-2026 =====
+        self._drainage_ram_cache[layer_pos_key] = {"sig": data_sig}
+        # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence END | 03-11-2026 14:45 =====
 
         # ===== VEDANT CHANGE drainage_manhole_pole_avoidance START | 08-10-2026 =====
         # Refresh any existing street light poles so they shift away from newly created drainage manholes
