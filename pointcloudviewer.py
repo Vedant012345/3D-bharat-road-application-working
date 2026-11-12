@@ -689,6 +689,10 @@ class PointCloudViewer(ApplicationUI):
             far_clip = max(3000.0, new_dist * 10.0)
             camera.SetClippingRange(near_clip, far_clip)
 
+            # Clear ram cache so future design layer reloads immediately rebuild with newly added branches
+            if hasattr(self, '_drainage_ram_cache') and isinstance(self._drainage_ram_cache, dict):
+                self._drainage_ram_cache.clear()
+
             if hasattr(self, 'vtk_widget') and self.vtk_widget:
                 self.vtk_widget.GetRenderWindow().Render()
         except Exception as e:
@@ -3845,15 +3849,19 @@ class PointCloudViewer(ApplicationUI):
                     continue
                 emb_net = d.get('embankment_drain_network') or (d.get('open_drainage_configuration') or {}).get('embankment_drain_network') or {}
                 sel_comp = d.get('selected_components') or {}
+                # VEDANT CHANGE fix_embankment_unwanted_creation START | 06-11-2026 14:46 strictly check whether embankment drainage is enabled by user
+                if sel_comp.get('embankment_network') is False and not emb_net.get('enabled') and not (d.get('open_drain') or {}).get('has_embankment'):
+                    continue
                 has_emb = bool(
                     emb_net.get('enabled') or
                     sel_comp.get('embankment_network') or
-                    sel_comp.get('embankment') or
-                    d.get('embankment_details', {}).get('enabled') or
-                    (d.get('open_drainage_configuration') or {}).get('has_embankment')
+                    (d.get('open_drainage_configuration') or {}).get('has_embankment') or
+                    (d.get('open_drain') or {}).get('has_embankment') or
+                    (bool(emb_net) and sel_comp.get('embankment'))
                 )
-                if not has_emb:
+                if not has_emb or not emb_net:
                     continue
+                # VEDANT CHANGE fix_embankment_unwanted_creation END | 06-11-2026 14:46
                 chute_cfg = emb_net.get('chute_drain') or {}
                 ref_side = str(d.get('reference_side') or (d.get('formation_reference') or {}).get('selected_side') or (d.get('open_drainage_configuration') or {}).get('side_of_road_shoulder') or 'left').lower()
                 side_key = 'left' if 'left' in ref_side else 'right'
@@ -5114,56 +5122,103 @@ class PointCloudViewer(ApplicationUI):
         ws_id = ws["id"]
         folder_path = ws["data"]["folder_path"]
         
-        # ===== VEDANT CHANGE pipeline_layer_in_pipeline_folder START | 29-10-2026 =====
-        # Check pipeline/pipelines folder under worksheet folder first
+        # ===== VEDANT CHANGE pipeline_layer_load_fallback START | 07-11-2026 12:20 load pipeline layer reading config json or design_layer_config.txt =====
         loaded_pipe_paths = set()
         for p_sub in ["pipeline", "pipelines"]:
             pipe_dir = os.path.join(folder_path, p_sub)
             if os.path.exists(pipe_dir):
                 for item in sorted(os.listdir(pipe_dir)):
                     item_path = os.path.join(pipe_dir, item)
-                    if os.path.isdir(item_path):
-                        pipe_cfg_path = os.path.join(item_path, "pipeline_material_config.json")
-                        # ===== VEDANT CHANGE safe_pipeline_json_load START | 03-11-2026 11:43 =====
-                        # Safely read pipeline_material_config.json checking for non-empty content
-                        if os.path.exists(pipe_cfg_path) and os.path.getsize(pipe_cfg_path) > 0 and item_path not in loaded_pipe_paths:
+                    if os.path.isdir(item_path) and item_path not in loaded_pipe_paths:
+                        sel_d = "None"
+                        sel_m = "None"
+                        sel_p = "First Pipeline"
+                        pipe_found = False
+
+                        # 1. Try reading from pipeline_material_config.json or alternative config files
+                        for cfg_name in ["pipeline_material_config.json", "pipeline_construction_config.json", "pipeline_cunstruction_config.json"]:
+                            pipe_cfg_path = os.path.join(item_path, cfg_name)
+                            if os.path.exists(pipe_cfg_path) and os.path.getsize(pipe_cfg_path) > 0:
+                                try:
+                                    with open(pipe_cfg_path, 'r', encoding='utf-8') as pf:
+                                        content = pf.read().strip()
+                                        pdata = json.loads(content) if content else {}
+                                    if pdata:
+                                        sel_d = pdata.get("selected_design_layer") or sel_d
+                                        sel_m = pdata.get("selected_material_layer") or sel_m
+                                        sel_p = pdata.get("selected_pipe_layer") or sel_p
+                                        pipe_found = True
+                                        break
+                                except Exception:
+                                    pass
+
+                        # 2. Fallback to design_layer_config.txt if pipeline JSON is empty or missing
+                        txt_cfg_path = os.path.join(item_path, "design_layer_config.txt")
+                        if os.path.exists(txt_cfg_path) and os.path.getsize(txt_cfg_path) > 0:
                             try:
-                                with open(pipe_cfg_path, 'r', encoding='utf-8') as pf:
-                                    content = pf.read().strip()
-                                    pdata = json.loads(content) if content else {}
-                                if pdata:
-                                    sel_d = pdata.get("selected_design_layer", "None")
-                                    sel_m = pdata.get("selected_material_layer", "None")
-                                    sel_p = pdata.get("selected_pipe_layer", "None")
-                                    self.add_pipeline_layer_to_2d_panel(item, sel_d, sel_m, sel_p, item_path)
-                                    loaded_pipe_paths.add(item_path)
+                                with open(txt_cfg_path, 'r', encoding='utf-8') as tf:
+                                    tdata = json.load(tf)
+                                if tdata and (tdata.get("is_pipeline") or not pipe_found):
+                                    sel_d = tdata.get("pipeline_design_layer") or tdata.get("selected_design_layer") or sel_d
+                                    sel_m = tdata.get("pipeline_material_layer") or tdata.get("selected_material_layer") or sel_m
+                                    sel_p = tdata.get("pipeline_pipe_layer") or tdata.get("selected_pipe_layer") or sel_p
+                                    pipe_found = True
+                            except Exception:
+                                pass
+
+                        if pipe_found:
+                            try:
+                                self.add_pipeline_layer_to_2d_panel(item, sel_d, sel_m, sel_p, item_path)
+                                loaded_pipe_paths.add(item_path)
                             except Exception as pe:
                                 print(f"Error loading pipeline layer UI from {pipe_dir}: {pe}")
-                        # ===== VEDANT CHANGE safe_pipeline_json_load END | 03-11-2026 11:43 =====
 
         # Check direct legacy pipeline layer folders under worksheet folder
         if os.path.exists(folder_path):
             for item in sorted(os.listdir(folder_path)):
                 item_path = os.path.join(folder_path, item)
-                if os.path.isdir(item_path) and item not in ["designs", "construction", "merger", "measurements", "pipeline", "pipelines"]:
-                    pipe_cfg_path = os.path.join(item_path, "pipeline_material_config.json")
-                    # ===== VEDANT CHANGE safe_pipeline_json_load START | 03-11-2026 11:43 =====
-                    # Safely read legacy pipeline_material_config.json checking for non-empty content
-                    if os.path.exists(pipe_cfg_path) and os.path.getsize(pipe_cfg_path) > 0 and item_path not in loaded_pipe_paths:
+                if os.path.isdir(item_path) and item not in ["designs", "construction", "merger", "measurements", "pipeline", "pipelines"] and item_path not in loaded_pipe_paths:
+                    sel_d = "None"
+                    sel_m = "None"
+                    sel_p = "First Pipeline"
+                    pipe_found = False
+
+                    for cfg_name in ["pipeline_material_config.json", "pipeline_construction_config.json", "pipeline_cunstruction_config.json"]:
+                        pipe_cfg_path = os.path.join(item_path, cfg_name)
+                        if os.path.exists(pipe_cfg_path) and os.path.getsize(pipe_cfg_path) > 0:
+                            try:
+                                with open(pipe_cfg_path, 'r', encoding='utf-8') as pf:
+                                    content = pf.read().strip()
+                                    pdata = json.loads(content) if content else {}
+                                if pdata:
+                                    sel_d = pdata.get("selected_design_layer") or sel_d
+                                    sel_m = pdata.get("selected_material_layer") or sel_m
+                                    sel_p = pdata.get("selected_pipe_layer") or sel_p
+                                    pipe_found = True
+                                    break
+                            except Exception:
+                                pass
+
+                    txt_cfg_path = os.path.join(item_path, "design_layer_config.txt")
+                    if os.path.exists(txt_cfg_path) and os.path.getsize(txt_cfg_path) > 0:
                         try:
-                            with open(pipe_cfg_path, 'r', encoding='utf-8') as pf:
-                                content = pf.read().strip()
-                                pdata = json.loads(content) if content else {}
-                            if pdata:
-                                sel_d = pdata.get("selected_design_layer", "None")
-                                sel_m = pdata.get("selected_material_layer", "None")
-                                sel_p = pdata.get("selected_pipe_layer", "None")
-                                self.add_pipeline_layer_to_2d_panel(item, sel_d, sel_m, sel_p, item_path)
-                                loaded_pipe_paths.add(item_path)
+                            with open(txt_cfg_path, 'r', encoding='utf-8') as tf:
+                                tdata = json.load(tf)
+                            if tdata and (tdata.get("is_pipeline") or not pipe_found):
+                                sel_d = tdata.get("pipeline_design_layer") or tdata.get("selected_design_layer") or sel_d
+                                sel_m = tdata.get("pipeline_material_layer") or tdata.get("selected_material_layer") or sel_m
+                                sel_p = tdata.get("pipeline_pipe_layer") or tdata.get("selected_pipe_layer") or sel_p
+                                pipe_found = True
+                        except Exception:
+                            pass
+
+                    if pipe_found:
+                        try:
+                            self.add_pipeline_layer_to_2d_panel(item, sel_d, sel_m, sel_p, item_path)
+                            loaded_pipe_paths.add(item_path)
                         except Exception as pe:
                             print(f"Error loading direct pipeline layer UI: {pe}")
-                    # ===== VEDANT CHANGE safe_pipeline_json_load END | 03-11-2026 11:43 =====
-        # ===== VEDANT CHANGE pipeline_layer_in_pipeline_folder END | 29-10-2026 =====
+        # ===== VEDANT CHANGE pipeline_layer_load_fallback END | 07-11-2026 12:20 =====
 
         designs_path = os.path.join(folder_path, "designs")
         if os.path.exists(designs_path):
@@ -5191,11 +5246,13 @@ class PointCloudViewer(ApplicationUI):
         if not hasattr(self, '_eye_open_states') or not self._eye_open_states:
             return False
 
-        if not design_folder_or_name:
+        # ===== VEDANT CHANGE preserve_loaded_drainage_actors START | 07-11-2026 11:48 treat None or empty design link as matching any open design layer =====
+        if not design_folder_or_name or str(design_folder_or_name).strip().lower() in ["none", ""]:
             return any(
                 is_open for path_k, is_open in self._eye_open_states.items()
                 if is_open and ('designs' in path_k.replace('\\', '/').split('/') or 'designs' in path_k.lower())
             )
+        # ===== VEDANT CHANGE preserve_loaded_drainage_actors END | 07-11-2026 11:48 =====
 
         target = str(design_folder_or_name).strip()
         target_norm = os.path.normcase(os.path.abspath(target)) if os.path.exists(target) else ''
@@ -5919,8 +5976,18 @@ class PointCloudViewer(ApplicationUI):
 
                 # 8. Remove all collected actors from renderer safely
                 removed_count = 0
+                # # // VEDANT CHANGE prevent_point_cloud_removal_on_click START | 06-11-2026 10:30 Safeguard point cloud actor from accidental removal on layer eye toggle
+                to_remove.discard(getattr(self, 'point_cloud_actor', None))
+                if hasattr(self, 'point_cloud_actors'):
+                    for _pca in self.point_cloud_actors:
+                        to_remove.discard(_pca)
+                # # // VEDANT CHANGE prevent_point_cloud_removal_on_click END | 06-11-2026 10:30
                 if hasattr(self, 'renderer') and self.renderer:
                     for actor in to_remove:
+                        # # // VEDANT CHANGE prevent_point_cloud_removal_on_click START | 06-11-2026 10:30 Explicitly skip point cloud actor in removal loop
+                        if actor == getattr(self, 'point_cloud_actor', None) or (hasattr(self, 'point_cloud_actors') and actor in self.point_cloud_actors):
+                            continue
+                        # # // VEDANT CHANGE prevent_point_cloud_removal_on_click END | 06-11-2026 10:30
                         try:
                             self.renderer.RemoveActor(actor)
                             removed_count += 1
@@ -6440,6 +6507,10 @@ class PointCloudViewer(ApplicationUI):
                     layer_actors = self._per_layer_actors.pop(fp, [])
                     if layer_actors and hasattr(self, 'renderer') and self.renderer:
                         for actor in layer_actors:
+                            # # // VEDANT CHANGE prevent_point_cloud_removal_on_click START | 06-11-2026 10:30 Prevent removal of point cloud actor in 3D layer panel
+                            if actor == getattr(self, 'point_cloud_actor', None) or (hasattr(self, 'point_cloud_actors') and actor in self.point_cloud_actors):
+                                continue
+                            # # // VEDANT CHANGE prevent_point_cloud_removal_on_click END | 06-11-2026 10:30
                             try:
                                 if self.renderer.HasViewProp(actor):
                                     self.renderer.RemoveActor(actor)
@@ -8157,26 +8228,34 @@ class PointCloudViewer(ApplicationUI):
             self.update_scale_ticks()
             self.scale_canvas.draw_idle()
 
-        # ===== VEDANT CHANGE auto_load_drainage_on_design_open START | 03-11-2026 14:45 =====
+        # ===== VEDANT CHANGE preserve_loaded_drainage_actors START | 07-11-2026 11:48 preserve active layer drainage actors and do not wipe them on design open =====
         # Automatically load drainage culvert actors and open eyes for all pipeline layers present in worksheet
         try:
-            # Clean previous drainage culvert actors from scene before checking new design layer
+            cur_des_base = os.path.basename(full_layer_path) if full_layer_path else ""
+            # Only clean actors belonging to other layers, never wipe actors loaded for active layer
             if hasattr(self, 'drainage_culvert_actors_by_pos') and self.drainage_culvert_actors_by_pos:
-                for act_list in list(self.drainage_culvert_actors_by_pos.values()):
+                keys_to_delete = []
+                for k, act_list in list(self.drainage_culvert_actors_by_pos.items()):
+                    if cur_des_base and (str(k).startswith(f"{cur_des_base}_") or str(k).startswith(f"{full_layer_path}_")):
+                        continue
                     for act in act_list:
                         if self.renderer and self.renderer.HasViewProp(act):
                             self.renderer.RemoveActor(act)
-                self.drainage_culvert_actors_by_pos.clear()
-            if hasattr(self, 'drainage_culvert_actors') and self.drainage_culvert_actors:
-                for act in list(self.drainage_culvert_actors):
-                    if self.renderer and self.renderer.HasViewProp(act):
-                        self.renderer.RemoveActor(act)
-                self.drainage_culvert_actors.clear()
+                    keys_to_delete.append(k)
+                for k in keys_to_delete:
+                    del self.drainage_culvert_actors_by_pos[k]
+            if hasattr(self, 'drainage_culvert_actors'):
+                self.drainage_culvert_actors = [act for group in self.drainage_culvert_actors_by_pos.values() for act in group]
             if hasattr(self, '_drainage_rebar_actors') and self._drainage_rebar_actors:
+                keep_rebars = []
                 for act in list(self._drainage_rebar_actors):
-                    if self.renderer and self.renderer.HasViewProp(act):
+                    act_pos = getattr(act, '_drainage_pos_key', '')
+                    if cur_des_base and (str(act_pos).startswith(f"{cur_des_base}_") or str(act_pos).startswith(f"{full_layer_path}_")):
+                        keep_rebars.append(act)
+                    elif self.renderer and self.renderer.HasViewProp(act):
                         self.renderer.RemoveActor(act)
-                self._drainage_rebar_actors.clear()
+                self._drainage_rebar_actors = keep_rebars
+        # ===== VEDANT CHANGE preserve_loaded_drainage_actors END | 07-11-2026 11:48 =====
 
             from json_manager import DesignConstructionManager
 
@@ -8217,9 +8296,21 @@ class PointCloudViewer(ApplicationUI):
                             if os.path.exists(cfg_path) and sub_path not in pipe_folders:
                                 pipe_folders.append(sub_path)
 
-            # Open eye and load data for all pipeline layers present in worksheet
+            # ===== VEDANT CHANGE preserve_loaded_drainage_actors START | 07-11-2026 11:48 ensure active design layer with drainage is included in auto-load =====
+            if full_layer_path and os.path.exists(full_layer_path):
+                cfg_path_des = os.path.join(full_layer_path, "pipeline_material_config.json")
+                if os.path.exists(cfg_path_des) and full_layer_path not in pipe_folders:
+                    pipe_folders.append(full_layer_path)
+            # ===== VEDANT CHANGE preserve_loaded_drainage_actors END | 07-11-2026 11:48 =====
+
+            # ===== VEDANT CHANGE design_open_drainage_actor_load START | 05-11-2026 17:30 =====
+            # Mark active design layer eye as OPEN before loading pipeline layers so _is_design_layer_eye_open returns True
             if not hasattr(self, '_eye_open_states'):
                 self._eye_open_states = {}
+            self._eye_open_states[full_layer_path] = True
+            # ===== VEDANT CHANGE design_open_drainage_actor_load END | 05-11-2026 17:30 =====
+
+            # Open eye and load data for all pipeline layers present in worksheet
             for pipe_dir in pipe_folders:
                 self._eye_open_states[pipe_dir] = True
                 self.current_pipeline_layer_path = pipe_dir
@@ -8241,11 +8332,11 @@ class PointCloudViewer(ApplicationUI):
         if hasattr(self, 'vtk_widget'):
             self.vtk_widget.GetRenderWindow().Render()
 
-        # ===== VEDANT CHANGE fix_material_filling_undefined_dtp_and_prevent_camera_sideframe_jump START | 31-10-2026 14:26 =====
-        # Do not animate or move camera/screen when design layer or actor is loaded
-        # if subfolder_type == "designs":
-        #     self.animate_camera_to_initial_road()
-        # ===== VEDANT CHANGE fix_material_filling_undefined_dtp_and_prevent_camera_sideframe_jump END | 31-10-2026 14:26 =====
+        # ===== VEDANT CHANGE fix_ref_side_undefined_and_restore_animated_zoom START | 04-11-2026 12:02 =====
+        # Smooth animated camera zoom into road alignment perspective after loading design layer
+        if subfolder_type == "designs":
+            self.animate_camera_to_initial_road()
+        # ===== VEDANT CHANGE fix_ref_side_undefined_and_restore_animated_zoom END | 04-11-2026 12:02 ===== 
 
         # =================================================================================================================================================================
         # Auto-sync eye state & track actors (only when NOT called from toggle_eye)
@@ -8261,6 +8352,12 @@ class PointCloudViewer(ApplicationUI):
 
             # ── Track new actors for this layer ────────────────────────────────
             _new_actors = _actors_after_load - _actors_before_load
+            # # // VEDANT CHANGE prevent_point_cloud_removal_on_click START | 06-11-2026 10:30 Ensure point cloud actor is never tracked as a layer actor in _per_layer_actors
+            if hasattr(self, 'point_cloud_actor') and self.point_cloud_actor in _new_actors:
+                _new_actors.remove(self.point_cloud_actor)
+            if hasattr(self, 'point_cloud_actors'):
+                _new_actors.difference_update(self.point_cloud_actors)
+            # # // VEDANT CHANGE prevent_point_cloud_removal_on_click END | 06-11-2026 10:30
             if _new_actors:
                 if not hasattr(self, '_per_layer_actors'):
                     self._per_layer_actors = {}
@@ -12991,15 +13088,35 @@ class PointCloudViewer(ApplicationUI):
 
     # ===== VEDANT CHANGE assets_library_function START | 06-10-2026 =====
     # Open Assets Library dialog containing road drainage components
-    def open_assets_library(self):
+    # ===== VEDANT CHANGE asset_quick_config_dialog_and_series_shift START | 04-11-2026 10:48 =====
+    # Open Assets Library dialog passing target_slot context for component replacement
+    # ===== VEDANT CHANGE hud_edit_value_series_flow START | 04-11-2026 15:07 =====
+    # Open Assets Library dialog passing target_slot and is_edit_mode for series-wide or slot-specific configuration
+    def open_assets_library(self, target_slot=None, is_edit_mode=False):
         try:
-            from dialogs import DrainageAssetsLibraryDialog
+            try:
+                from assetslibrary import DrainageAssetsLibraryDialog
+            except ImportError:
+                from dialogs import DrainageAssetsLibraryDialog
+            # ===== VEDANT CHANGE fix_dialog_unexpected_keyword_arguments START | 04-11-2026 15:43 =====
+            # Instantiate dialog with parent=self and assign target_slot/is_edit_mode via setter to satisfy both signatures
             dlg = DrainageAssetsLibraryDialog(parent=self)
+            if is_edit_mode:
+                dlg.is_edit_mode = True
+            if target_slot is not None:
+                if hasattr(dlg, 'set_target_slot'):
+                    dlg.set_target_slot(target_slot, is_edit_mode=is_edit_mode)
+                else:
+                    dlg.target_slot = target_slot
+                    dlg.is_edit_mode = is_edit_mode
+            # ===== VEDANT CHANGE fix_dialog_unexpected_keyword_arguments END | 04-11-2026 15:43 =====
             dlg.exec_()
         except Exception as e:
             import traceback
             traceback.print_exc()
             QMessageBox.warning(self, "Assets Library", f"Could not open Assets Library: {e}")
+    # ===== VEDANT CHANGE hud_edit_value_series_flow END | 04-11-2026 15:07 =====
+    # ===== VEDANT CHANGE asset_quick_config_dialog_and_series_shift END | 04-11-2026 10:48 =====
     # ===== VEDANT CHANGE assets_library_function END | 06-10-2026 =====
 
 # =======================================================================================================
@@ -18720,6 +18837,14 @@ class PointCloudViewer(ApplicationUI):
             "saved_by": getattr(self, 'current_user', 'aniket07')
         }
 
+        # ===== VEDANT CHANGE persist_zero_line_to_master_json START | 11-11-2026 09:51 Persist zero line config directly to design_construction_config.json =====
+        try:
+            from json_manager import DesignConstructionManager
+            DesignConstructionManager.set_design_zero_line_config(save_path, zero_config)
+        except Exception as e:
+            print(f"Error persisting zero line config: {e}")
+        # ===== VEDANT CHANGE persist_zero_line_to_master_json END | 11-11-2026 09:51 =====
+
         return zero_config
         
 # ===========================================================================================================================================================
@@ -22448,14 +22573,24 @@ class PointCloudViewer(ApplicationUI):
 
                         out_w_top = max(0.0, d_emb_top - d_outer_wall_top)
                         out_w_bot = max(0.0, d_emb_bot - d_outer_wall_bot)
-                        out_widths.append(max(out_w_top, out_w_bot))
-                        if (out_w_top > 0.02 or out_w_bot > 0.02) and (top_z - bot_z > 0.005):
-                            has_outer_filling = True
+                        # VEDANT CHANGE no_extra_fill_inside_excavation START | 06-11-2026 12:26 d_emb_top/bot could be <= d_outer_wall causing fill polygon to fold inward into trench – guard prevents extra material showing inside excavation (Image1 red circles)
+                        if out_w_top <= 0.01 and out_w_bot <= 0.01:
+                            # No outward fill width – insert dummy coincident points to keep index alignment, mark as zero
+                            out_widths.append(0.0)
+                            out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_outer_wall_top, c[1] + sign * norm[1] * d_outer_wall_top, top_z)
+                            out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_outer_wall_top, c[1] + sign * norm[1] * d_outer_wall_top, top_z)
+                            out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_outer_wall_bot, c[1] + sign * norm[1] * d_outer_wall_bot, bot_z)
+                            out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_outer_wall_bot, c[1] + sign * norm[1] * d_outer_wall_bot, bot_z)
+                        else:
+                        # VEDANT CHANGE no_extra_fill_inside_excavation END | 06-11-2026 12:26
+                            out_widths.append(max(out_w_top, out_w_bot))
+                            if (out_w_top > 0.02 or out_w_bot > 0.02) and (top_z - bot_z > 0.005):
+                                has_outer_filling = True
 
-                        out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_outer_wall_top, c[1] + sign * norm[1] * d_outer_wall_top, top_z)  # 0: inner top
-                        out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_emb_top,        c[1] + sign * norm[1] * d_emb_top,        top_z)  # 1: outer top (sloped embankment)
-                        out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_outer_wall_bot, c[1] + sign * norm[1] * d_outer_wall_bot, bot_z)  # 2: inner bot
-                        out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_emb_bot,        c[1] + sign * norm[1] * d_emb_bot,        bot_z)  # 3: outer bot (sloped embankment)
+                            out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_outer_wall_top, c[1] + sign * norm[1] * d_outer_wall_top, top_z)  # 0: inner top
+                            out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_emb_top,        c[1] + sign * norm[1] * d_emb_top,        top_z)  # 1: outer top (sloped embankment)
+                            out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_outer_wall_bot, c[1] + sign * norm[1] * d_outer_wall_bot, bot_z)  # 2: inner bot
+                            out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_emb_bot,        c[1] + sign * norm[1] * d_emb_bot,        bot_z)  # 3: outer bot (sloped embankment)
                     # ===== VEDANT CHANGE excavation_top_to_surface_embankment_angle END | 31-10-2026 12:50 =====
 
                 n_out = len(x_dense_side)
@@ -23467,14 +23602,21 @@ class PointCloudViewer(ApplicationUI):
     def select_drainage_component(self, picked_actor):
         """Highlight and display details for a selected drainage component actor in 3D viewer with proper border highlight."""
         try:
+            # # // VEDANT CHANGE prevent_point_cloud_removal_on_click START | 06-11-2026 10:30 Ignore clicks on point cloud terrain to prevent modification or removal
+            if picked_actor and (picked_actor == getattr(self, 'point_cloud_actor', None) or (hasattr(self, 'point_cloud_actors') and picked_actor in self.point_cloud_actors)):
+                return
+            # # // VEDANT CHANGE prevent_point_cloud_removal_on_click END | 06-11-2026 10:30
             # ===== VEDANT CHANGE drainage_mouth_restriction_and_remove_object START | 03-11-2026 16:28 =====
             # Open Assets Library to add new object if user clicks an interactive red dot replacement slot
+            # ===== VEDANT CHANGE asset_quick_config_dialog_and_series_shift START | 04-11-2026 10:48 =====
+            # Open Assets Library targeting specific red dot slot context
             if picked_actor and getattr(picked_actor, '_is_asset_library_slot', False):
                 if hasattr(self, 'statusBar') and self.statusBar():
                     self.statusBar().showMessage("🔴 Red dot selected: Opening Assets Library to add new object...", 4000)
                 if hasattr(self, 'open_assets_library'):
-                    self.open_assets_library()
+                    self.open_assets_library(target_slot=picked_actor)
                 return
+            # ===== VEDANT CHANGE asset_quick_config_dialog_and_series_shift END | 04-11-2026 10:48 =====
             # ===== VEDANT CHANGE drainage_mouth_restriction_and_remove_object END | 03-11-2026 16:28 =====
             # ===== VEDANT CHANGE select_all_line_connected_only_and_deselect_on_click START | 30-10-2026 12:15 =====
             # Restore all multi-selected line actors before new selection or on deselection
@@ -23739,7 +23881,9 @@ class PointCloudViewer(ApplicationUI):
 
                     self._rebar_flow_timer = QTimer(self)
                     self._rebar_flow_timer.timeout.connect(_flow_rebar_step)
-                    self._rebar_flow_timer.start(50)  # 50ms smooth continuous looping flow wave
+                    # VEDANT CHANGE drainage_static_rebar_selection START | 06-11-2026 16:09 Stop continuous bar color cycling while retaining visible bars and stable selection highlight
+                    self._rebar_flow_timer.stop()
+                    # VEDANT CHANGE drainage_static_rebar_selection END | 06-11-2026 16:09
 
             # If user clicked an individual rebar, stop flow and highlight this specific rebar
             elif getattr(picked_actor, '_is_drainage_rebar', False):
@@ -24057,16 +24201,133 @@ class PointCloudViewer(ApplicationUI):
     # ===== VEDANT CHANGE hud_card_action_buttons START | 02-11-2026 10:40 =====
     # Handler for HUD card action buttons (Edit Value, Info, Remove, Add Angle)
     def _on_hud_action_clicked(self, action_name):
+        from PyQt5.QtWidgets import QDialog, QMessageBox
         comp = getattr(self, '_selected_hud_comp_name', 'Selected Object')
         act = getattr(self, '_selected_drainage_actor', None)
 
         if action_name == "Edit Value":
-            # Open the Drainage Culvert / Embankment Drainage configuration dialog
-            if hasattr(self, 'open_drainage_culvert_dialog'):
-                self.open_drainage_culvert_dialog()
-            elif hasattr(self, 'statusBar') and self.statusBar():
-                self.statusBar().showMessage(f"Opening editor for: {comp}", 3000)
-            return
+            # ===== VEDANT CHANGE dedicated_separate_component_edit_dialogs START | 04-11-2026 17:02 =====
+            # Open dedicated separate dialog box for each component type with no value override
+            if act is not None:
+                if hasattr(act, 'GetCenter'):
+                    cx, cy, cz = act.GetCenter()
+                elif hasattr(act, 'GetBounds'):
+                    b = act.GetBounds()
+                    cx = (b[0] + b[1]) / 2.0
+                    cy = (b[2] + b[3]) / 2.0
+                    cz = (b[4] + b[5]) / 2.0
+                else:
+                    cx, cy, cz = 0.0, 0.0, 0.0
+
+                if not hasattr(act, '_slot_position') or act._slot_position is None:
+                    act._slot_position = (cx, cy, cz)
+                if not hasattr(act, '_slot_orig_comp_name') or not act._slot_orig_comp_name:
+                    act._slot_orig_comp_name = getattr(act, '_drainage_component_name', comp)
+                if not hasattr(act, 'layer_folder') or not act.layer_folder:
+                    act.layer_folder = getattr(act, 'layer_path', None) or getattr(self, 'current_pipeline_layer_path', None) or getattr(self, 'current_design_layer_path', None)
+
+                comp_lower = str(getattr(act, '_drainage_component_name', comp)).lower()
+                target_dc = getattr(act, '_drainage_data', {}) or {}
+                if not target_dc and hasattr(self, 'current_drainage_culvert_data'):
+                    target_dc = self.current_drainage_culvert_data or {}
+
+                try:
+                    from PyQt5.QtWidgets import QDialog
+                    # ===== VEDANT CHANGE comprehensive_drainage_component_edit_dialogs START | 05-11-2026 12:45 =====
+                    # Route to dedicated separate component edit dialog with no cross-component value override
+                    from assetslibrary import (
+                        PipeComponentEditDialog, ManholeComponentEditDialog, InletComponentEditDialog,
+                        ExcavationComponentEditDialog, BeddingComponentEditDialog, CoverSlabComponentEditDialog,
+                        CatchpitComponentEditDialog
+                    )
+
+                    # 1. Highway Catchpit / Drop Inlet Chamber & Grate
+                    if any(k in comp_lower for k in ["catchpit", "catch pit", "catch_pit", "drop inlet"]):
+                        curr_cfg = dict(target_dc.get("embankment_drain_network", {}).get("catch_pit", target_dc.get("catch_pit", {})))
+                        dlg = CatchpitComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
+
+                    # 2. Inspection Manhole / Chamber
+                    elif any(k in comp_lower for k in ["manhole", "chamber"]):
+                        curr_cfg = dict(target_dc.get('manhole', {}))
+                        dlg = ManholeComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
+
+                    # 3. Surface Mouth & Chute Drop Tube
+                    elif any(k in comp_lower for k in ["mouth", "gully", "chute", "inflow pipe", "drop tube", "surface mouth"]):
+                        curr_cfg = dict(target_dc.get('water_mouths', {}))
+                        dlg = InletComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
+
+                    # 4. Concrete Bedding Slab Below Drainage (PCC Bedding / Foundation)
+                    elif any(k in comp_lower for k in ["bedding", "pcc", "cradle", "foundation", "lean concrete", "bed layer", "slab below"]):
+                        curr_cfg = dict(target_dc.get("pcc_bedding", {}))
+                        dlg = BeddingComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
+
+                    # 5. Top Cover Slab Above Drainage
+                    elif any(k in comp_lower for k in ["cover slab", "top cover", "top slab", "drainage cover", "cover"]):
+                        curr_cfg = dict(target_dc.get("top_cover", {}))
+                        dlg = CoverSlabComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
+
+                    # 6. Excavation & Concrete Excavation / Trench Cut / Lining / Shoring Shield
+                    elif any(k in comp_lower for k in ["excavat", "trench", "cut", "box shield", "lining", "canal", "shoring", "encasement"]) or ("concrete" in comp_lower and any(k in comp_lower for k in ["channel", "rim", "lining", "wall", "excavat"])):
+                        curr_cfg = dict(target_dc.get("excavation", {}))
+                        if not curr_cfg:
+                            curr_cfg = dict(target_dc.get("excavation_details", {}))
+                        conc_fill = target_dc.get("concrete_filling", {})
+                        if isinstance(conc_fill, dict):
+                            for k_cf, v_cf in conc_fill.items():
+                                if k_cf not in curr_cfg or not curr_cfg[k_cf]:
+                                    curr_cfg[k_cf] = v_cf
+                        dlg = ExcavationComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
+
+                    # 7. Inspection Pit / Grate (Fallback for manhole pits)
+                    elif any(k in comp_lower for k in ["pit", "grate"]):
+                        curr_cfg = dict(target_dc.get('manhole', {}))
+                        dlg = ManholeComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
+
+                    # 8. Pipe Conduit / Spun Pipe / Coupler
+                    else:
+                        # ===== VEDANT CHANGE embankment_pipe_dimensions_and_removal_options START | 11-11-2026 15:10 load toe or shoulder pipe config =====
+                        target_name = str(getattr(act, '_drainage_component_name', '') or getattr(act, '_drainage_line_id', '') or comp).lower()
+                        emb_cfg = target_dc.get('embankment_drain_network') if isinstance(target_dc.get('embankment_drain_network'), dict) else {}
+                        if emb_cfg and 'toe' in target_name:
+                            toe_cfg = emb_cfg.get('toe_drain') or {}
+                            curr_cfg = dict(toe_cfg.get('pipeline') or toe_cfg)
+                            curr_cfg.setdefault('internal_diameter_mm', curr_cfg.get('pipe_diameter_mm', 450.0))
+                            curr_cfg.setdefault('wall_thickness_mm', curr_cfg.get('pipe_thickness_mm', 50.0))
+                            curr_cfg.setdefault('segment_length_m', curr_cfg.get('pipe_segment_length_m', 2.50))
+                            curr_cfg.setdefault('material', curr_cfg.get('pipe_material', 'Perforated RCC Sub-Drain'))
+                        elif emb_cfg and 'shoulder' in target_name:
+                            sh_cfg = emb_cfg.get('shoulder_drain') or {}
+                            curr_cfg = dict(sh_cfg.get('pipeline') or target_dc.get('pipe', {}))
+                            curr_cfg.setdefault('internal_diameter_mm', curr_cfg.get('pipe_diameter_mm', target_dc.get('diameter_mm', 1200.0)))
+                            curr_cfg.setdefault('wall_thickness_mm', curr_cfg.get('pipe_thickness_mm', target_dc.get('thickness_mm', 100.0)))
+                            curr_cfg.setdefault('segment_length_m', curr_cfg.get('pipe_segment_length_m', 2.50))
+                            curr_cfg.setdefault('material', curr_cfg.get('pipe_material', target_dc.get('material', 'Reinforced Concrete (RCC - IS 458)')))
+                        else:
+                            curr_cfg = dict(target_dc.get('pipe', {}))
+                        dlg = PipeComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
+                        # ===== VEDANT CHANGE embankment_pipe_dimensions_and_removal_options END | 11-11-2026 15:10 =====
+
+                    if dlg.exec_() == QDialog.Accepted and dlg.result_data:
+                        # ===== VEDANT CHANGE proper_actor_load_for_angle_and_branch_pipe START | 05-11-2026 16:55 =====
+                        # Route add_branch_pipe to connect_angle_branch_pipeline instead of wiping layer via apply_asset_configuration
+                        if dlg.result_data.get("action") == "add_branch_pipe":
+                            self.connect_angle_branch_pipeline(dlg.result_data)
+                        else:
+                            self.apply_asset_configuration(dlg.result_data)
+                        # ===== VEDANT CHANGE proper_actor_load_for_angle_and_branch_pipe END | 05-11-2026 16:55 =====
+                    # Keep application active and focused after dialog closes so user is not kicked out
+                    if hasattr(self, 'activateWindow'):
+                        self.activateWindow()
+                        self.raise_()
+                        self.setFocus()
+                    return
+                    # ===== VEDANT CHANGE comprehensive_drainage_component_edit_dialogs END | 05-11-2026 12:45 =====
+                except Exception as e:
+                    print(f"Error opening separate component dialog: {e}")
+                    if hasattr(self, 'open_assets_library'):
+                        self.open_assets_library(target_slot=act, is_edit_mode=True)
+                    return
+            # ===== VEDANT CHANGE dedicated_separate_component_edit_dialogs END | 04-11-2026 17:02 =====
 
         elif action_name == "Info":
             # Display detailed engineering specifications dialog
@@ -24110,8 +24371,7 @@ class PointCloudViewer(ApplicationUI):
             return
 
         elif action_name == "Remove":
-            # ===== VEDANT CHANGE drainage_mouth_restriction_and_remove_object START | 03-11-2026 16:28 =====
-            # Remove clicked/selected drainage object(s) and display interactive red dot marker
+            # ===== VEDANT CHANGE embankment_pipe_dimensions_and_removal_options START | 11-11-2026 15:10 prompt user with 2 options: Temporary Remove (red dot) or Permanent Remove =====
             targets = []
             if hasattr(self, '_multi_selected_drainage_actors') and self._multi_selected_drainage_actors:
                 targets = [a for a in self._multi_selected_drainage_actors if a]
@@ -24121,8 +24381,73 @@ class PointCloudViewer(ApplicationUI):
             if not targets:
                 return
 
+            # Modal dialog giving user 2 choices: Temporary Remove (Red Dot) or Permanent Remove (No Red Dot)
+            from PyQt5.QtWidgets import QDialog, QVBoxLayout, QLabel, QPushButton
+            rem_dialog = QDialog(self)
+            rem_dialog.setWindowTitle("Remove Component")
+            rem_dialog.setModal(True)
+            rem_dialog.setMinimumWidth(440)
+            rem_dialog.setStyleSheet("""
+                QDialog { background-color: #0b1329; color: #ffffff; font-family: 'Segoe UI', Arial, sans-serif; border: 1px solid #1e293b; }
+                QLabel { color: #e0e6ed; }
+                QPushButton { border-radius: 5px; font-weight: 600; font-size: 12px; }
+            """)
+            r_lay = QVBoxLayout(rem_dialog)
+            r_lay.setContentsMargins(20, 20, 20, 20)
+            r_lay.setSpacing(14)
+
+            title_lbl = QLabel(f"<b>Remove: {comp}</b>")
+            title_lbl.setStyleSheet("font-size: 15px; color: #38bdf8;")
+            r_lay.addWidget(title_lbl)
+
+            desc_lbl = QLabel("Please choose how you want to remove this object:")
+            desc_lbl.setStyleSheet("font-size: 12px; color: #94a3b8;")
+            r_lay.addWidget(desc_lbl)
+
+            btn_temp = QPushButton("🔴  Temporary Remove (Keep Red Dot Slot)\n   Remove object and leave red placement dot to add replacement object")
+            btn_temp.setStyleSheet("""
+                QPushButton { background-color: #1e293b; border: 1px solid #ea580c; color: #fdba74; text-align: left; padding: 10px 14px; font-size: 12px; }
+                QPushButton:hover { background-color: #c2410c; color: #ffffff; }
+            """)
+
+            btn_perm = QPushButton("🗑️  Permanent Remove (No Red Dot)\n   Permanently remove object completely with no red dot")
+            btn_perm.setStyleSheet("""
+                QPushButton { background-color: #1e293b; border: 1px solid #dc2626; color: #fca5a5; text-align: left; padding: 10px 14px; font-size: 12px; }
+                QPushButton:hover { background-color: #b91c1c; color: #ffffff; }
+            """)
+
+            btn_cancel = QPushButton("Cancel")
+            btn_cancel.setStyleSheet("""
+                QPushButton { background-color: #334155; color: #cbd5e1; padding: 8px 16px; }
+                QPushButton:hover { background-color: #475569; color: #ffffff; }
+            """)
+
+            chosen_action = [None]
+            def _choose_temp():
+                chosen_action[0] = "temp"
+                rem_dialog.accept()
+            def _choose_perm():
+                chosen_action[0] = "perm"
+                rem_dialog.accept()
+
+            btn_temp.clicked.connect(_choose_temp)
+            btn_perm.clicked.connect(_choose_perm)
+            btn_cancel.clicked.connect(rem_dialog.reject)
+
+            r_lay.addWidget(btn_temp)
+            r_lay.addWidget(btn_perm)
+            r_lay.addWidget(btn_cancel)
+
+            if rem_dialog.exec_() != QDialog.Accepted or not chosen_action[0]:
+                return
+
+            is_permanent = (chosen_action[0] == "perm")
+
+            # Persistently remove drainage component and create interactive replacement red dot if temporary
             if not hasattr(self, '_removed_object_red_dots'):
                 self._removed_object_red_dots = []
+            if not hasattr(self, '_permanently_removed_drainage_objects'):
+                self._permanently_removed_drainage_objects = {}
 
             for target_act in targets:
                 if hasattr(target_act, 'GetCenter'):
@@ -24135,6 +24460,11 @@ class PointCloudViewer(ApplicationUI):
                 else:
                     cx, cy, cz = 0.0, 0.0, 0.0
 
+                comp_name = getattr(target_act, '_drainage_component_name', 'Drainage Object')
+                pos_key = getattr(target_act, '_drainage_pos_key', None)
+                pipe_lyr = getattr(target_act, '_pipeline_layer_name', None)
+                lf = getattr(target_act, 'layer_folder', None) or getattr(target_act, 'layer_path', None) or getattr(self, 'current_pipeline_layer_path', None) or getattr(self, 'current_design_layer_path', None)
+
                 try:
                     self.renderer.RemoveActor(target_act)
                     if hasattr(self, 'drainage_culvert_actors') and target_act in self.drainage_culvert_actors:
@@ -24144,42 +24474,11427 @@ class PointCloudViewer(ApplicationUI):
                 except Exception as e:
                     print(f"Error removing actor: {e}")
 
+                comp_span = getattr(target_act, '_pipe_span', None)
+                comp_ch = getattr(target_act, '_drainage_chainage', (comp_span[0] if comp_span else None))
+                if not is_permanent:
+                    self._create_red_dot_slot(cx, cy, cz, pos_key, pipe_lyr, comp_name, span=comp_span, chainage=comp_ch, layer_folder=lf)
+
+                rem_entry = {
+                    "name": comp_name,
+                    "center": [float(cx), float(cy), float(cz)],
+                    "pos_key": pos_key,
+                    "pipeline_layer_name": pipe_lyr,
+                    "slot_orig_comp_name": comp_name,
+                    "span": list(comp_span) if comp_span else None,
+                    "chainage": float(comp_ch) if comp_ch is not None else None,
+                    "is_permanent": bool(is_permanent),
+                    "hide_red_dot": bool(is_permanent)
+                }
+                reg_k = (os.path.normpath(lf) if lf else "", pos_key or "")
+                if reg_k not in self._permanently_removed_drainage_objects:
+                    self._permanently_removed_drainage_objects[reg_k] = []
+                self._permanently_removed_drainage_objects[reg_k].append(rem_entry)
+
+                if hasattr(self, '_drainage_ram_cache'):
+                    self._drainage_ram_cache.clear()
+
+                self._save_removed_drainage_component_to_json(lf, rem_entry)
+            # ===== VEDANT CHANGE embankment_pipe_dimensions_and_removal_options END | 11-11-2026 15:10 =====
+
+
+    # ===== VEDANT CHANGE assets_library_function END | 06-10-2026 =====
+
+# =======================================================================================================
+    def handle_design_button_click(self):
+    #     if not self.merger_frame.isVisible():
+    #         self.merger_frame.setVisible(True)
+
+        self.clear_merger_markers()
+        self.merger_markers = []
+
+        if self.three_D_frame.isVisible():
+            self.three_D_frame.setVisible(False)
+
+        # Hide measurement layers when switching to design
+        if self.checkboxes.isVisible():
+            self.checkboxes.setVisible(False)
+
+        self.main_measurement_section.setVisible(False)
+
+        if self.herarchy_section.isVisible():
+            self.herarchy_section.setVisible(False)
+
+    def handle_construction_button_click(self):
+    #     if not self.merger_frame.isVisible():
+    #         self.merger_frame.setVisible(True)
+
+        self.clear_merger_markers()
+        self.merger_markers = []
+
+        if self.three_D_frame.isVisible():
+            self.three_D_frame.setVisible(False)
+
+        # Hide measurement layers when switching to design
+        if self.checkboxes.isVisible():
+            self.checkboxes.setVisible(False)
+
+        self.main_measurement_section.setVisible(False)
+
+        if self.herarchy_section.isVisible():
+            self.herarchy_section.setVisible(False)
+
+# =======================================================================================================================================
+    def save_current_lines_state(self):
+        """Save the current graph lines state when switching between modes"""
+        if self.current_mode == 'road':
+            # Save road lines
+            self.road_lines_data = {
+                'construction': {
+                    'polylines': self.line_types['construction']['polylines'].copy(),
+                    'artists': []  # Don't save artist references directly
+                },
+                'surface': {
+                    'polylines': self.line_types['surface']['polylines'].copy(),
+                    'artists': []
+                },
+                'road_surface': {
+                    'polylines': self.line_types['road_surface']['polylines'].copy(),
+                    'artists': []
+                },
+                'zero': {
+                    'polylines': self.line_types['zero']['polylines'].copy(),
+                    'artists': []
+                }
+            }
+            self.message_text.append("Road lines state saved")
+            
+        elif self.current_mode == 'bridge':
+            # Save bridge lines
+            self.bridge_lines_data = {
+                'deck_line': {
+                    'polylines': self.line_types['deck_line']['polylines'].copy(),
+                    'artists': []
+                },
+                'projection_line': {
+                    'polylines': self.line_types['projection_line']['polylines'].copy(),
+                    'artists': []
+                },
+                'construction_dots': {
+                    'polylines': self.line_types['construction_dots']['polylines'].copy(),
+                    'artists': []
+                },
+                'zero': {
+                    'polylines': self.line_types['zero']['polylines'].copy(),
+                    'artists': []
+                }
+            }
+            self.message_text.append("Bridge lines state saved")
+
+# =======================================================================================================================================
+    def restore_saved_lines_state(self, mode):
+        """Restore saved graph lines for a specific mode"""
+        if mode == 'road' and self.road_lines_data:
+            # Clear current lines first
+            self.clear_graph_for_mode(mode)
+            
+            # Restore road lines
+            for line_type in ['construction', 'surface', 'road_surface', 'zero']:
+                if line_type in self.road_lines_data:
+                    self.line_types[line_type]['polylines'] = self.road_lines_data[line_type]['polylines'].copy()
+                    
+                    # Recreate artists for the polylines
+                    for polyline in self.line_types[line_type]['polylines']:
+                        if len(polyline) > 1:
+                            xs = [p[0] for p in polyline]
+                            ys = [p[1] for p in polyline]
+                            color = self.line_types[line_type]['color']
+                            artist, = self.ax.plot(xs, ys, color=color, linewidth=2, marker='o', markersize=5)
+                            self.line_types[line_type]['artists'].append(artist)
+                            
+                            # Add to all_graph_lines for undo/redo
+                            self.all_graph_lines.append((line_type, polyline.copy(), artist, None))
+            
+            self.message_text.append("Restored saved road lines")
+            
+        elif mode == 'bridge' and self.bridge_lines_data:
+            # Clear current lines first
+            self.clear_graph_for_mode(mode)
+            
+            # Restore bridge lines
+            for line_type in ['deck_line', 'projection_line', 'construction_dots', 'zero']:
+                if line_type in self.bridge_lines_data:
+                    self.line_types[line_type]['polylines'] = self.bridge_lines_data[line_type]['polylines'].copy()
+                    
+                    # Recreate artists for the polylines
+                    for polyline in self.line_types[line_type]['polylines']:
+                        if len(polyline) > 1:
+                            xs = [p[0] for p in polyline]
+                            ys = [p[1] for p in polyline]
+                            color = self.line_types[line_type]['color']
+                            artist, = self.ax.plot(xs, ys, color=color, linewidth=2, marker='o', markersize=5)
+                            self.line_types[line_type]['artists'].append(artist)
+                            
+                            # Special handling for construction dots labels
+                            if line_type == 'construction_dots':
+                                for i, (x, y) in enumerate(polyline, 1):
+                                    label = self.add_point_label(x, y, i, line_type)
+                                    if label:
+                                        self.point_labels.append(label)
+                            
+                            # Add to all_graph_lines for undo/redo
+                            self.all_graph_lines.append((line_type, polyline.copy(), artist, None))
+            
+            self.message_text.append("Restored saved bridge lines")
+        
+        # Redraw canvas
+        self.canvas.draw()
+        self.figure.tight_layout()
+
+# =======================================================================================================================================
+    def clear_graph_for_switch(self):
+        """Clear graph when switching between road and bridge modes"""
+        # Clear current drawing session
+        self.current_points = []
+        if self.current_artist is not None:
+            try:
+                self.current_artist.remove()
+            except:
+                pass
+            self.current_artist = None
+        self.current_redo_points = []
+        
+        # Clear current point labels
+        for label in self.current_point_labels:
+            try:
+                if label in self.ax.texts:
+                    label.remove()
+            except:
+                pass
+        self.current_point_labels = []
+        
+        # Disconnect drawing events if connected
+        if self.cid_click is not None:
+            self.canvas.mpl_disconnect(self.cid_click)
+            self.cid_click = None
+        if self.cid_key is not None:
+            self.canvas.mpl_disconnect(self.cid_key)
+            self.cid_key = None
+        
+        # Uncheck all checkboxes
+        self.construction_line.setChecked(False)
+        self.surface_baseline.setChecked(False)
+        if hasattr(self, 'road_surface_line'):
+            self.road_surface_line.setChecked(False)
+        if hasattr(self, 'construction_dots_line'):
+            self.construction_dots_line.setChecked(False)
+        if hasattr(self, 'deck_line'):
+            self.deck_line.setChecked(False)
+        if hasattr(self, 'projection_line'):
+            self.projection_line.setChecked(False)
+        
+        # Reset active line type
+        self.active_line_type = None
+        
+        self.message_text.append("Graph cleared for mode switch")
+
+# =======================================================================================================================================
+    def clear_graph_for_mode(self, mode):
+        """Clear graph lines for specific mode only"""
+        if mode == 'road':
+            # Clear road-specific lines
+            for line_type in ['construction', 'surface', 'road_surface']:
+                self.clear_line_type(line_type)
+        elif mode == 'bridge':
+            # Clear bridge-specific lines
+            for line_type in ['deck_line', 'projection_line', 'construction_dots']:
+                self.clear_line_type(line_type)
+
+# =======================================================================================================================================
+    def clear_line_type(self, line_type):
+        """Clear a specific line type from the graph"""
+        if line_type in self.line_types:
+            # Remove artists
+            for artist in self.line_types[line_type]['artists']:
                 try:
-                    import vtk
-                    sphere_src = vtk.vtkSphereSource()
-                    sphere_src.SetCenter(cx, cy, cz)
-                    sphere_src.SetRadius(0.22)
-                    sphere_src.SetPhiResolution(20)
-                    sphere_src.SetThetaResolution(20)
-                    sphere_src.Update()
+                    if artist in self.ax.lines or artist in self.ax.collections:
+                        artist.remove()
+                except:
+                    pass
+            
+            # Clear the lists
+            self.line_types[line_type]['artists'] = []
+            self.line_types[line_type]['polylines'] = []
+            
+            # Remove from all_graph_lines
+            new_all_graph_lines = []
+            for item in self.all_graph_lines:
+                lt, points, artist, ann = item
+                if lt != line_type:
+                    new_all_graph_lines.append(item)
+                else:
+                    # Remove the annotation if it exists
+                    if ann:
+                        try:
+                            ann.remove()
+                        except:
+                            pass
+            
+            self.all_graph_lines = new_all_graph_lines
+            
+            # For construction dots, also remove labels
+            if line_type == 'construction_dots':
+                texts_to_remove = []
+                for text in self.ax.texts:
+                    if hasattr(text, 'point_data') and text.point_data.get('line_type') == 'construction_dots':
+                        texts_to_remove.append(text)
+                
+                for text in texts_to_remove:
+                    try:
+                        text.remove()
+                    except:
+                        pass
+        
+# =======================================================================================================================================
+# ON CHECKBOX CHANGED 
+    def on_checkbox_changed(self, state, line_type):
+        if state == Qt.Checked:
+            if line_type == 'construction_dots':
+                # Check if bridge baseline is active
+                self.active_line_type = line_type
+                
+                # Set up event listeners if not already set up
+                if self.cid_click is None:
+                    self.cid_click = self.canvas.mpl_connect('button_press_event', self.on_draw_click)
+                    self.cid_key = self.canvas.mpl_connect('key_press_event', self.on_key_press)
+                
+                self.current_points = []
+                self.current_artist = None
+                self.current_redo_points = []
+                
+                self.message_text.append("Construction Dots Mode: Click on graph to add construction points")
+                self.message_text.append("Double-click to complete the line")
+                self.message_text.append("Click on the P1, P2 labels at the top to configure each point")
+                
+                self.canvas.draw()
+                self.figure.tight_layout()
+                return
+            
+            if line_type == 'zero':
+                # Zero line handling remains the same
+                if self.zero_line_set:
+                    if self.zero_start_actor:
+                        self.zero_start_actor.SetVisibility(True)
+                    if self.zero_end_actor:
+                        self.zero_end_actor.SetVisibility(True)
+                    if self.zero_line_actor:
+                        self.zero_line_actor.SetVisibility(True)
+                    self.total_distance = self.zero_physical_dist
+                    self.ax.set_xlim(0, self.total_distance)
+                    self.update_chainage_ticks()
 
-                    mapper = vtk.vtkPolyDataMapper()
-                    mapper.SetInputConnection(sphere_src.GetOutputPort())
+                    # Show scale section if zero line is set
+                    if self.scale_section:
+                        self.scale_section.setVisible(True)
+                            
+                    if self.zero_graph_line:
+                        self.zero_graph_line.set_visible(True)
+                    self.canvas.draw()
+                    self.figure.tight_layout()
+                    self.volume_slider.setValue(0)
+                    self.update_scale_marker()
+                    return
+                else:
+                    self.measurement_active = True
+                    self.set_measurement_type('zero_line')
+                    # self.drawing_zero_line = True
+                    self.zero_points = []
+                    self.temp_zero_actors = []
+                    self.message_text.append("Click two points on the point cloud to set zero line start and end.")
+                    return
+            
 
-                    dot_act = vtk.vtkActor()
-                    dot_act.SetMapper(mapper)
-                    dot_act.GetProperty().SetColor(1.0, 0.05, 0.05)
-                    dot_act.GetProperty().SetAmbient(0.65)
-                    dot_act.GetProperty().SetDiffuse(0.85)
-                    dot_act.GetProperty().SetSpecular(0.95)
-                    dot_act.GetProperty().SetSpecularPower(45.0)
+            # First, if there's an ongoing line of different type, finish it
+            if self.active_line_type and self.active_line_type != line_type and self.current_points:
+                self.message_text.append(f"Finishing {self.active_line_type.replace('_', ' ').title()} before switching to {line_type.replace('_', ' ').title()}")
+                self.finish_current_polyline()
+            
+            self.active_line_type = line_type
+            if self.cid_click is None:
+                self.cid_click = self.canvas.mpl_connect('button_press_event', self.on_draw_click)
+                self.cid_key = self.canvas.mpl_connect('key_press_event', self.on_key_press)
+            
+            self.current_points = []
+            self.current_artist = None
+            self.current_redo_points = []
+            
+            # Add instruction message
+            line_names = {
+                'surface': 'Surface Line',
+                'construction': 'Construction Line',
+                'road_surface': 'Road Surface Line',
+                'deck_line': 'Deck Line',
+                'projection_line': 'Projection Line'
+            }
+            if line_type in line_names:
+                self.message_text.append(f"{line_names[line_type]} Mode: Click to add points, double-click to complete")
+            
+            self.canvas.draw()
+            self.figure.tight_layout()
+        
+        else:  # State == Qt.Unchecked
+            if line_type == 'zero':
+                if self.zero_line_set:
+                    if self.zero_start_actor:
+                        self.zero_start_actor.SetVisibility(False)
+                    if self.zero_end_actor:
+                        self.zero_end_actor.SetVisibility(False)
+                    if self.zero_line_actor:
+                        self.zero_line_actor.SetVisibility(False)
+                    if self.zero_graph_line:
+                        self.zero_graph_line.set_visible(False)
+                            
+                    # Hide scale section when zero line is unchecked
+                    if hasattr(self, 'scale_section'):
+                        self.scale_section.setVisible(False)
+                    
+                    # Reset scale section to default format
+                    if hasattr(self, 'scale_ax') and self.scale_ax is not None:
+                        self.scale_ax.set_xticks(np.arange(0, self.total_distance + 1, 5))
+                        self.scale_ax.set_xticklabels([f"{x:.0f}" for x in np.arange(0, self.total_distance + 1, 5)])
+                        self.scale_canvas.draw()
+                return
+            
+            # For other line types when unchecked
+            if self.active_line_type == line_type and self.current_points:
+                self.message_text.append(f"Finishing {line_type.replace('_', ' ').title()} before unchecking")
+                self.finish_current_polyline()
+            
+            # Only disconnect if no non-zero checkboxes are checked
+            if not (self.construction_line.isChecked() or self.surface_baseline.isChecked() or 
+                    self.road_surface_line.isChecked() or self.deck_line.isChecked() or 
+                    self.projection_line.isChecked() or self.construction_dots_line.isChecked()):
+                
+                if self.cid_click is not None:
+                    self.canvas.mpl_disconnect(self.cid_click)
+                    self.cid_click = None
+                if self.cid_key is not None:
+                    self.canvas.mpl_disconnect(self.cid_key)
+                    self.cid_key = None
+                
+                self.active_line_type = None
+                self.current_points = []
+                if self.current_artist is not None:
+                    self.current_artist.remove()
+                    self.current_artist = None
+                
+                self.canvas.draw()
+                self.figure.tight_layout()
 
-                    dot_act._is_asset_library_slot = True
-                    dot_act._is_drainage_actor = True
-                    dot_act._is_drainage_component = True
-                    dot_act._slot_position = (cx, cy, cz)
-                    dot_act._drainage_pos_key = getattr(target_act, '_drainage_pos_key', None)
-                    dot_act._pipeline_layer_name = getattr(target_act, '_pipeline_layer_name', None)
-                    dot_act._slot_orig_comp_name = getattr(target_act, '_drainage_component_name', 'Drainage Object')
-                    dot_act._drainage_component_name = "Add Object from Assets Library"
-                    dot_act._drainage_component_details = f"Red placement point at ({cx:.2f}, {cy:.2f}, {cz:.2f}). Click to add new object from Assets Library."
+# =======================================================================================================================================
 
-                    self.renderer.AddActor(dot_act)
-                    self._removed_object_red_dots.append(dot_act)
-                    if hasattr(self, 'drainage_culvert_actors'):
-                        self.drainage_culvert_actors.append(dot_act)
+    def update_chainage_ticks(self):
+        """
+        Sets clean KM+chainage ticks on the main 2D graph (ax)
+        Example: 101+010, 101+030, 101+050, ..., 101+260
+        Works even when the segment crosses a KM boundary.
+        Now includes dotted vertical lines at half-interval positions.
+        """
+        if getattr(self, 'merger_hide_chainage_labels', False):
+            if hasattr(self, 'ax') and self.ax:
+                self.ax.set_xticks([])
+                self.ax.set_xticklabels([])
+                self.canvas.draw_idle()
+            return
+
+        if not self.zero_line_set or self.zero_start_km is None or not hasattr(self, 'ax'):
+            return
+
+        interval = float(getattr(self, 'zero_interval', 20.0))
+        total_dist = float(getattr(self, 'total_distance', 0.0))
+        if total_dist <= 0:
+            return
+
+        # Generate main (major) positions
+        major_positions = np.arange(0, total_dist + interval/2, interval)
+        major_positions = major_positions[major_positions <= total_dist]
+
+        # Force include exact end point if missing
+        if len(major_positions) == 0 or abs(major_positions[-1] - total_dist) > 1e-4:
+            major_positions = np.append(major_positions, total_dist)
+
+        # Intermediate (half-interval) positions for dotted lines
+        half_interval = interval / 2.0
+        minor_positions = np.arange(half_interval, total_dist + interval/2, interval)
+        minor_positions = minor_positions[minor_positions <= total_dist]
+
+        # Clean labels (only for major ticks)
+        labels = [self.format_chainage(pos, for_dialog=True) for pos in major_positions]
+
+        #  Apply to main axis 
+        self.ax.set_xticks(major_positions)               # major ticks + labels
+        self.ax.set_xticklabels(labels, ha='right', fontsize=9)
+
+        # Add minor ticks (no labels) + dotted grid lines
+        self.ax.set_xticks(minor_positions, minor=True)
+        self.ax.tick_params(axis='x', which='minor', length=0)  # hide minor tick marks
+        self.ax.grid(True, axis='x', which='minor', linestyle=':', color='gray', alpha=0.5, linewidth=0.8)
+
+        # Keep your major grid if you had it (optional - comment out if not wanted)
+        # self.ax.grid(True, axis='x', which='major', linestyle='--', alpha=0.3)
+
+        self.ax.set_xlim(0, total_dist)
+        self.canvas.draw_idle()
+
+
+    def update_scale_ticks(self):
+        """
+        Updates BOTTOM chainage scale:
+        - Uses real km + chainage from zero-line start
+        - Tick labels rotated 45 degrees for better readability
+        - Reduced vertical padding / tighter appearance
+        - Now adds dotted vertical lines at half-interval (sub-chainage)
+        """
+        if getattr(self, 'merger_hide_chainage_labels', False):
+            if hasattr(self, 'scale_ax') and self.scale_ax:
+                self.scale_ax.clear()
+                self.scale_ax.set_xticks([])
+                self.scale_ax.set_xticklabels([])
+                if hasattr(self, 'scale_canvas'):
+                    self.scale_canvas.draw_idle()
+            return
+
+        if not getattr(self, 'zero_line_set', False):
+            if hasattr(self, 'scale_ax') and self.scale_ax:
+                self.scale_ax.clear()
+                self.scale_ax.set_xticks([])
+                self.scale_ax.set_xticklabels([])
+                if hasattr(self, 'scale_canvas'):
+                    self.scale_canvas.draw_idle()
+            return
+
+        #  Required values 
+        start_km       = float(getattr(self, 'zero_start_km', 0))
+        start_ch       = float(getattr(self, 'zero_start_chainage', 0.0))
+        total_dist     = float(getattr(self, 'total_distance', 0.0))
+        interval       = float(getattr(self, 'zero_interval', 20.0))
+
+        if total_dist <= 0.1 or interval <= 0.1:
+            return
+
+        half_interval = interval / 2.0
+
+        #  Tick positions along the drawn line (0  total_dist meters) 
+        major_positions = np.arange(0, total_dist + interval/3, interval)
+        major_positions = major_positions[major_positions <= total_dist]
+
+        # Force include exact end point if missing
+        if len(major_positions) == 0 or abs(major_positions[-1] - total_dist) > 0.01:
+            major_positions = np.append(major_positions, total_dist)
+
+        # Intermediate positions (for dotted lines only)
+        minor_positions = np.arange(half_interval, total_dist + interval/3, interval)
+        minor_positions = minor_positions[minor_positions <= total_dist]
+
+        #  Real chainage labels (only major) 
+        labels = []
+        for dist in major_positions:
+            total_m = start_km * 1000 + start_ch + dist
+            km_part = int(total_m // 1000)
+            chain_part = total_m % 1000
+            label = f"{km_part}+{int(round(chain_part)):03d}"
+            labels.append(label)
+
+        #  Apply to scale axis 
+        if not hasattr(self, 'scale_ax') or self.scale_ax is None:
+            print("Warning: scale_ax not found")
+            return
+
+        self.scale_ax.clear()
+
+        # Thick black baseline  centered vertically
+        self.scale_ax.plot([0, total_dist], [0, 0],
+                        color='black', linewidth=6,
+                        solid_capstyle='butt', zorder=10)
+
+        # Major ticks + labels
+        self.scale_ax.set_xticks(major_positions)
+        self.scale_ax.set_xticklabels(labels,
+                                    rotation=45,
+                                    rotation_mode='anchor',
+                                    ha='right',
+                                    va='top',
+                                    fontsize=9.5)
+
+        # Minor ticks  only for dotted vertical reference lines (no tick marks visible)
+        self.scale_ax.set_xticks(minor_positions, minor=True)
+        self.scale_ax.tick_params(axis='x', which='minor', length=0)           # hide minor ticks
+        self.scale_ax.grid(True, axis='x', which='minor', linestyle=':', 
+                        color='gray', alpha=0.45, linewidth=0.9, zorder=0)
+
+        # Tight limits  minimal padding
+        self.scale_ax.set_xlim(0, total_dist)
+        self.scale_ax.set_ylim(-0.35, 0.65)     # your original tight range
+
+        self.scale_ax.set_yticks([])
+        self.scale_ax.tick_params(axis='x',
+                                which='both',
+                                length=6,
+                                width=1.2,
+                                pad=2)
+
+        # Remove all spines for cleaner look
+        for spine in ['top', 'right', 'left', 'bottom']:
+            self.scale_ax.spines[spine].set_visible(False)
+
+        # Optional faint major vertical grid (you can comment out if not wanted)
+        # self.scale_ax.grid(True, axis='x', which='major', linestyle='--', alpha=0.15, zorder=0)
+
+        if hasattr(self, 'scale_canvas') and self.scale_canvas is not None:
+            # Ensure the canvas is wide enough so labels don't overlap (approx 70px per label)
+            required_width = max(1000, len(labels) * 70)
+            self.scale_canvas.setMinimumWidth(required_width)
+            self.scale_canvas.draw_idle()
+
+
+    def update_scale_marker(self):
+        """
+        Moves the marker on the bottom scale and updates the big chainage label
+        (unchanged â€” your snapping / logic preserved)
+        """
+        if not self.zero_line_set or not hasattr(self, 'volume_slider'):
+            return
+
+        slider_val = self.volume_slider.value()
+        max_val = self.volume_slider.maximum()
+        fraction = slider_val / max_val if max_val > 0 else 0.0
+        current_dist = fraction * self.total_distance
+
+        chainage_str = self.format_chainage(current_dist, for_dialog=True)  # clean label
+
+        # Update text label (if you have a QLabel for it)
+        if hasattr(self, 'current_chainage_label'):
+            self.current_chainage_label.setText(chainage_str)
+
+        # Update vertical marker line on scale (if exists)
+        if hasattr(self, 'scale_marker_line') and self.scale_marker_line is not None:
+            self.scale_marker_line.set_xdata([current_dist, current_dist])
+            self.scale_canvas.draw_idle()
+
+
+    def update_main_graph_marker(self, slider_value):
+        """Update orange vertical marker on main 2D graph"""
+        if not self.zero_line_set:
+            return
+
+        if hasattr(self, 'volume_slider') and self.volume_slider.maximum() > 0:
+            pos = (slider_value / self.volume_slider.maximum()) * self.total_distance
+        else:
+            pos = slider_value / 100.0 * self.total_distance
+
+        # Update vertical line
+        if not hasattr(self, 'main_graph_marker'):
+            self.main_graph_marker = self.ax.axvline(x=pos, color='orange',
+                                                    linestyle='--', alpha=0.7, linewidth=2)
+        else:
+            self.main_graph_marker.set_xdata([pos, pos])
+
+        # Get safe chainage label
+        chainage_label = self.get_chainage_label(pos)
+
+        # Update label
+        if not hasattr(self, 'main_graph_marker_label'):
+            self.main_graph_marker_label = self.ax.text(
+                pos, self.ax.get_ylim()[1] * 0.95,
+                f"â† Chainage: {chainage_label}",
+                color='orange', fontweight='bold', ha='right',
+                bbox=dict(boxstyle="round,pad=0.3", facecolor="white", alpha=0.8)
+            )
+        else:
+            self.main_graph_marker_label.set_position((pos, self.ax.get_ylim()[1] * 0.95))
+            self.main_graph_marker_label.set_text(f"â† Chainage: {chainage_label}")
+
+        self.canvas.draw_idle()
+# =======================================================================================================================================
+    def on_graph_scrolled(self):
+        """Update slider position when graph is manually scrolled"""
+        if not hasattr(self, 'graph_horizontal_scrollbar') or not self.volume_slider:
+            return
+        
+        scrollbar = self.graph_horizontal_scrollbar
+        slider = self.volume_slider
+        
+        # Only update if slider is not being dragged
+        if not slider.isSliderDown():
+            scroll_value = scrollbar.value()
+            scroll_max = scrollbar.maximum()
+            
+            if scroll_max > 0:
+                slider_value = int((scroll_value / scroll_max) * slider.maximum())
+                slider.blockSignals(True)  # Temporarily block signals to prevent loop
+                slider.setValue(slider_value)
+                slider.blockSignals(False)
+                
+                # ===== VEDANT CHANGE mouse_scroll_camera_fix START | 23-09-2026 =====
+                # Synchronize zero line camera view when graph is scrolled
+                if self.zero_line_set:
+                    self.update_scale_marker()
+                    self.update_main_graph_marker(slider_value)
+                    self.update_camera_view(slider_value)
+                # ===== VEDANT CHANGE mouse_scroll_camera_fix END | 23-09-2026 =====
+
+# =======================================================================================================================================
+    def complete_line_with_double_click(self):
+        """Complete the current line when double-clicked"""
+        if self.active_line_type and len(self.current_points) > 1:
+            self.finish_current_polyline()
+            self.message_text.append(f"{self.active_line_type.replace('_', ' ').title()} completed with double-click")
+        elif self.active_line_type and len(self.current_points) == 1:
+            self.message_text.append("Need at least 2 points to create a line. Add more points before double-clicking.")              
+
+# =======================================================================================================================================
+# Add a helper method to format chainage labels:
+    def get_chainage_label(self, position):
+        """Return formatted chainage string like '101+020' for any position"""
+        if not self.zero_line_set:
+            return f"{position:.1f}m"
+
+        start_km = getattr(self, 'zero_start_km', 0) or 0
+        start_chain = getattr(self, 'zero_start_chainage', 0.0)
+        
+        # Absolute meters at this position
+        total_meters = start_km * 1000 + start_chain + position
+        
+        km = int(total_meters // 1000)
+        m = int(round(total_meters % 1000))
+        
+        return f"{km}+{m:03d}"
+
+# =======================================================================================================================================
+# UPDATE ZERO ACTORS
+    def update_zero_actors(self):
+        if not self.zero_line_set:
+            return
+        # Remove old actors
+        if self.zero_start_actor:
+            self.renderer.RemoveActor(self.zero_start_actor)
+            if self.zero_start_actor in self.measurement_actors:
+                self.measurement_actors.remove(self.zero_start_actor)
+        if self.zero_end_actor:
+            self.renderer.RemoveActor(self.zero_end_actor)
+            if self.zero_end_actor in self.measurement_actors:
+                self.measurement_actors.remove(self.zero_end_actor)
+        if self.zero_line_actor:
+            self.renderer.RemoveActor(self.zero_line_actor)
+            if self.zero_line_actor in self.measurement_actors:
+                self.measurement_actors.remove(self.zero_line_actor)
+        
+        # Recreate actors
+        self.zero_start_actor = self.add_sphere_marker(self.zero_start_point, "Start", color="purple")
+        self.zero_end_actor = self.add_sphere_marker(self.zero_end_point, "End", color="purple")
+        self.zero_line_actor = self.add_line_between_points(self.zero_start_point, self.zero_end_point, "purple", show_label=False)
+        self.zero_physical_dist = np.linalg.norm(self.zero_end_point - self.zero_start_point)
+        self.total_distance = self.zero_physical_dist
+        self.zero_start_z = self.zero_start_point[2] # Set reference zero elevation to Point_1 Z
+        
+        # Update both main graph and scale graph
+        self.ax.set_xlim(0, self.total_distance)
+        self.scale_ax.set_xlim(0, self.total_distance)
+        
+        if self.zero_graph_line:
+            self.zero_graph_line.remove()
+        self.zero_graph_line, = self.ax.plot([0, self.total_distance], [0, 0], color='purple', linewidth=3)
+        
+        # Update scale line
+        self.scale_line.set_data([0, self.total_distance], [0.5, 0.5])
+        
+        # Update ticks for both graphs
+        self.update_chainage_ticks()
+        self.update_scale_ticks()  # Add this line
+        
+        self.volume_slider.setValue(0)
+        self.scale_marker.set_data([0, 0], [0, 1])
+        self.scale_canvas.draw()
+        self.canvas.draw()
+        self.figure.tight_layout()
+        self.vtk_widget.GetRenderWindow().Render()
+
+# =======================================================================================================================================
+# EDIT ZERO LINE
+    def edit_zero_line(self):
+        if not self.zero_line_set:
+            return
+        dialog = ZeroLineDialog(
+            self.zero_start_point, self.zero_end_point,
+            self.zero_start_km, self.zero_start_chainage,
+            self.zero_end_km, self.zero_end_chainage,
+            self.zero_interval,
+            self
+        )
+        if dialog.exec_() == QDialog.Accepted:
+            try:
+                p1, p2 = dialog.get_points()
+                if p1 is not None and p2 is not None:
+                    self.zero_start_point = p1
+                    self.zero_end_point = p2
+                
+                # Store the configuration
+                self.zero_start_km = int(dialog.km1_edit.text() or 0)
+                self.zero_start_chainage = float(dialog.chain1_edit.text() or 0)
+                self.zero_end_km = int(dialog.km2_edit.text() or 0)
+                self.zero_end_chainage = float(dialog.chain2_edit.text() or 0)
+                self.zero_interval = int(dialog.interval_edit.text() or 20)
+                
+                # IMPORTANT: Calculate the total chainage distance
+                # Convert both to absolute meters for calculation
+                start_abs_m = self.zero_start_km * 1000 + self.zero_start_chainage
+                end_abs_m = self.zero_end_km * 1000 + self.zero_end_chainage
+                self.zero_total_chainage_m = end_abs_m - start_abs_m
+                
+                # Update visual elements
+                self.update_zero_actors()
+                self.update_chainage_ticks()
+                
+                # Update scale section with proper formatting
+                self.update_scale_ticks()
+                
+                # Update marker position
+                current_slider_value = self.volume_slider.value()
+                self.update_scale_marker()
+                self.update_main_graph_marker(current_slider_value)
+                
+                # Make sure scale section is visible
+                self.scale_section.setVisible(True)
+                
+                self.canvas.draw()
+                self.figure.tight_layout()
+                self.message_text.append("Zero line configuration updated.")
+                
+            except ValueError:
+                QMessageBox.warning(self, "Invalid Input", "Please enter valid numbers.")
+
+# =======================================================================================================================================
+    def edit_construction_dots_line(self):
+        if not self.construction_dots_line.isChecked():
+            return
+        
+        # Check if bridge baseline is active
+        if self.bridge_baseline.text() != "Hide Bridge Baseline":
+            QMessageBox.warning(self, "Not Available", 
+                              "Construction dots are only available when Bridge Baseline is active.\n"
+                              "Please click 'Bridge Baseline' button first.")
+            self.construction_dots_line.setChecked(False)
+            return
+        
+        # Start construction dots drawing mode
+        self.message_text.append("Construction Dots Mode Active")
+        self.message_text.append("Click on the graph to add construction dots (P1, P2, etc.)")
+        self.message_text.append("Click on the labels (P1, P2) to configure each construction point")
+        
+        # Enable drawing mode for construction dots
+        if self.cid_click is None:
+            self.cid_click = self.canvas.mpl_connect('button_press_event', self.on_draw_click)
+            self.cid_key = self.canvas.mpl_connect('key_press_event', self.on_key_press)
+        
+        self.active_line_type = 'construction_dots'
+        self.current_points = []
+        self.current_artist = None
+        self.current_redo_points = []
+        
+        # Make sure the graph is ready
+        self.canvas.draw()
+        self.figure.tight_layout()
+        # dialog = ConstructionDotsLineDialog(self)
+        # if dialog.exec_() == QDialog.Accepted:
+        #     config = dialog.get_configuration()
+        #     self.message_text.append(f"Construction Dots Config: Spacing: {config['spacing']}, Size: {config['size']}")
+            # Add further logic here if needed (e.g., apply construction dots settings)
+
+# =======================================================================================================================================
+    def edit_deck_line(self):
+        if not self.deck_line.isChecked():
+            return
+        # dialog = DeckLineDialog(self)
+        # if dialog.exec_() == QDialog.Accepted:
+        #     config = dialog.get_configuration()
+        #     self.message_text.append(f"Deck Line Config: Thickness: {config['thickness']}, Material: {config['material']}")
+            # Add further logic here if needed (e.g., apply deck line settings)
+
+# =========================================================================================================================================================
+# # CURVE BUTTON HANDLER
+    def on_curve_button_clicked(self, event=None):
+        """Handle Curve button and annotation clicks"""
+        # Clicked on any curve label  edit
+        if event is not None and hasattr(event, 'artist') and event.artist in self.curve_labels:
+            self.edit_current_curve()
+            return
+
+        # Curve active  ask to complete
+        if self.curve_active:
+            reply = QMessageBox.question(
+                self,
+                "Complete Curve",
+                "Do you want to complete the current curve segment?\n\n"
+                "The curve labels will remain on the graph.",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes
+            )
+            if reply == QMessageBox.Yes:
+                self.complete_current_curve()
+            return
+
+        # Start new curve
+        self.start_new_curve()
+
+# =========================================================================================================================================================
+    def start_new_curve(self):
+        """Open dialog and start adding curve labels from current point onward"""
+        dialog = CurveDialog(self)
+        if dialog.exec_() != QDialog.Accepted:
+            return
+
+        # Extract full config from dialog
+        config = dialog.get_configuration()
+
+        # Validate angle
+        if config['angle'] <= 0:
+            QMessageBox.warning(self, "Invalid Angle", "Please enter an angle greater than 0.")
+            return
+
+        # Get last surface point X
+        last_x = self.get_last_surface_x()
+        if last_x is None:
+            QMessageBox.critical(self, "Error", "Draw at least one point on Surface Line first.")
+            return
+        
+        # =========================================================================================================================
+        # NEW: convert chainage  real 3D point (the actual clicked surface point)
+        # Find the surface point that has this chainage
+        found = False
+        for line_type in ['surface']:
+            for polyline in reversed(self.line_types[line_type]['polylines']):  # newest first
+                for dist, rel_z in reversed(polyline):
+                    if abs(dist - last_x) < 0.5:  # small tolerance
+                        t = dist / self.total_distance
+                        dir_vec = self.zero_end_point - self.zero_start_point
+                        pos = self.zero_start_point + t * dir_vec
+                        pos[2] = self.zero_start_z + rel_z
+                        self.curve_start_point_3d = pos.copy()
+                        found = True
+                        break
+                if found:
+                    break
+            if found:
+                break
+
+        if not found:
+            # fallback  just use zero line height
+            t = last_x / self.total_distance
+            dir_vec = self.zero_end_point - self.zero_start_point
+            pos = self.zero_start_point + t * dir_vec
+            pos[2] = self.zero_start_z
+            self.curve_start_point_3d = pos.copy()
+
+        # === START CURVE MODE ===
+        self.curve_active = True
+        self.curve_start_x = last_x
+
+        # Store config for auto-labeling new points during drawing
+        self.current_curve_config = config
+
+        # Clear any previous curve labels
+        self.clear_curve_labels()
+
+        # Add first label using the full config from dialog
+        self.add_curve_label_at_x(last_x, config)
+
+        # Format display text for button
+        outer = config['outer_curve']
+        inner = config['inner_curve']
+        curve_type = "O&I" if outer and inner else ("O" if outer else ("I" if inner else ""))
+        display_text = f"{config['angle']:.1f}° - {curve_type}" if curve_type else f"{config['angle']:.1f}°"
+
+        # Update Curve button appearance
+        self.preview_button.setText(f"Curve ({display_text})")
+        self.preview_button.setStyleSheet("""
+            QPushButton { 
+                background-color: #FF5722; 
+                color: white; 
+                padding: 12px; 
+                border-radius: 6px;
+                font-size: 15px; 
+                font-weight: bold; 
+            }
+            QPushButton:hover { background-color: #F57C00; }
+        """)
+
+        # Log in message area
+        chainage = self.get_chainage_label(last_x)
+        self.message_text.append(f"Curve started: '{display_text}' at chainage {chainage}")
+        self.message_text.append("Every new Surface point will now get this curve label at the top.")
+        self.message_text.append("Click any curve label to edit it individually.")
+        self.message_text.append("Click 'Curve' button again to finish the segment.")
+
+        self.canvas.draw_idle()
+
+# ==============================================================================================================================================================
+    def add_curve_label_at_x(self, x, config=None):
+        """
+        Add a curve label at position x.
+        config is a dict: {'angle': 5.0, 'outer_curve': True, 'inner_curve': False}
+        If None, uses self.current_curve_config (no default value).
+        """
+        if config is None:
+            if hasattr(self, 'current_curve_config') and self.current_curve_config:
+                config = self.current_curve_config
+            else:
+                self.message_text.append("No curve configuration set. Cannot add label.")
+                return
+
+        # Format display text
+        curve_type = "O&I" if config['outer_curve'] and config['inner_curve'] else \
+                    ("O" if config['outer_curve'] else ("I" if config['inner_curve'] else ""))
+        display_text = f"{config['angle']:.1f}° - {curve_type}" if curve_type else f"{config['angle']:.1f}°"
+
+        # Create small label like construction dots
+        label = self.ax.text(
+            x, 1.02,
+            display_text,
+            transform=self.ax.get_xaxis_transform(),
+            ha='center', va='bottom',
+            fontsize=9,
+            fontweight='bold',
+            color='darkred',
+            bbox=dict(
+                boxstyle="round,pad=0.4",
+                facecolor="yellow",
+                edgecolor="red",
+                linewidth=1.8,
+                alpha=0.9
+            ),
+            zorder=100,
+            picker=True
+        )
+
+        # Store artist, config, and chainage
+        self.curve_labels.append({'artist': label, 'config': config, 'chainage': x})
+
+        # Reconnect picker
+        if self.curve_pick_id:
+            self.canvas.mpl_disconnect(self.curve_pick_id)
+
+        def on_pick(ev):
+            # Find which label was clicked
+            for item in self.curve_labels:
+                # Safety check: ensure 'artist' key exists in item
+                if 'artist' not in item:
+                    continue
+                if ev.artist == item['artist']:
+                    self.edit_individual_curve_label(item['artist'], item['config'], item['chainage'])
+                    break
+
+        self.curve_pick_id = self.canvas.mpl_connect('pick_event', on_pick)
+
+# ===========================================================================================================================================================
+    # New: Build curved alignment based on curve labels
+    def build_curved_alignment(self, sample_interval=1.0):
+        """
+        Builds a curved polyline in 3D based on zero line and curve deflections from labels.
+        Returns: list of (chainage, pos_3d, dir_3d) tuples.
+        """
+        import numpy as np
+
+        if not hasattr(self, 'zero_line_set') or not self.zero_line_set:
+            self.message_text.append("Zero line not set.")
+            return []
+
+        # Sort curve data by chainage
+        sorted_curves = sorted(self.curve_labels, key=lambda item: item['chainage'])
+
+        # Initial position and direction from zero line
+        zero_start = np.array(self.start_point) if hasattr(self, 'start_point') else np.array([0,0,0])  # Fallback
+        zero_end = np.array(self.end_point) if hasattr(self, 'end_point') else np.array([1,0,0])
+        init_dir = zero_end - zero_start
+        init_dir_len = np.linalg.norm(init_dir)
+        if init_dir_len > 0:
+            init_dir /= init_dir_len
+        else:
+            init_dir = np.array([1.0, 0.0, 0.0])  # Default X direction
+
+        total_ch = self.total_distance
+
+        # Sample chainages
+        ch_samples = np.arange(0, total_ch + sample_interval, sample_interval)
+
+        alignment = []  # List of (ch, pos_3d, dir_3d)
+
+        current_pos = zero_start.copy()
+        current_dir = init_dir.copy()
+        current_ch = 0.0
+        curve_idx = 0  # Track next curve
+
+        for next_ch in ch_samples[1:]:
+            segment_length = next_ch - current_ch
+
+            # Check for curve at or near current_ch
+            while curve_idx < len(sorted_curves) and sorted_curves[curve_idx]['chainage'] <= current_ch + 0.01:  # Small tolerance
+                curve = sorted_curves[curve_idx]['config']
+                angle_deg = curve['angle']
+                angle_rad = np.deg2rad(angle_deg)
+
+                # Determine direction: inner='left', outer='right', both=average or choose one (simplify to left if inner, right if outer, left if both)
+                if curve['inner_curve'] and curve['outer_curve']:
+                    direction = 'left'  # Arbitrary choice, or handle as bank only (no horizontal turn)
+                elif curve['inner_curve']:
+                    direction = 'left'
+                elif curve['outer_curve']:
+                    direction = 'right'
+                else:
+                    direction = 'left'  # Default
+
+                # Rotate current_dir horizontally (XY plane)
+                cos_a = np.cos(angle_rad)
+                sin_a = np.sin(angle_rad) if direction == 'left' else -np.sin(angle_rad)
+                rot_matrix = np.array([
+                    [cos_a, -sin_a, 0],
+                    [sin_a, cos_a, 0],
+                    [0, 0, 1]
+                ])
+                current_dir = rot_matrix @ current_dir
+
+                # Normalize
+                dir_len = np.linalg.norm(current_dir)
+                if dir_len > 0:
+                    current_dir /= dir_len
+
+                curve_idx += 1
+
+            # Advance position
+            delta_pos = current_dir * segment_length
+            current_pos += delta_pos
+
+            # Interpolate base Z from zero line (linear along chainage)
+            t = current_ch / total_ch if total_ch > 0 else 0
+            base_z = zero_start[2] + t * (zero_end[2] - zero_start[2])
+            current_pos[2] = base_z
+
+            alignment.append((current_ch, current_pos.copy(), current_dir.copy()))
+
+            current_ch = next_ch
+
+        # Add end if needed
+        if current_ch < total_ch:
+            remaining = total_ch - current_ch
+            delta_pos = current_dir * remaining
+            current_pos += delta_pos
+            t = total_ch / total_ch
+            base_z = zero_start[2] + t * (zero_end[2] - zero_start[2])
+            current_pos[2] = base_z
+            alignment.append((total_ch, current_pos.copy(), current_dir.copy()))
+
+        return alignment
+    
+# ===========================================================================================================================================================
+    def edit_individual_curve_label(self, label_artist, current_config, chainage):
+        """Open dialog to edit ONE specific curve label"""
+        dialog = CurveDialog(self)
+
+        # Pre-fill with current values
+        dialog.angle_edit.setText(f"{current_config['angle']:.1f}")
+        dialog.outer_checkbox.setChecked(current_config['outer_curve'])
+        dialog.inner_checkbox.setChecked(current_config['inner_curve'])
+
+        if dialog.exec_() != QDialog.Accepted:
+            return
+
+        new_config = dialog.get_configuration()
+        new_angle = new_config['angle']
+        if new_angle <= 0:
+            QMessageBox.warning(self, "Invalid Angle", "Angle must be > 0.")
+            return
+
+        # Format new display text
+        outer = new_config['outer_curve']
+        inner = new_config['inner_curve']
+        curve_type = "O&I" if outer and inner else ("O" if outer else ("I" if inner else ""))
+        new_text = f"{new_angle:.1f}° - {curve_type}" if curve_type else f"{new_angle:.1f}°"
+
+        # Update only this label's text
+        label_artist.set_text(new_text)
+
+        # Update stored config for this label
+        for item in self.curve_labels:
+            if item['artist'] == label_artist:
+                item['config'] = new_config
+                break
+
+        self.message_text.append(f"Updated curve label to: {new_text} at chainage {chainage:.2f}")
+        self.canvas.draw_idle()
+
+# ===========================================================================================================================================================
+    def edit_current_curve(self):
+        """Edit curve angle/type  updates all existing labels"""
+        if not self.curve_active:
+            return
+
+        dialog = CurveDialog(self)
+        # Pre-fill current values (you can extract from self.current_curve_text if needed)
+        # For simplicity, just open fresh  user can re-enter
+        if dialog.exec_() != QDialog.Accepted:
+            return
+
+        config = dialog.get_configuration()
+        angle = config['angle']
+        if angle <= 0:
+            QMessageBox.warning(self, "Invalid", "Angle must be > 0")
+            return
+
+        outer = config['outer_curve']
+        inner = config['inner_curve']
+        curve_type = "O&I" if outer and inner else ("O" if outer else ("I" if inner else ""))
+        new_text = f"{angle:.1f}° - {curve_type}" if curve_type else f"{angle:.1f}°"
+
+        # Update stored text
+        self.current_curve_text = new_text
+
+        # Update ALL existing curve labels
+        for label in self.curve_labels:
+            label.set_text(new_text)
+
+        # Update button
+        self.preview_button.setText(f"Curve ({new_text})")
+
+        self.message_text.append(f"Curve updated to: {new_text}")
+        self.canvas.draw_idle()
+
+# ===========================================================================================================================================================
+    def complete_current_curve(self):
+        """End curve mode  keep all labels"""
+        if not self.curve_active:
+            return
+
+        self.curve_active = False
+        self.curve_start_x = None
+
+        # Reset button
+        self.preview_button.setText("Curve")
+        self.preview_button.setStyleSheet("""
+            QPushButton { background-color: #808080; color: white; padding: 12px; border-radius: 6px;
+                          font-size: 15px; font-weight: bold; }
+            QPushButton:hover { background-color: #6E6E6E; }
+        """)
+
+        self.message_text.append(f"Curve completed! {len(self.curve_labels)} labels remain on graph.")
+        self.canvas.draw_idle()
+
+
+# ===========================================================================================================================================================
+    def clear_curve_labels(self):
+        """Remove all curve labels (used on new curve or reset)"""
+        for label in self.curve_labels:
+            try:
+                label.remove()
+            except:
+                pass
+        self.curve_labels = []
+
+        if self.curve_pick_id:
+            self.canvas.mpl_disconnect(self.curve_pick_id)
+            self.curve_pick_id = None
+
+# ===========================================================================================================================================================
+    def get_last_surface_x(self):
+        """
+        Returns the X-coordinate (distance along zero line) of the most recent point
+        on the Surface Line (either from completed polylines or current drawing).
+        Returns None if no surface points exist.
+        """
+        # Check completed surface polylines (in reverse order - last one first)
+        for polyline in reversed(self.line_types['surface']['polylines']):
+            if polyline:  # if not empty
+                return polyline[-1][0]  # return X of last point
+
+        # Check if currently drawing a surface line
+        if self.active_line_type == 'surface' and self.current_points:
+            if len(self.current_points) > 0:
+                return self.current_points[-1][0]
+
+        # No surface points found
+        return None
+
+# ===========================================================================================================================================================
+    def undo_graph(self):
+        if self.active_line_type is None:
+            return
+    
+        if self.active_line_type == 'construction_dots' and self.current_points:
+            # For construction dots, remove the last point only
+            if len(self.current_points) > 0:
+                popped = self.current_points.pop()
+                self.current_redo_points.append(popped)
+                
+                # Remove the last point label if it exists
+                if self.current_point_labels:
+                    label = self.current_point_labels.pop()
+                    if label and label in self.ax.texts:
+                        label.remove()
+                
+                # Remove the last visual dot if it exists
+                if hasattr(self, 'construction_dot_artists') and self.construction_dot_artists:
+                    artist = self.construction_dot_artists.pop()
+                    try:
+                        artist.remove()
+                    except:
+                        pass
+                
+                self.canvas.draw()
+                self.figure.tight_layout()
+            return
+            
+        # Original logic for other line types
+        if self.current_points:
+            if len(self.current_points) > 0:
+                popped = self.current_points.pop()
+                self.current_redo_points.append(popped)
+                color = self.line_types[self.active_line_type]['color']
+                
+                # No labels to remove for other line types
+                
+                if self.current_points:
+                    xs = [p[0] for p in self.current_points]
+                    ys = [p[1] for p in self.current_points]
+                    if self.current_artist is None:
+                        self.current_artist, = self.ax.plot(xs, ys, color=color, linewidth=2, marker='o', markersize=5)
+                    else:
+                        self.current_artist.set_data(xs, ys)
+                else:
+                    if self.current_artist is not None:
+                        self.current_artist.remove()
+                        self.current_artist = None
+                
+                self.canvas.draw()
+                self.figure.tight_layout()
+        elif self.all_graph_lines:
+            lt, points, artist, ann = self.all_graph_lines.pop()
+            artist.remove()
+            if ann:  # Only remove annotation if it exists
+                ann.remove()
+            self.line_types[lt]['artists'].pop()
+            self.line_types[lt]['polylines'].pop()
+            self.redo_stack.append((lt, points))
+            
+            # Remove any stored point labels for this polyline (only for construction dots)
+            if lt == 'construction_dots' and self.point_labels:
+                # Remove the last n labels where n is the number of points
+                for _ in range(len(points)):
+                    if self.point_labels:
+                        label = self.point_labels.pop()
+                        if label and label in self.ax.texts:
+                            label.remove()
+            
+            self.canvas.draw()
+            self.figure.tight_layout()
+
+# ===========================================================================================================================================================
+    def redo_graph(self):
+        if self.active_line_type is None:
+            return
+        
+        if self.current_redo_points:
+            if len(self.current_redo_points) > 0:
+                point = self.current_redo_points.pop()
+                self.current_points.append(point)
+                color = self.line_types[self.active_line_type]['color']
+                xs = [p[0] for p in self.current_points]
+                ys = [p[1] for p in self.current_points]
+                
+                # Add point label only for construction dots
+                if self.active_line_type == 'construction_dots':
+                    label = self.add_point_label(point[0], point[1], len(self.current_points), self.active_line_type)
+                    if label:  # Only append if label was created
+                        self.current_point_labels.append(label)
+                
+                if self.current_artist is None:
+                    self.current_artist, = self.ax.plot(xs, ys, color=color, linewidth=2, marker='o', markersize=5)
+                else:
+                    self.current_artist.set_data(xs, ys)
+                
+                self.canvas.draw()
+                self.figure.tight_layout()
+        elif self.redo_stack:
+            lt, points = self.redo_stack.pop()
+            color = self.line_types[lt]['color']
+            xs = [p[0] for p in points]
+            ys = [p[1] for p in points]
+            new_artist, = self.ax.plot(xs, ys, color=color, linewidth=2, marker='o', markersize=5)
+            
+            # Re-add point labels only for construction dots
+            if lt == 'construction_dots':
+                for i, (x, y) in enumerate(points, 1):
+                    label = self.add_point_label(x, y, i, lt)
+                    if label:  # Only append if label was created
+                        self.point_labels.append(label)
+            
+            # Calculate total length in meters
+            length = 0.0
+            for i in range(1, len(points)):
+                dx = points[i][0] - points[i-1][0]
+                dy = points[i][1] - points[i-1][1]
+                length += np.sqrt(dx**2 + dy**2)
+            
+            # Annotate the length at the end point (only for non-construction dots)
+            if lt != 'construction_dots':
+                end_x, end_y = points[-1]
+                ann = self.ax.annotate(f'{length:.2f}m', xy=(end_x, end_y), xytext=(5, 5),
+                                       textcoords='offset points',
+                                       bbox=dict(boxstyle='round,pad=0.3', fc='white', alpha=0.7),
+                                       arrowprops=dict(arrowstyle='->', connectionstyle='arc3,rad=0'))
+            else:
+                ann = None
+            
+            self.all_graph_lines.append((lt, points, new_artist, ann))
+            self.line_types[lt]['artists'].append(new_artist)
+            self.line_types[lt]['polylines'].append(points[:])
+            
+            self.canvas.draw()
+            self.figure.tight_layout()
+
+# ===========================================================================================================================================================
+    def finish_current_polyline(self):
+        if self.active_line_type == 'construction_dots':
+            # For construction dots - store as individual points without connecting line
+            if len(self.current_points) > 0:
+                # Create individual point markers for each point
+                color = self.line_types[self.active_line_type]['color']
+
+                # Plot all points as separate markers
+                xs = [p[0] for p in self.current_points]
+                ys = [p[1] for p in self.current_points]
+
+                # Create a single scatter plot for all construction dots
+                # This makes it easier to manage as a single artist
+                scatter_artist = self.ax.scatter(xs, ys, color=color, s=100, marker='o', zorder=5)
+
+                self.line_types[self.active_line_type]['artists'].append(scatter_artist)
+                self.line_types[self.active_line_type]['polylines'].append(self.current_points[:])
+
+                # Add curve labels to all points in this completed polyline if curve is active
+                if self.active_line_type == 'surface' and self.curve_active and self.current_curve_text:
+                    for px, py in self.current_points:
+                        self.add_curve_label_at_x(px)
+
+                for label in self.current_point_labels:
+                    if label:
+                        self.point_labels.append(label)
+
+                self.all_graph_lines.append((self.active_line_type, self.current_points[:], scatter_artist, None))
+
+                self.message_text.append(f"Construction dots completed with {len(self.current_points)} points")
+
+                self.current_points = []
+                self.current_artist = None
+                self.current_redo_points = []
+                self.current_point_labels = []
+
+                # Clear temporary construction dot artists
+                if hasattr(self, 'construction_dot_artists'):
+                    for artist in self.construction_dot_artists:
+                        try:
+                            artist.remove()
+                        except:
+                            pass
+                    self.construction_dot_artists = []
+
+                self.canvas.draw()
+                self.figure.tight_layout()
+            elif len(self.current_points) == 1:
+                self.message_text.append("Need at least 1 point for construction dots")
+            return
+
+        # ===== EDIT MODE: replace the old polyline with the new one =====
+        if getattr(self, 'edit_mode_active', False) and self.active_line_type == getattr(self, 'editing_line_type', None):
+            ltype = self.editing_line_type
+            if len(self.current_points) < 2:
+                self.message_text.append("Not enough points  line unchanged.")
+                # Clear temporary drawing and exit edit mode without saving
+                self.current_points = []
+                if self.current_artist:
+                    self.current_artist.remove()
+                    self.current_artist = None
+                self.exit_edit_mode(cancel=True)
+                return
+
+            # 1. Remove all old artists for this line type
+            for artist in self.line_types[ltype]['artists']:
+                artist.remove()
+            self.line_types[ltype]['artists'].clear()
+
+            # 2. Replace polylines with the new one
+            self.line_types[ltype]['polylines'] = [self.current_points[:]]
+
+            # 3. Draw new solid line
+            color = self.line_types[ltype]['color']
+            xs = [p[0] for p in self.current_points]
+            ys = [p[1] for p in self.current_points]
+            new_line, = self.ax.plot(xs, ys, color=color, linewidth=2.5, linestyle='-')
+            self.line_types[ltype]['artists'].append(new_line)
+
+            # 4. Clear temporary drawing
+            if self.current_artist:
+                self.current_artist.remove()
+                self.current_artist = None
+            self.current_points = []
+
+            # 5. Exit edit mode (without cancelling, i.e. keep the new line)
+            self.exit_edit_mode(cancel=False)
+            self.canvas.draw_idle()
+            return
+
+        # For other line types (original code remains the same)
+        if len(self.current_points) > 1 and self.active_line_type:
+            xs = [p[0] for p in self.current_points]
+            ys = [p[1] for p in self.current_points]
+            color = self.line_types[self.active_line_type]['color']
+            line_artist, = self.ax.plot(xs, ys, color=color, linewidth=2, marker='o', markersize=5)
+
+            self.line_types[self.active_line_type]['artists'].append(line_artist)
+            self.line_types[self.active_line_type]['polylines'].append(self.current_points[:])
+
+            # Save the polyline to the current mode's data
+            if self.current_mode == 'road' and self.active_line_type in ['construction', 'surface', 'road_surface',
+                                                                         'zero']:
+                if self.active_line_type not in self.road_lines_data:
+                    self.road_lines_data[self.active_line_type] = {'polylines': [], 'artists': []}
+                self.road_lines_data[self.active_line_type]['polylines'].append(self.current_points.copy())
+
+
+            elif self.current_mode == 'bridge' and self.active_line_type in ['deck_line', 'projection_line',
+                                                                             'construction_dots', 'zero']:
+                if self.active_line_type not in self.bridge_lines_data:
+                    self.bridge_lines_data[self.active_line_type] = {'polylines': [], 'artists': []}
+                self.bridge_lines_data[self.active_line_type]['polylines'].append(self.current_points.copy())
+
+            length = 0.0
+            for i in range(1, len(self.current_points)):
+                dx = self.current_points[i][0] - self.current_points[i - 1][0]
+                dy = self.current_points[i][1] - self.current_points[i - 1][1]
+                length += np.sqrt(dx ** 2 + dy ** 2)
+
+            if self.active_line_type != 'construction_dots':
+                end_x, end_y = self.current_points[-1][0], self.current_points[-1][1]
+                ann = self.ax.annotate(f'{length:.2f}m', xy=(end_x, end_y), xytext=(5, 5),
+                                       textcoords='offset points',
+                                       bbox=dict(boxstyle='round,pad=0.3', fc='white', alpha=0.7),
+                                       arrowprops=dict(arrowstyle='->', connectionstyle='arc3,rad=0'))
+            else:
+                ann = None
+
+            self.all_graph_lines.append((self.active_line_type, self.current_points[:], line_artist, ann))
+            self.current_redo_points = []
+            self.current_point_labels = []
+
+            self.canvas.draw()
+            self.figure.tight_layout()
+
+        self.current_points = []
+        if self.current_artist is not None:
+            self.current_artist.remove()
+            self.current_artist = None
+        self.message_text.append(f"{self.active_line_type.replace('_', ' ').title()} completed")
+
+
+#     def finish_current_polyline(self):
+#         if self.active_line_type == 'construction_dots':
+#             # For construction dots - store as individual points without connecting line
+#             if len(self.current_points) > 0:
+#                 # Create individual point markers for each point
+#                 color = self.line_types[self.active_line_type]['color']
+#
+#                 # Plot all points as separate markers
+#                 xs = [p[0] for p in self.current_points]
+#                 ys = [p[1] for p in self.current_points]
+#
+#                 # Create a single scatter plot for all construction dots
+#                 # This makes it easier to manage as a single artist
+#                 scatter_artist = self.ax.scatter(xs, ys, color=color, s=100, marker='o', zorder=5)
+#
+#                 self.line_types[self.active_line_type]['artists'].append(scatter_artist)
+#                 self.line_types[self.active_line_type]['polylines'].append(self.current_points[:])
+#
+#                 # Add curve labels to all points in this completed polyline if curve is active
+#                 if self.active_line_type == 'surface' and self.curve_active and self.current_curve_text:
+#                     for px, py in self.current_points:
+#                         self.add_curve_label_at_x(px)
+#
+#
+#                 for label in self.current_point_labels:
+#                     if label:
+#                         self.point_labels.append(label)
+#
+#                 self.all_graph_lines.append((self.active_line_type, self.current_points[:], scatter_artist, None))
+#
+#                 self.message_text.append(f"Construction dots completed with {len(self.current_points)} points")
+#
+#                 self.current_points = []
+#                 self.current_artist = None
+#                 self.current_redo_points = []
+#                 self.current_point_labels = []
+#
+#                 # Clear temporary construction dot artists
+#                 if hasattr(self, 'construction_dot_artists'):
+#                     for artist in self.construction_dot_artists:
+#                         try:
+#                             artist.remove()
+#                         except:
+#                             pass
+#                     self.construction_dot_artists = []
+#
+#                 self.canvas.draw()
+#                 self.figure.tight_layout()
+#             elif len(self.current_points) == 1:
+#                 self.message_text.append("Need at least 1 point for construction dots")
+#             return
+#
+#         # For other line types (original code remains the same)
+#         if len(self.current_points) > 1 and self.active_line_type:
+#             xs = [p[0] for p in self.current_points]
+#             ys = [p[1] for p in self.current_points]
+#             color = self.line_types[self.active_line_type]['color']
+#             line_artist, = self.ax.plot(xs, ys, color=color, linewidth=2, marker='o', markersize=5)
+#
+#             self.line_types[self.active_line_type]['artists'].append(line_artist)
+#             self.line_types[self.active_line_type]['polylines'].append(self.current_points[:])
+#
+#
+#             # Save the polyline to the current mode's data
+#             if self.current_mode == 'road' and self.active_line_type in ['construction', 'surface', 'road_surface', 'zero']:
+#                 if self.active_line_type not in self.road_lines_data:
+#                     self.road_lines_data[self.active_line_type] = {'polylines': [], 'artists': []}
+#                 self.road_lines_data[self.active_line_type]['polylines'].append(self.current_points.copy())
+#
+#
+#             elif self.current_mode == 'bridge' and self.active_line_type in ['deck_line', 'projection_line', 'construction_dots', 'zero']:
+#                 if self.active_line_type not in self.bridge_lines_data:
+#                     self.bridge_lines_data[self.active_line_type] = {'polylines': [], 'artists': []}
+#                 self.bridge_lines_data[self.active_line_type]['polylines'].append(self.current_points.copy())
+#
+#             length = 0.0
+#             for i in range(1, len(self.current_points)):
+#                 dx = self.current_points[i][0] - self.current_points[i-1][0]
+#                 dy = self.current_points[i][1] - self.current_points[i-1][1]
+#                 length += np.sqrt(dx**2 + dy**2)
+#
+#             if self.active_line_type != 'construction_dots':
+#                 end_x, end_y = self.current_points[-1]
+#                 ann = self.ax.annotate(f'{length:.2f}m', xy=(end_x, end_y), xytext=(5, 5),
+#                                     textcoords='offset points',
+#                                     bbox=dict(boxstyle='round,pad=0.3', fc='white', alpha=0.7),
+#                                     arrowprops=dict(arrowstyle='->', connectionstyle='arc3,rad=0'))
+#             else:
+#                 ann = None
+#
+#             self.all_graph_lines.append((self.active_line_type, self.current_points[:], line_artist, ann))
+#             self.current_redo_points = []
+#             self.current_point_labels = []
+#
+#             self.canvas.draw()
+#             self.figure.tight_layout()
+#
+#         self.current_points = []
+#         if self.current_artist is not None:
+#             self.current_artist.remove()
+#             self.current_artist = None
+#         self.message_text.append(f"{self.active_line_type.replace('_', ' ').title()} completed")
+
+# ===========================================================================================================================================================
+    def add_point_label(self, x, y, point_number, line_type):
+        """Add a small label above the clicked point on the graph - ONLY for construction dots"""
+        # Only create labels for construction dots
+        if line_type != 'construction_dots':
+            return None
+        
+        # Create a small label (like P1, P2, etc.)
+        label = f'P{point_number}'
+        
+        # For construction dots, place at the TOP of the graph area
+        label_x = x
+        label_y = 1.05  # 5% above the top of the graph area
+        
+        # Make construction dots labels clickable with distinctive appearance
+        text_obj = self.ax.text(
+            label_x, label_y, label, 
+            transform=self.ax.get_xaxis_transform(),  # x in data coords, y in axes coords
+            fontsize=10, 
+            color='red',
+            fontweight='bold',
+            ha='center', 
+            va='center',
+            bbox=dict(
+                boxstyle='round,pad=0.5', 
+                facecolor='yellow', 
+                alpha=0.9,
+                edgecolor='red',
+                linewidth=2
+            ),
+            picker=True  # Make it clickable - THIS IS IMPORTANT!
+        )
+        
+        # Store point data for click handling
+        text_obj.point_data = {
+            'type': 'construction_dot',
+            'point_number': point_number,
+            'x': x,
+            'y': y,
+            'line_type': line_type
+        }
+        
+        return text_obj
+    
+# ===========================================================================================================================================================
+
+    def on_draw_click(self, event):
+        if event.inaxes != self.ax or self.active_line_type is None:
+            return
+        
+        x, y = event.xdata, event.ydata
+        if x is None or y is None:
+            return
+
+        # ================================================================
+        # HUMAN ERROR CORRECTION: Snap chainage (x) to nearest 10 m
+        # Only for: surface, construction, road_surface
+        # Example: 19.3  20, 11.7  10, 14.9  10, 15.1  20
+        # ================================================================
+        snapped_x = x
+        if self.active_line_type in ['surface', 'construction', 'road_surface']:
+            snap_interval = 10.0
+            snapped_x = round(x / snap_interval) * snap_interval
+            
+            # Optional feedback (you can comment out or remove if not wanted)
+            if abs(x - snapped_x) > 0.01:
+                self.message_text.append(
+                    f"Chainage corrected: {x:.2f}  {snapped_x:.0f} m "
+                    "(snapped to nearest 10 m)"
+                )
+        
+        # Use the snapped value from now on
+        x = snapped_x
+
+        # Get current time for double-click detection
+        current_time = time.time()
+        time_diff = current_time - self.last_click_time
+
+        # Handle double-click to finish line
+        if time_diff < self.double_click_threshold and len(self.current_points) > 1:
+            self.finish_current_polyline()
+            self.last_click_time = 0
+            return
+
+       # ======================================================================
+        # Construction dots mode  special handling (no line, just points)
+       # ======================================================================
+        if self.active_line_type == 'construction_dots':
+            if len(self.current_points) == 0:
+                self.current_points.append((x, y))
+                label = self.add_point_label(x, y, len(self.current_points), self.active_line_type)
+                if label:
+                    self.current_point_labels.append(label)
+
+                color = self.line_types[self.active_line_type]['color']
+                self.current_artist, = self.ax.plot(
+                    [x], [y], color=color, marker='o', markersize=8, linestyle=''
+                )
+            else:
+                self.current_points.append((x, y))
+                label = self.add_point_label(x, y, len(self.current_points), self.active_line_type)
+                if label:
+                    self.current_point_labels.append(label)
+
+                color = self.line_types[self.active_line_type]['color']
+                new_artist, = self.ax.plot(
+                    [x], [y], color=color, marker='o', markersize=8, linestyle=''
+                )
+
+                if not hasattr(self, 'construction_dot_artists'):
+                    self.construction_dot_artists = []
+                self.construction_dot_artists.append(new_artist)
+
+            self.last_click_time = current_time
+            self.canvas.draw_idle()
+            return
+
+       # ======================================================================
+        # Normal polyline drawing (surface, construction, road_surface, etc.)
+       # ======================================================================
+        if len(self.current_points) == 0:
+            if self.active_line_type == 'road_surface' and self.elevation_angle_active:
+                signed_angle = self.elevation_angle_value if self.elevation_angle_direction == 'upward' else -self.elevation_angle_value
+                self.current_points.append((x, y, signed_angle))
+                self.elevation_angle_start_point = (x, y)
+                self.elevation_angle_start_chainage = self.get_chainage_str_from_x(x)
+            else:
+                self.current_points.append((x, y))
+        else:
+            if self.active_line_type == 'road_surface' and self.elevation_angle_active:
+                prev_point = self.current_points[-1]
+                x_prev = prev_point[0]
+                y_prev = prev_point[1]
+                y_constrained = self.calculate_elevation_constrained_y(x, x_prev, y_prev)
+                if y_constrained is not None:
+                    y = y_constrained
+                    signed_angle = self.elevation_angle_value if self.elevation_angle_direction == 'upward' else -self.elevation_angle_value
+                    self.current_points.append((x, y, signed_angle))
+                    
+                    # Update elevation angle label position
+                    if self.elevation_angle_label is not None:
+                        self.elevation_angle_label.set_position((x, y + 0.5))
+                    
+                    direction_text = "up" if self.elevation_angle_direction == 'upward' else "down"
+                    self.message_text.append(f"Point placed at elevation {y:.2f} (constrained by {self.elevation_angle_value}° {direction_text})")
+                else:
+                    # No constraint applied  store normal point
+                    self.current_points.append((x, y))
+            else:
+                # No elevation angle  store normal point
+                self.current_points.append((x, y))
+
+        # Update the live preview line / markers
+        color = self.line_types[self.active_line_type]['color']
+        xs = [p[0] for p in self.current_points]
+        ys = [p[1] for p in self.current_points]
+
+        if self.current_artist is None:
+            self.current_artist, = self.ax.plot(
+                xs, ys, color=color, linewidth=2, marker='o', markersize=5
+            )
+        else:
+            self.current_artist.set_data(xs, ys)
+            self.current_artist.set_color(color)
+
+        # Special: curve label for surface line
+        if self.active_line_type == 'surface' and self.curve_active:
+            latest_x = self.current_points[-1][0]
+            self.add_curve_label_at_x(latest_x)
+        
+        # Special: update elevation angle label position
+        if self.active_line_type == 'road_surface' and self.elevation_angle_active and len(self.current_points) > 1:
+            latest_x = self.current_points[-1][0]
+            latest_y = self.current_points[-1][1]
+            if self.elevation_angle_label is not None:
+                self.elevation_angle_label.set_position((latest_x, latest_y + 1.0))
+
+        self.last_click_time = current_time
+        self.canvas.draw_idle()
+        
+# ===========================================================================================================================================================
+
+    def reset_zero_drawing(self):
+        for actor in self.temp_zero_actors:
+            self.renderer.RemoveActor(actor)
+            if actor in self.measurement_actors:
+                self.measurement_actors.remove(actor)
+        self.temp_zero_actors = []
+        self.zero_points = []
+
+        # Reset state
+        self.zero_line_set = False
+        self.plotting_active = True
+
+        # Restore interactor events if needed
+        if hasattr(self, 'restore_interactor_events'):
+            self.restore_interactor_events()
+        
+        # Render the scene
+        self.vtk_widget.GetRenderWindow().Render()
+        
+        # Reset scale to default
+        self.scale_ax.set_xticks(np.arange(0, self.total_distance + 1, 5))
+        self.scale_ax.set_xticklabels([f"{x:.0f}" for x in np.arange(0, self.total_distance + 1, 5)])
+        self.scale_canvas.draw()
+        
+# =================================================================================================================
+# Define function for the connect the points which is already drawn on point cloud data:
+    def connect_signals(self):
+        # Connect Start Overlay buttons
+
+        # Measurement button connections
+        self.start_button.clicked.connect(self.start_measurement)
+        self.save_layer_button.clicked.connect(self.Save_layers_measurements)
+         
+        self.vertical_line_action.triggered.connect(lambda: self.set_measurement_type('vertical_line'))
+        self.horizontal_line_action.triggered.connect(lambda: self.set_measurement_type('horizontal_line'))
+        self.measurement_line_action.triggered.connect(lambda: self.set_measurement_type('measurement_line'))
+        self.polygon_button.clicked.connect(lambda: self.set_measurement_type('polygon'))
+        self.round_pillar_polygon_button.clicked.connect(lambda: self.set_measurement_type('round_pillar_polygon'))
+        self.baseline_button.clicked.connect(self.baseline)
+        self.inclination_button.clicked.connect(self.calculate_inclination_angle)
+        self.pillar_dimension.clicked.connect(self.process_pillar_dimension)
+        self.complete_polygon_button.clicked.connect(self.complete_polygon)
+        if hasattr(self, 'tunnel_mark_points_btn'):
+            self.tunnel_mark_points_btn.clicked.connect(self.toggle_tunnel_polygon)
+        if hasattr(self, 'tunnel_cut_btn'):
+            self.tunnel_cut_btn.clicked.connect(self.extract_and_show_tunnel_cut)
+        if hasattr(self, 'tunnel_view_hide_btn'):
+            self.tunnel_view_hide_btn.clicked.connect(self.toggle_tunnel_view_hide)
+        if hasattr(self, 'tunnel_start_end_btn'):
+            self.tunnel_start_end_btn.clicked.connect(self.open_tunnel_config_dialog)
+        if hasattr(self, 'tunnel_view_hide_road_btn'):
+            self.tunnel_view_hide_road_btn.clicked.connect(self.toggle_road_view_hide)
+        self.complete_curve_button.clicked.connect(self.complete_curve)
+        self.presized_button.clicked.connect(self.handle_presized_button)
+        self.cut_hill_button.clicked.connect(self.process_cut_hill_volume)
+        if hasattr(self, 'excavate_button'):
+            self.excavate_button.clicked.connect(self.extract_and_show_road_digging_cut)
+
+        self.Ohe_angle_button.clicked.connect(lambda: self.set_measurement_type('ohe_pole_angle_with_rail'))
+        self.defect_angle_button.clicked.connect(lambda: self.set_measurement_type('defect_angle'))
+        self.all_angle_button.clicked.connect(lambda: self.set_measurement_type('all_angles'))
+        # distance between catenary wire to rail level
+        self.elivation_btn_catenary_raillevel_button.clicked.connect(lambda: self.set_measurement_type('distance_between_catenary_to_raillevel'))
+        # distance between contact wire to rail level
+        self.elivation_btn_contact_raillevel_button.clicked.connect(lambda: self.set_measurement_type('distance_between_contact_to_raillevel'))
+        self.round_pillar_polygon_button.clicked.connect(lambda: self.set_measurement_type('round_pillar_polygon'))
+        self.vertical_line_action.triggered.connect(lambda: self.set_measurement_type('vertical_line'))
+        self.horizontal_line_action.triggered.connect(lambda: self.set_measurement_type('horizontal_line'))
+        self.measurement_line_action.triggered.connect(lambda: self.set_measurement_type('measurement_line'))
+        self.contact_action.triggered.connect(lambda: self.set_measurement_type('contact_wire_points'))
+        self.catenary_action.triggered.connect(lambda: self.set_measurement_type('distance_between_catenary_to_contact'))
+
+        self.crop_button.clicked.connect(self.crop_selected_area)
+        self.save_crop_button.clicked.connect(self.save_cropped_data)
+
+        self.height_check.stateChanged.connect(self.handle_height_checkbox)
+        self.depth_check.stateChanged.connect(self.handle_depth_checkbox)
+        self.volume_check.stateChanged.connect(self.handle_volume_checkbox)
+
+        self.measurement_check.stateChanged.connect(self.toggle_measurement_mode)
+        self.filling_check.stateChanged.connect(self.toggle_filling_mode)
+        self.cutting_check.stateChanged.connect(self.toggle_cutting_mode)
+        self.extraction_check.stateChanged.connect(self.toggle_extraction_mode)
+        self.railway_measurement_check.toggled.connect(self.toggle_railway_measurement_mode)
+        self.save_button.clicked.connect(self.save_current_design_layer)
+
+        # Connect UI signals
+        self.reset_action_button.clicked.connect(self.reset_action)
+        self.reset_all_button.clicked.connect(self.reset_all)
+        self.preview_button.clicked.connect(self.on_curve_button_clicked)
+        self.elivation_angle_button.clicked.connect(self.on_elivation_angle_button_clicked)
+        self.threed_map_button.clicked.connect(self.map_baselines_to_3d_planes)
+
+        # MeasurementNewDialog.
+        
+        # Top section button clicks handling
+ 
+        self.design_button.clicked.connect(self.handle_design_button_click)
+        self.construction_button.clicked.connect(self.handle_construction_button_click)
+        # self.measurement_button.clicked.connect(self.handle_measurement_button_click)
+        self.layers_button.clicked.connect(self.show_merger_config_dialog)
+        # self.load_button.clicked.connect(self.load_point_cloud)
+        self.feedback_button.clicked.connect(self.show_feedback_dialog)
+        self.buy_files_button.clicked.connect(self.show_buy_files_dialog)
+        # ===== VEDANT CHANGE assets_button_connect START | 06-10-2026 =====
+        # Connect assets button in top toolbar
+        if hasattr(self, 'assets_button') and self.assets_button is not None:
+            self.assets_button.clicked.connect(self.open_assets_library)
+        # ===== VEDANT CHANGE assets_button_connect END | 06-10-2026 =====
+        self.simulation_setting_btn.clicked.connect(self.open_simulation_setting_dialog)
+        self.show_buddy_button.clicked.connect(self.show_buddy_dialog)
+        self.make_buddy_button.clicked.connect(self.make_buddy_dialog)
+        self.share_data_button.clicked.connect(self.open_share_with_buddies_dialog)
+
+        # new button clicks handling in topsection dropdown
+        self.new_worksheet_button.clicked.connect(self.open_new_worksheet_dialog)
+        self.new_design_button.clicked.connect(self.open_create_new_design_layer_dialog)
+        self.new_construction_button.clicked.connect(self.open_construction_new_dialog)
+
+        # existing button clicks handling in topsection dropdown
+        self.existing_worksheet_button.clicked.connect(self.open_existing_worksheet)
+        self.add_worksheet_btn.clicked.connect(self.open_existing_worksheet)
+        
+        # Connect checkbox signals
+        self.zero_line.stateChanged.connect(lambda state: self.on_checkbox_changed(state, 'zero'))
+        self.surface_baseline.stateChanged.connect(lambda state: self.on_checkbox_changed(state, 'surface'))
+        self.construction_line.stateChanged.connect(lambda state: self.on_checkbox_changed(state, 'construction'))
+        self.road_surface_line.stateChanged.connect(lambda state: self.on_checkbox_changed(state, 'road_surface'))
+        self.bridge_zero_line.stateChanged.connect(lambda state: self.on_checkbox_changed(state, 'zero'))
+        self.projection_line.stateChanged.connect(lambda state: self.on_checkbox_changed(state, 'projection_line'))
+        self.construction_dots_line.stateChanged.connect(lambda state: self.on_checkbox_changed(state, 'construction_dots'))
+        # self.material_line.stateChanged.connect(lambda state: self.on_checkbox_changed(state, 'material'))
+        self.deck_line.stateChanged.connect(lambda state: self.on_checkbox_changed(state, 'deck_line'))
+        
+        # Connect pencil button signals
+        self.zero_pencil.clicked.connect(self.edit_zero_line)
+        self.bridge_zero_pencil.clicked.connect(self.edit_zero_line)
+        self.construction_dots_pencil.clicked.connect(self.edit_construction_dots_line)
+        self.deck_pencil.clicked.connect(self.edit_deck_line)
+        self.add_material_line_button.clicked.connect(self.open_material_line_dialog)
+        # ===== VEDANT CHANGE road_embankment START | 21-09-2026 =====
+        # ===== VEDANT CHANGE re_enable_embankment START | 23-09-2026 =====
+        # Connect subgrade button to open subgrade dialog
+        if hasattr(self, 'subgrade_button'):
+            self.subgrade_button.clicked.connect(self.open_subgrade_dialog)
+        # ===== VEDANT CHANGE re_enable_embankment END | 23-09-2026 =====
+        # ===== VEDANT CHANGE road_embankment END | 21-09-2026 =====
+        # self.material_pencil.clicked.connect(self.edit_material_line)
+        self.surface_pencil.clicked.connect(lambda: self.start_editing_line('surface'))
+        self.construction_pencil.clicked.connect(lambda: self.start_editing_line('construction'))
+        self.road_pencil.clicked.connect(lambda: self.start_editing_line('road_surface'))
+        
+        # Connect slider and scrollbar signals
+        self.volume_slider.valueChanged.connect(self.volume_changed)
+        
+        # Connect graph hover event
+        self.cid_hover = self.canvas.mpl_connect('motion_notify_event', self.on_hover)
+        
+        # Connect undo/redo buttons
+        self.undo_button.clicked.connect(self.undo_graph)
+
+        # Simulation panel button
+        if hasattr(self, 'play_simulation_btn'):
+            self.play_simulation_btn.clicked.connect(self.start_auto_simulation)
+        self.redo_button.clicked.connect(self.redo_graph)
+
+        if hasattr(self, 'logout_action'):
+            self.logout_action.triggered.disconnect() # Disconnect potential previous connection (e.g. self.close)
+            self.logout_action.triggered.connect(self.logout_user)
+            
+        # self.user_name_label.setText(f"ðŸ‘¤ {self.current_user_full_name}") # Removed as label is gone
+
+        self.menu_button.clicked.connect(self.toggle_menu_panel)
+        self.upload_design_btn.clicked.connect(self.handle_upload_design)
+        
+        
+   
+        # Connect the Start/Stop button in the zoom toolbar to material drawing
+        self.start_stop_button.toggled.connect(self.on_material_drawing_toggle)
+
+        # # Connect graph click for drawing new points (construction, material, etc.)
+        if hasattr(self, 'canvas') and self.canvas:
+            self.graph_click_id = self.canvas.mpl_connect('button_press_event', self.on_graph_click)
+            # print("Graph click event connected")  # Debug - remove later
+
+        # Add both left and right click events
+        self.vtk_widget.GetRenderWindow().GetInteractor().AddObserver(
+            "LeftButtonPressEvent", self.on_click)
+        # Add key press event (Space bar for freeze/unfreeze, Escape for plotting toggle)
+        self.vtk_widget.GetRenderWindow().GetInteractor().AddObserver(
+            "KeyPressEvent", self.on_key_press)
+
+# ===========================================================================================================================================================
+    def logout_user(self):
+        """Handle user logout - shows confirmation and returns to login page"""
+        from PyQt5.QtWidgets import QMessageBox
+        
+        # Show confirmation dialog
+        reply = QMessageBox.question(
+            self,
+            "Confirm Logout",
+            f"Are you sure you want to logout, {self.current_user_full_name}?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
+        )
+        
+        if reply == QMessageBox.Yes:
+            # Close current window
+            self.close()
+            
+            # Import and show login dialog
+            from login import LoginDialog
+            from welcome_page import WelcomePage
+            from PyQt5.QtWidgets import QDialog
+            
+            login_dlg = LoginDialog()
+            if login_dlg.exec_() == LoginDialog.Accepted:
+                # Get new user data
+                username = login_dlg.logged_in_username
+                user_id = login_dlg.logged_in_user_id
+                
+                # Get user full name from user config file
+                user_full_name = username
+                try:
+                    user_config_path = os.path.join(r"C:\3D_Tool\user", user_id, "user_config.txt")
+                    if os.path.exists(user_config_path):
+                        with open(user_config_path, 'r', encoding='utf-8') as f:
+                            user_config = json.load(f)
+                            user_full_name = user_config.get("full_name", username)
+                except Exception:
+                    pass
+                
+                # Show Welcome Page after successful login
+                welcome_page = WelcomePage(user_full_name=user_full_name)
+                if welcome_page.exec_() != QDialog.Accepted:
+                    # User closed welcome page without clicking Start Now
+                    QApplication.quit()
+                    return
+                
+                # Create new PointCloudViewer window with new user - in fullscreen
+                new_window = PointCloudViewer(username=username, user_id=user_id, user_full_name=user_full_name)
+                #new_window.showFullScreen()
+                new_window.showMaximized()
+            else:
+                # User cancelled login - exit application
+                QApplication.quit()
+
+# ===========================================================================================================================================================
+    def on_slider_changed(self, value):
+        """Handle slider change with graph scrolling"""
+        # Call the original volume_changed logic
+        print(f"Volume slider changed to: {value}%")
+        if self.zero_line_set:
+            self.update_scale_marker()
+        
+        # Scroll the graph
+        self.scroll_graph_with_slider(value)
+        
+        # Also update the main graph marker if zero line is set
+        if self.zero_line_set:
+            self.update_main_graph_marker(value)
+
+# ============================================================================================================================
+# RESET ACTION (Modified)
+    def reset_action(self):
+        """Reset the action section, measurement points, and output"""
+        # Clear measurement points and actors
+        self.measurement_points = []
+        self.line_angle = None
+
+        # Clear measurement line points if they exist
+        if hasattr(self, 'measurement_line_points'):
+            del self.measurement_line_points
+
+        # Remove all measurement actors except digging points (blue spheres)
+        # Remove only measurement actors (not baseline actors)
+        actors_to_remove = []
+        for actor in self.measurement_actors:
+            # Skip actors that are in baseline_actors
+            if actor not in self.baseline_actors:
+                actors_to_remove.append(actor)
+
+        # Remove the actors
+        for actor in actors_to_remove:
+            self.renderer.RemoveActor(actor)
+            if actor in self.measurement_actors:
+                self.measurement_actors.remove(actor)
+
+        # Also remove baseline actors if they exist
+        if hasattr(self, 'baseline_actors'):
+            for actor in self.baseline_actors:
+                self.renderer.RemoveActor(actor)
+                if actor in self.measurement_actors:
+                    self.measurement_actors.remove(actor)
+            self.baseline_actors = []  # Clear the baseline actors list
+
+        # Reset measurement widget
+        if hasattr(self, 'measurement_widget'):
+            self.measurement_widget.clear()
+
+        # Hide surface controls
+        self.hide_surface_controls()
+
+        if self.filling_check.isChecked():
+            self.depth_check.setChecked(False)
+            self.height_check.setChecked(False)
+            self.volume_check.setChecked(False)
+            self.depth_input.clear()
+            self.height_input.clear()
+
+        self.presized_button.setVisible(False)
+
+        self.complete_polygon_button.setVisible(False)
+        self.complete_polygon_button.setStyleSheet("")  # Reset to default style
+        if hasattr(self, 'tunnel_mark_points_btn'):
+            self.tunnel_mark_points_btn.setText("Mark Points")
+            self.tunnel_mark_points_btn.setStyleSheet("")
+
+        # Clear the output list
+        if hasattr(self, 'output_list'):
+            self.output_list.clear()
+
+        if hasattr(self, 'depth_input'):
+            self.depth_input.clear()
+            self.depth_input.setVisible(False)
+
+        # Reset digging point inputs and clear dropdowns
+        if hasattr(self, 'digging_point_input'):
+            # Clear all digging points data
+            self.digging_point_input.digging_points = []
+            self.digging_point_input.digging_point_combo.clear()
+            self.digging_point_input.polygon_point_combo.clear()
+            self.digging_point_input.setVisible(False)
+            
+            # Clear digging points info if it exists
+            if hasattr(self, 'digging_points_info'):
+                del self.digging_points_info
+
+        # Clear connection dropdowns and hide the group
+        if hasattr(self, 'connection_group'):
+            self.from_digging_combo.clear()
+            self.to_digging_combo.clear()
+            self.connection_group.setVisible(False)
+
+        # Clear Polygon-Digging Connect section
+        if hasattr(self, 'polygon_digging_group'):
+            self.polygon_point_combo.clear()
+            self.digging_point_combo.clear()
+            self.polygon_digging_group.setVisible(False)
+
+        # Clear surface visuals
+        self.clear_surface_visuals()
+
+            # Reset surface selection if it exists
+        if hasattr(self, 'surface_selection_group'):
+            self.surface_selection_group.setVisible(False)
+
+        # Clear the surface selection dropdown
+        if hasattr(self, 'surface_combo'):
+            self.surface_combo.clear()
+            #self.surface_selection_group.setVisible(False)
+
+        # Uncheck all checkboxes
+        if hasattr(self, 'length_check'):
+            self.depth_check.setChecked(False)
+            self.volume_check.setChecked(False)
+
+        # Reset view and plotting states
+        self.freeze_view = False
+        self.plotting_active = True
+
+        # Ensure interactor style is restored
+        if hasattr(self, 'vtk_widget'):
+            interactor = self.vtk_widget.GetRenderWindow().GetInteractor()
+            style = vtkInteractorStyleTrackballCamera()
+            interactor.SetInteractorStyle(style)
+
+        # Clear cropped data
+        if hasattr(self, 'cropped_cloud'):
+            self.cropped_cloud = None
+    
+        # Disable save crop button
+        if hasattr(self, 'save_crop_button'):
+            self.save_crop_button.setEnabled(False)
+
+        if hasattr(self, 'presized_line_actor'):
+            self.renderer.RemoveActor(self.presized_line_actor)
+            if self.presized_line_actor in self.measurement_actors:
+                self.measurement_actors.remove(self.presized_line_actor)
+        if hasattr(self, 'point_c_actor'):
+            self.renderer.RemoveActor(self.point_c_actor)
+            if self.point_c_actor in self.measurement_actors:
+                self.measurement_actors.remove(self.point_c_actor)
+
+        # Close crop window if open
+        if hasattr(self, 'crop_window'):
+            try:
+                self.crop_window.close()
+            except:
+                pass
+
+        self.current_measurement = None
+        if hasattr(self, 'vtk_widget'):
+            self.vtk_widget.GetRenderWindow().Render()
+
+        # for polygon and its volume 
+        self.polygon_points = [] 
+        self.polygon_actors = []
+        self.polygon_area_meters = 0.0
+        self.polygon_perimeter_meters = 0.0
+        self.polygon_volume_meters = 0.0
+        self.polygon_outer_surface_meters = 0.0
+        
+        # Reset saving the line actor, points actor
+        self.vertical_points = []
+        self.vertical_height_meters = 0.0  
+        self.main_line_actor = None
+        self.point_a_actor = None
+        self.point_b_actor = None
+        self.presized_vertical_points = [] 
+        self.presized_height_meters = 0.0
+        self.presized_line_actor = None
+        self.point_c_actor = None
+
+        # reset actors of horizontal line measurement
+        self.horizontal_points = [] 
+        self.horizontal_length_meters = 0.0
+        self.distance_label_actor = None
+        self.horizontal_line_actor = None
+        self.point_p_actor = None
+        self.point_q_actor = None
+        self.horizontal_distance_label_actor = None
+        self.presized_horizontal_points = []
+        self.presized_horizontal_length_meters = 0.0
+        self.presized_horizontal_line_actor = None
+        self.point_r_actor = None
+
+        # for round pillar polygon and its volume
+        self.round_pillar_surface_area_meters = 0.0 
+        self.round_pillar_perimeter_meters = 0.0
+        self.round_pillar_outer_surface_meters = 0.0
+        self.round_pillar_volume_meters = 0.0
+        self.round_pillar_points = []
+        self.round_pillar_actors = []
+        self.presized_volume = 0.0                    # store presized volume meters
+        self.presized_outer_surface = 0.0             # store presized outer surface meters
+
+        # for pillars total volume
+        self.total_pillar_volume_meters = 0.0
+        self.total_pillar_outer_surface_meters = 0.0
+        self.ohe_pole_angle_points = []
+        self.left_point = None
+        self.right_point = None
+        self.ohe_pole_angle_with_rail = 0.0
+        self.ohe_pole_height_meters = 0.0
+
+        self.all_angles_points = []
+        self.stored_all_angles = 0.0
+
+        self.last_curve_points = []
+        self.last_catenary_contact_curve_points = []
+        self.last_curve_contact_rail_points = []
+        self.last_sampled_points = []
+        self.last_interior_start = 0.0
+        self.last_exterior_start = 0.0
+        self.last_interior_end = 0.0
+        self.last_exterior_end = 0.0
+        self.last_baseline_len = 0.0
+        self.last_angle_labels = []
+
+        self.defect_angle_points = []
+        self.defect_angle = 0.0
+
+        self.all_defect_angle_measurements = []
+        self.all_presized_vertical_lines = []
+        self.all_presized_horizontal_lines = []
+
+        # ------------Visualization App - reset_actions -------------------
+        """Reset the current active line type's drawings from the graph"""
+        if self.active_line_type:
+            # Store the active line type for the message
+            active_type_name = self.active_line_type
+            
+            # Clear current drawing session for the active line type
+            self.current_points = []
+            if self.current_artist is not None:
+                try:
+                    self.current_artist.remove()
+                except:
+                    pass
+                self.current_artist = None
+            self.current_redo_points = []
+            
+            # Clear current point labels for the active line type
+            for label in self.current_point_labels:
+                try:
+                    if label in self.ax.texts:
+                        label.remove()
+                except:
+                    pass
+            self.current_point_labels = []
+            
+            # If we have any finished polylines for this active line type, remove them
+            if active_type_name in self.line_types:
+                # Remove all artists for this line type
+                for artist in self.line_types[active_type_name]['artists']:
+                    try:
+                        if artist in self.ax.lines or artist in self.ax.collections:
+                            artist.remove()
+                    except:
+                        pass
+                # Clear the lists
+                self.line_types[active_type_name]['artists'] = []
+                self.line_types[active_type_name]['polylines'] = []
+                
+                # Also remove from all_graph_lines
+                new_all_graph_lines = []
+                for item in self.all_graph_lines:
+                    lt, points, artist, ann = item
+                    if lt != active_type_name:
+                        new_all_graph_lines.append(item)
+                    else:
+                        # Remove the annotation if it exists
+                        if ann:
+                            try:
+                                ann.remove()
+                            except:
+                                pass
+                self.all_graph_lines = new_all_graph_lines
+            
+            # Also remove any point labels for this line type
+            if active_type_name == 'construction_dots':
+                # For construction dots, remove the P1, P2 labels
+                texts_to_remove = []
+                for text in self.ax.texts:
+                    if hasattr(text, 'point_data') and text.point_data.get('line_type') == 'construction_dots':
+                        texts_to_remove.append(text)
+                
+                for text in texts_to_remove:
+                    try:
+                        text.remove()
+                    except:
+                        pass
+            
+            # Redraw canvas
+            self.canvas.draw()
+            self.figure.tight_layout()
+
+            self.clear_baseline_planes()
+            self.clear_reference_lines()          # Clear previous 2D lines
+            self.clear_reference_actors()         # Clear previous 3D actors
+            
+            # Reset the checkbox for this line type
+            if active_type_name == 'construction':
+                self.construction_line.setChecked(False)
+            elif active_type_name == 'surface':
+                self.surface_baseline.setChecked(False)
+            elif active_type_name == 'road_surface':
+                self.road_surface_line.setChecked(False)
+            elif active_type_name == 'construction_dots':
+                self.construction_dots_line.setChecked(False)
+            elif active_type_name == 'deck_line':
+                self.deck_line.setChecked(False)
+            elif active_type_name == 'projection_line':
+                self.projection_line.setChecked(False)
+            elif active_type_name == 'zero':
+                self.zero_line.setChecked(False)
+            
+            # Format the message
+            display_name = active_type_name.replace('_', ' ').title()
+            self.message_text.append(f"Reset {display_name} drawings")
+            
+            # Reset active line type AFTER using it
+            self.active_line_type = None
+            
+            # Disconnect drawing events if connected
+            if self.cid_click is not None:
+                self.canvas.mpl_disconnect(self.cid_click)
+                self.cid_click = None
+            if self.cid_key is not None:
+                self.canvas.mpl_disconnect(self.cid_key)
+                self.cid_key = None
+        else:
+            self.message_text.append("No active line type to reset. Please select a line type first.")
+
+        # Clear all curve labels
+        if hasattr(self, 'curve_labels'):
+            for label in self.curve_labels:
+                try:
+                    label.remove()
+                except:
+                    pass
+            self.curve_labels = []
+
+        if self.curve_pick_id:
+            self.canvas.mpl_disconnect(self.curve_pick_id)
+            self.curve_pick_id = None
+
+        self.curve_active = False
+        self.current_curve_text = ""
+        self.curve_start_x = None
+
+        # Reset button
+        self.preview_button.setText("Curve")
+        self.preview_button.setStyleSheet("""
+            QPushButton { background-color: #808080; color: white; padding: 12px; border-radius: 6px;
+                          font-size: 15px; font-weight: bold; }
+            QPushButton:hover { background-color: #6E6E6E; }
+        """)
+
+        # ================================================================
+        # Reset elevation angle state
+        # ================================================================
+        self.elevation_angle_active = False
+        self.elevation_angle_value = 0.0
+        self.elevation_angle_direction = 'upward'
+        self.elevation_angle_start_point = None
+        self.elevation_angle_start_chainage = None
+        self.approach_road_wall_width = 0.0
+        self.elevation_angle_segments = []
+        
+        # Remove elevation angle label if exists
+        if hasattr(self, 'elevation_angle_label') and self.elevation_angle_label is not None:
+            try:
+                self.elevation_angle_label.remove()
+            except:
+                pass
+            self.elevation_angle_label = None
+        
+        # Reset elevation angle button
+        if hasattr(self, 'elivation_angle_button'):
+            self.elivation_angle_button.setText("Elevation Angle")
+            self.elivation_angle_button.setStyleSheet("""
+                QPushButton {
+                    background-color: #808080;
+                    color: white;
+                    border: none;
+                    padding: 0px;
+                    border-radius: 5px;
+                    font-size: 14px;
+                    font-weight: bold;
+                }
+                QPushButton:hover { background-color: #6E6E6E; }
+                QPushButton:pressed { background-color: #5A5A5A; }
+            """)
+            
+# ============================================================================================================================
+# Define the function for the reset all:
+    def reset_all(self):
+        """Reset ALL lines from the graph"""
+        # ===== VEDANT CHANGE plantation_reset START | 18-09-2026 =====
+        # Discard plantation actors and their handles when the scene is reset.
+        self.clear_plantation_actors()
+        # ===== VEDANT CHANGE plantation_reset END | 18-09-2026 =====
+        # First call reset_action to handle any current drawing
+        self.reset_action()
+
+        self.baseline_text_actors.clear()
+
+        # Clear 3D view
+        if hasattr(self, 'renderer') and self.renderer:
+            actors = self.renderer.GetActors()
+            actors.InitTraversal()
+            actor = actors.GetNextItem()
+            while actor:
+                self.renderer.RemoveActor(actor)
+                actor = actors.GetNextItem()
+            self.renderer.ResetCamera()
+
+        if hasattr(self, 'vtk_widget') and self.vtk_widget:
+            self.vtk_widget.GetRenderWindow().Render()
+
+        self.baseline_plane_actors = []
+        self.material_3d_actors = {}
+        self.curve_3d_actors = []
+
+        self.remove_slider_marker()
+        self.clear_2d_layer_panel()
+        self.clear_3d_layer_panel()
+        self.clear_bridge_components()
+        self.clear_deck_actors_and_labels()
+        self.clear_current_design_layer()
+        self.clear_current_material_line()
+        # self.clear_baseline_text_actors()
+
+        # Reset eye states and per-layer actor tracking (full reset scenario)
+        # NOTE: These are NOT reset in clear_2d_layer_panel because that function is
+        # called during multi-layer eye-toggle flows where states must be preserved.
+        self._eye_open_states = {}
+        self._per_layer_actors = {}
+        
+        # Hide and clear frames/sections
+        if hasattr(self, 'three_D_frame'):
+            self.three_D_frame.setVisible(False)
+
+        if hasattr(self, 'two_D_frame'):
+            self.two_D_frame.setVisible(False)
+
+        if hasattr(self, 'merger_frame'):
+            self.merger_frame.setVisible(False)
+
+        # Clear bottom section (assuming it has widgets/artists)
+        if hasattr(self, 'bottom_section'):
+            self.bottom_section.setVisible(False)
+
+        # Clear scale section (chainage ticks, zero line, etc.)
+        if hasattr(self, 'scale_section'):
+            self.scale_section.setVisible(False)
+
+        self.zero_line_set = False
+        if hasattr(self, 'zero_graph_line') and self.zero_graph_line:
+            # self.zero_graph_line.remove()
+            self.zero_graph_line = None
+
+        # # Clear left section panels (checkboxes, containers)
+        # for container in [self.surface_container, self.construction_container, self.road_surface_container,
+        #                   self.zero_container, self.deck_line_container, self.projection_container,
+        #                   self.construction_dots_container, getattr(self, 'bridge_zero_container', None)]:
+        #     if container:
+        #         container.setVisible(False)
+        #         for widget in container.findChildren(QWidget):
+        #             widget.deleteLater()
+
+        # # Clear material widgets and artists
+        # for widget in self.material_line_widgets:
+        #     widget.deleteLater()
+
+        self.material_line_widgets = []
+        self.material_polylines = {}
+        self.material_polylines_artists = {}
+        self.material_fill_patches = {}
+        self.material_segment_labels = {}
+        self.material_configs = []
+
+        # Clear other states
+        # self.line_types = {k: {'polylines': [], 'artists': []} for k in self.line_types}
+        self.baseline_widths = {}
+        self.current_layer_name = None
+        self.current_worksheet_name = None
+        self.current_project_name = None
+        self.current_worksheet_data = {}
+        self.construction_mode_active = False
+        self.material_drawing_active = False
+        self.active_material_index = None
+        self.active_line_type = None
+        self.curve_active = False
+        self.measurement_points = []
+
+        # Hide banner/mode if exists
+        if hasattr(self, 'mode_banner'):
+            self.mode_banner.setVisible(False)
+
+        # Clear any temporary zero line drawing actors
+        if hasattr(self, 'temp_zero_actors'):
+            for actor in self.temp_zero_actors:
+                self.renderer.RemoveActor(actor)
+            self.temp_zero_actors = []
+
+        # Reset slider position
+        if hasattr(self, 'volume_slider'):
+            self.volume_slider.setValue(0)
+
+        # Reset camera to full view
+        if hasattr(self, 'focus_camera_on_full_cloud'):
+            self.focus_camera_on_full_cloud()
+
+        self.slider_marker_actor = None
+
+        if self.checkboxes.isVisible():
+            self.checkboxes.setVisible(False)
+
+        self.current_worksheet_name = None
+
+        self.main_measurement_section.setVisible(False)
+
+        # Now remove ALL lines from all line types
+        for line_type in self.line_types:
+            # Remove all artists for this line type
+            for artist in self.line_types[line_type]['artists']:
+                try:
+                    if artist and hasattr(artist, 'remove'):
+                        artist.remove()
                 except Exception as e:
-                    print(f"Error creating red dot marker: {e}")
+                    print(f"Error removing artist for {line_type}: {e}")
+            
+            # Clear the lists
+            self.line_types[line_type]['artists'] = []
+            self.line_types[line_type]['polylines'] = []
+        
+        # Clear all_graph_lines
+        for lt, points, artist, ann in self.all_graph_lines:
+            try:
+                if artist and hasattr(artist, 'remove'):
+                    artist.remove()
+            except:
+                pass
+            try:
+                if ann and hasattr(ann, 'remove'):
+                    ann.remove()
+            except:
+                pass
+        
+        self.all_graph_lines = []
+        self.redo_stack = []
+        
+        # Clear ALL point labels (not just current ones)
+        for label in self.point_labels:
+            try:
+                if label and label in self.ax.texts:
+                    label.remove()
+            except:
+                pass
+        self.point_labels = []
+        
+        # Clear ALL current point labels
+        for label in self.current_point_labels:
+            try:
+                if label and label in self.ax.texts:
+                    label.remove()
+            except:
+                pass
+        self.current_point_labels = []
+        
+        # Also clear any remaining text objects (including construction dots labels)
+        texts_to_remove = []
+        for text in self.ax.texts:
+            # Keep only the annotation text
+            if text != self.annotation:
+                texts_to_remove.append(text)
+        
+        for text in texts_to_remove:
+            try:
+                text.remove()
+            except:
+                pass
+        
+        # Reset zero line if it exists
+        if self.zero_line_set:
+            if self.zero_graph_line:
+                try:
+                    self.zero_graph_line.remove()
+                except:
+                    pass
+            
+            # Reset zero line variables but keep the line set
+            self.zero_graph_line = None
+            
+            # Redraw the zero line if checkbox is checked
+            if self.zero_line.isChecked():
+                self.zero_graph_line, = self.ax.plot([0, self.total_distance], [0, 0], 
+                                                    color='purple', linewidth=3)
+
+        # ===== ADD THIS SECTION: Hide road/bridge baseline checkboxes and reset button names =====
+        # Reset road baseline
+        self.road_surface_container.setVisible(False)
+        self.surface_container.setVisible(False)
+        self.zero_container.setVisible(False)
+        self.construction_container.setVisible(False)
+        # Hide bottom section on full reset
+        self.bottom_section.setVisible(False)
+        
+        self.deck_line_container.setVisible(False)
+        self.projection_container.setVisible(False)
+        if hasattr(self, 'bridge_zero_container'):
+            self.bridge_zero_container.setVisible(False)
+        if hasattr(self, 'construction_dots_container'):
+            self.construction_dots_container.setVisible(False)
+        
+        # Hide the additional buttons
+        self.preview_button.setVisible(False)
+        self.elivation_angle_button.setVisible(False)
+        self.threed_map_button.setVisible(False)
+        self.save_button.setVisible(False)
+        # ===== END OF ADDED SECTION =====
+        
+        # Reset active line type and drawing state
+        self.active_line_type = None
+        self.current_points = []
+        if self.current_artist is not None:
+            try:
+                self.current_artist.remove()
+            except:
+                pass
+            self.current_artist = None
+        
+        # Disconnect drawing events if connected
+        if self.cid_click is not None:
+            self.canvas.mpl_disconnect(self.cid_click)
+            self.cid_click = None
+        if self.cid_key is not None:
+            self.canvas.mpl_disconnect(self.cid_key)
+            self.cid_key = None
+        
+        # Reset scale section
+        if self.zero_line_set:
+            # Keep zero line set but update display
+            self.update_chainage_ticks()
+            if hasattr(self, 'scale_section'):
+                self.scale_section.setVisible(True)
+        else:
+            # Hide scale section
+            if hasattr(self, 'scale_section'):
+                self.scale_section.setVisible(False)
+
+        self.surface_baseline.setChecked(False)
+        self.construction_line.setChecked(False)
+        if hasattr(self, 'zero_line'):
+            self.zero_line.setChecked(False)
+        if hasattr(self, 'road_surface_line'):
+            self.road_surface_line.setChecked(False)
+        if hasattr(self, 'construction_dots_line'):
+            self.construction_dots_line.setChecked(False)
+        if hasattr(self, 'deck_line'):
+            self.deck_line.setChecked(False)
+        if hasattr(self, 'projection_line'):
+            self.projection_line.setChecked(False)
+        
+        # Redraw canvas
+        self.canvas.draw()
+        self.figure.tight_layout()
+
+        # Also reset 3D measurements if needed
+        self.message_text.append("All graph lines have been reset")
+        
+        # Reset curve-related attributes
+        if hasattr(self, 'curve_annotation'):
+            try:
+                if self.curve_annotation and self.curve_annotation in self.ax.texts:
+                    self.curve_annotation.remove()
+            except:
+                pass
+            self.curve_annotation = None
+        
+        if hasattr(self, 'curve_arrow_annotation'):
+            try:
+                if self.curve_arrow_annotation and self.curve_arrow_annotation in self.ax.patches:
+                    self.curve_arrow_annotation.remove()
+            except:
+                pass
+            self.curve_arrow_annotation = None
+        
+        if hasattr(self, 'curve_pick_id') and self.curve_pick_id:
+            try:
+                self.canvas.mpl_disconnect(self.curve_pick_id)
+            except:
+                pass
+            self.curve_pick_id = None
+        
+        if hasattr(self, 'curve_annotation_x_pos'):
+            self.curve_annotation_x_pos = None
+        
+        if hasattr(self, 'current_curve_config'):
+            self.current_curve_config = {'outer_curve': False, 'inner_curve': False, 'angle': 0.0}
+        
+        if hasattr(self, 'preview_button'):
+            self.preview_button.setText("Curve")
+            self.preview_button.setStyleSheet("""
+                QPushButton {
+                    background-color: #808080;
+                    color: white;
+                    border: none;
+                    padding: 10px;
+                    border-radius: 5px;
+                    font-size: 14px;
+                    font-weight: bold;
+                }
+                QPushButton:hover { background-color: #6E6E6E; }
+                QPushButton:pressed { background-color: #5A5A5A; }
+            """)
+
+        # Render the VTK window
+        if hasattr(self, 'vtk_widget'):
+            self.vtk_widget.GetRenderWindow().Render()
+
+        # Clear all curve labels
+        if hasattr(self, 'curve_labels'):
+            for label in self.curve_labels:
+                try:
+                    label.remove()
+                except:
+                    pass
+            self.curve_labels = []
+
+        if self.curve_pick_id:
+            self.canvas.mpl_disconnect(self.curve_pick_id)
+            self.curve_pick_id = None
+
+        self.curve_active = False
+        self.current_curve_text = ""
+        self.curve_start_x = None
+
+        # Clear 3D curve actors
+        for actor in self.curve_3d_actors:
+            self.renderer.RemoveActor(actor)
+        self.curve_3d_actors.clear()
+        self.curve_start_point_3d = None
+
+        # Re-render the vtk window
+        self.vtk_widget.GetRenderWindow().Render()
+
+        # Also clear any stored lists
+        if hasattr(self, 'reference_actors'):
+            self.reference_actors = []
+
+        if hasattr(self, 'herarchy_section'):
+            self.herarchy_section.setVisible(False)
+            self.clear_hierarchy_section_completely()
+
+        self.right_section.setMinimumHeight(900)
+
+        self.clear_merger_markers()
+        self.merger_markers = []
+
+        if self.message_section.isVisible():
+            self.message_text.clear()
+            self.message_section.setVisible(False)
+            self.message_button.setText("Message")
+        else:
+            self.message_button.setText("Message")
+
+        #------------------ Measurement_reset_all -------------------------------
+        
+        self.loaded_file_name = None
+        self.loaded_file_path = None
+
+        actors_to_remove = []
+        for actor in self.measurement_actors:
+            actors_to_remove.append(actor)
+        for actor in actors_to_remove:
+            self.renderer.RemoveActor(actor)
+            if actor in self.measurement_actors:
+                self.measurement_actors.remove(actor)
+        # Reset point cloud
+        if self.point_cloud_actor:
+            self.renderer.RemoveActor(self.point_cloud_actor)
+            self.point_cloud_actor = None
+            self.point_cloud = None
+
+        self.railway_menu_checkbox.setChecked(False)
+        self.road_menu_checkbox.setChecked(False)
+
+        self.railway_content_container.setVisible(False)
+        self.road_content_container.setVisible(False)
+
+        # Then clear baseline if desired
+        for actor in self.baseline_actors:
+            self.renderer.RemoveActor(actor)
+        self.baseline_actors = []
+
+        # Reset UI state
+        self.measurement_active = False
+        self.measurement_group.setEnabled(False)
+        self.action_group.setEnabled(False)
+        self.start_button.setEnabled(True)
+
+        # Clear baseline actors if they exist
+        if hasattr(self, 'baseline_actors'):
+            for actor in self.baseline_actors:
+                self.renderer.RemoveActor(actor)
+            self.baseline_actors = []
+        
+        # Reset measurement widget
+        if hasattr(self, 'measurement_widget'):
+            self.measurement_widget.clear()
+        
+        # Reset digging points
+        if hasattr(self, 'digging_point_input'):
+            self.digging_point_input.reset_digging_points()
+        
+        # Reset digging points info
+        if hasattr(self, 'digging_points_info'):
+            del self.digging_points_info
+
+        # Reset surface info
+        if hasattr(self, 'surface_info'):
+            del self.surface_info
+
+        # Uncheck all checkboxes in the Action section
+        self.measurement_check.setChecked(False)
+        self.filling_check.setChecked(False)
+        self.cutting_check.setChecked(False)
+        self.extraction_check.setChecked(False)
+        self.railway_measurement_check.setChecked(False)
+
+        # Hide measurement controls
+        self.hide_measurement_controls()
+
+         # Clear output list
+        self.output_list.clear()
+
+        # Reset the style to default
+        self.measurement_group.setStyleSheet("""
+            QGroupBox {
+                border: 1px solid gray;
+                border-radius: 5px;
+                margin: 0.2em;
+                margin-top: 0.5em;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 3px;
+            }
+        """)    
+
+# ============================================================================================================================
+# ELEVATION ANGLE BUTTON HANDLER FOR APPROACH ROAD
+# ============================================================================================================================
+    def on_elivation_angle_button_clicked(self):
+        """
+        Handle Elevation Angle button click - toggle elevation angle mode for approach road.
+        When active, subsequent road surface line points will follow the specified angle.
+        """
+        import math
+        
+        # If elevation angle is currently active, deactivate it
+        if self.elevation_angle_active:
+            # Save the current elevation angle segment if we have a valid segment
+            if self.elevation_angle_start_point is not None and len(self.current_points) > 0:
+                last_point = self.current_points[-1]
+                start_x = self.elevation_angle_start_point[0]
+                end_x = last_point[0]
+                segment = {
+                    'angle': self.elevation_angle_value,
+                    'direction': self.elevation_angle_direction,
+                    'start_point': self.elevation_angle_start_point,
+                    'end_point': last_point,
+                    'start_chainage': self.elevation_angle_start_chainage,
+                    'end_chainage': self.get_chainage_str_from_x(end_x),
+                    'start_chainage_m': float(start_x),  # Chainage in meters for save matching
+                    'end_chainage_m': float(end_x)       # Chainage in meters for save matching
+                }
+                self.elevation_angle_segments.append(segment)
+                self.message_text.append(f"Elevation angle segment saved: {self.elevation_angle_value}° {self.elevation_angle_direction}")
+            
+            # Keep the elevation angle label on graph (add to permanent labels list)
+            # Do this BEFORE resetting values to capture correct angle and chainage
+            if self.elevation_angle_label is not None:
+                # Update label to include chainage and make it permanent
+                if self.elevation_angle_start_chainage:
+                    direction_text = "↑" if self.elevation_angle_direction == 'upward' else "↓"
+                    final_label_text = f"{self.elevation_angle_value}° {direction_text}\n{self.elevation_angle_start_chainage}"
+                    self.elevation_angle_label.set_text(final_label_text)
+                # Add to permanent labels list
+                self.elevation_angle_labels.append(self.elevation_angle_label)
+                self.elevation_angle_label = None
+
+            # Deactivate elevation angle mode
+            self.elevation_angle_active = False
+            self.elevation_angle_value = 0.0
+            self.elevation_angle_direction = 'upward'
+            self.elevation_angle_start_point = None
+            self.elevation_angle_start_chainage = None
+            
+            # Reset button to normal style
+            self.elivation_angle_button.setText("Elevation Angle")
+            self.elivation_angle_button.setStyleSheet("""
+                QPushButton {
+                    background-color: #808080;
+                    color: white;
+                    border: none;
+                    padding: 0px;
+                    border-radius: 5px;
+                    font-size: 14px;
+                    font-weight: bold;
+                }
+                QPushButton:hover { background-color: #6E6E6E; }
+                QPushButton:pressed { background-color: #5A5A5A; }
+            """)
+            
+            self.message_text.append("Elevation angle mode deactivated - horizontal drawing enabled")
+            self.canvas.draw()
+            return
+        
+        # Open the Elevation Angle Dialog
+        dialog = ElevationAngleDialog(self)
+        if dialog.exec_() == QDialog.Accepted:
+            config = dialog.get_configuration()
+            angle = config.get('angle', 0.0)
+            direction = config.get('direction', 'upward')
+            wall_width = config.get('wall_width', 0.8)
+            
+            if angle <= 0 or angle >= 90:
+                self.message_text.append("Invalid angle. Please enter an angle between 0 and 90 degrees.")
+                return
+            
+            # Activate elevation angle mode
+            self.elevation_angle_active = True
+            self.elevation_angle_value = angle
+            self.elevation_angle_direction = direction
+            self.approach_road_wall_width = wall_width
+            
+            # Store the starting point as the last point in current_points or None if no points yet
+            if len(self.current_points) > 0:
+                self.elevation_angle_start_point = self.current_points[-1]
+                self.elevation_angle_start_chainage = self.get_chainage_str_from_x(self.current_points[-1][0])
+            else:
+                self.elevation_angle_start_point = None
+                self.elevation_angle_start_chainage = None
+            
+            # Add elevation angle label on graph
+            direction_symbol = "↑" if direction == 'upward' else "↓"
+            direction_text = "up" if direction == 'upward' else "down"
+            label_text = f"{angle}° ({direction_text})"
+            
+            # Position label at top of graph
+            if len(self.current_points) > 0:
+                label_x = self.current_points[-1][0]
+            else:
+                label_x = self.ax.get_xlim()[0] + 10  # Near left side
+            
+            label_y = self.ax.get_ylim()[1] - 0.5  # Near top
+
+            # --- If we are drawing road surface and already have points, mark the last point as having the angle ---
+            if self.active_line_type == 'road_surface' and len(self.current_points) > 0:
+                last_x, last_y = self.current_points[-1][0], self.current_points[-1][1]
+                signed_angle = self.elevation_angle_value if self.elevation_angle_direction == 'upward' else -self.elevation_angle_value
+                # Replace the last point with (x, y, angle)
+                self.current_points[-1] = (last_x, last_y, signed_angle)
+                chainage_str = self.get_chainage_str_from_x(last_x)
+                self.message_text.append(f"ðŸ“ Last point at {chainage_str} marked with angle {angle}°")
+            
+            self.elevation_angle_label = self.ax.text(
+                label_x, label_y, label_text,
+                fontsize=11,
+                color='blue',
+                fontweight='bold',
+                ha='center',
+                va='top',
+                bbox=dict(
+                    boxstyle='round,pad=0.4',
+                    facecolor='lightyellow',
+                    edgecolor='blue',
+                    linewidth=2,
+                    alpha=0.9
+                )
+            )
+            
+            # Update button appearance to show active state
+            self.elivation_angle_button.setText(f"Angle: {angle}° {direction_symbol}")
+            self.elivation_angle_button.setStyleSheet("""
+                QPushButton {
+                    background-color: #4CAF50;
+                    color: white;
+                    border: none;
+                    padding: 0px;
+                    border-radius: 5px;
+                    font-size: 14px;
+                    font-weight: bold;
+                }
+                QPushButton:hover { background-color: #45a049; }
+                QPushButton:pressed { background-color: #3d8b40; }
+            """)
+            
+            self.message_text.append(f"Elevation angle activated: {angle}° {direction_text}")
+            self.message_text.append("Click next chainage point - elevation will follow the angle constraint")
+            self.canvas.draw()
+
+    def get_chainage_str_from_x(self, x_value):
+        """Convert x position on graph to chainage string format"""
+        try:
+            if not self.zero_line_set:
+                return f"{x_value:.0f}"
+            
+            # Calculate chainage from x position
+            # Assuming x=0 corresponds to zero_start_chainage
+            total_km = self.zero_start_chainage + (x_value / 1000.0) if hasattr(self, 'zero_start_chainage') else x_value / 1000.0
+            km = int(total_km)
+            chainage = int((total_km - km) * 1000)
+            return f"{km}+{chainage:03d}"
+        except:
+            return f"{x_value:.0f}"
+
+    def calculate_elevation_constrained_y(self, x_new, x_prev, y_prev):
+        """
+        Calculate the Y (elevation) value constrained by the elevation angle.
+        Uses trigonometry: y_delta = x_delta * tan(angle)
+        
+        Args:
+            x_new: New X position 
+            x_prev: Previous X position
+            y_prev: Previous Y (elevation) value
+            
+        Returns:
+            Constrained Y value based on angle and direction
+        """
+        import math
+        
+        if not self.elevation_angle_active:
+            return None  # No constraint
+        
+        x_delta = x_new - x_prev
+        
+        # Calculate elevation change based on angle
+        # tan(angle) = opposite/adjacent = y_delta/x_delta
+        angle_rad = math.radians(self.elevation_angle_value)
+        y_delta = abs(x_delta) * math.tan(angle_rad)
+        
+        # Apply direction
+        if self.elevation_angle_direction == 'upward':
+            if x_delta >= 0:  # Moving forward (right)
+                y_constrained = y_prev + y_delta
+            else:  # Moving backward (left)
+                y_constrained = y_prev - y_delta
+        else:  # downward
+            if x_delta >= 0:  # Moving forward (right)
+                y_constrained = y_prev - y_delta
+            else:  # Moving backward (left)
+                y_constrained = y_prev + y_delta
+        
+        return y_constrained
+    
+    def add_elevation_angle_label_at_x(self, x_pos, angle, direction, chainage_str=None):
+        """
+        Add an elevation angle label on the 2D graph at the specified x position.
+        Used when loading existing road surface baselines with saved elevation angles.
+        
+        Args:
+            x_pos: X coordinate (chainage in meters) on the graph
+            angle: Elevation angle in degrees
+            direction: 'upward' or 'downward'
+            chainage_str: Optional chainage string (e.g., "111+020")
+        """
+        direction_symbol = "↑" if direction == 'upward' else "↓"
+        
+        # Get Y position and find correct chainage string from road_surface polylines
+        y_pos = self.ax.get_ylim()[1] - 0.5  # Near top by default
+        found_chainage_str = chainage_str
+        
+        # Try to find actual elevation and chainage at this position from road_surface polylines
+        if 'road_surface' in self.line_types and self.line_types['road_surface']['polylines']:
+            for poly_2d in self.line_types['road_surface']['polylines']:
+                for i, (x, y) in enumerate(poly_2d):
+                    if abs(x - x_pos) < 1.0:  # Within 1.0m tolerance
+                        y_pos = y + 0.8  # Position label slightly above the line
+                        break
+        
+        # If chainage_str is empty or looks incomplete (doesn't have '+' or is too short),
+        # try to find the correct chainage string from the loaded baseline data
+        if not found_chainage_str or '+' not in found_chainage_str or len(found_chainage_str) < 5:
+            # Try to find from road_lines_data if available
+            if hasattr(self, 'road_lines_data') and 'road_surface' in self.road_lines_data:
+                rd_data = self.road_lines_data['road_surface']
+                if 'polylines' in rd_data:
+                    for poly in rd_data['polylines']:
+                        for pt in poly.get('points', []):
+                            if abs(pt.get('chainage_m', 0) - x_pos) < 1.0:
+                                if pt.get('chainage_str'):
+                                    found_chainage_str = pt['chainage_str']
+                                    break
+            
+            # Still not found? Generate from zero line config
+            if (not found_chainage_str or '+' not in found_chainage_str) and hasattr(self, 'zero_start_chainage') and self.zero_line_set:
+                try:
+                    # Calculate chainage from x position using zero_start_chainage (in KM)
+                    total_km = self.zero_start_chainage + (x_pos / 1000.0)
+                    km = int(total_km)
+                    chainage = int((total_km - km) * 1000)
+                    found_chainage_str = f"{km}+{chainage:03d}"
+                except:
+                    pass
+        
+        # Create label text - include chainage if available
+        if found_chainage_str and '+' in found_chainage_str:
+            label_text = f"{angle}° {direction_symbol}\n{found_chainage_str}"
+        else:
+            label_text = f"{angle}° ({direction})"
+        
+        # Create the label on the graph
+        label = self.ax.text(
+            x_pos, y_pos, label_text,
+            fontsize=11,
+            color='blue',
+            fontweight='bold',
+            ha='center',
+            va='bottom',
+            bbox=dict(
+                boxstyle='round,pad=0.4',
+                facecolor='lightyellow',
+                edgecolor='blue',
+                linewidth=2,
+                alpha=0.9
+            )
+        )
+        
+        # Add to permanent labels list
+        self.elevation_angle_labels.append(label)
+        self.canvas.draw_idle()
+        
+        return label
+        
+
+
+    def get_current_reference_type(self):
+        """
+        Determine the reference type from current worksheet/design layer context.
+        First checks if it's already been stored, then tries to read from design_layer_config.txt,
+        finally falls back to worksheet category.
+        """
+        # If already set, return it
+        if self.reference_type:
+            return self.reference_type
+        
+        # Try to read from current design layer config
+        if hasattr(self, 'current_design_layer_path') and self.current_design_layer_path:
+            layer_config_file = os.path.join(self.current_design_layer_path, "design_layer_config.txt")
+            if os.path.exists(layer_config_file):
+                try:
+                    with open(layer_config_file, 'r', encoding='utf-8') as f:
+                        design_config = json.load(f)
+                        ref_type = design_config.get("reference_type")
+                        if ref_type:
+                            self.reference_type = ref_type
+                            return ref_type
+                except:
+                    pass
+        
+        # Fallback: return "Bridge" if we can see Bridge-specific containers are visible
+        if self.deck_line_container.isVisible() or self.projection_container.isVisible():
+            self.reference_type = "Bridge"
+            return "Bridge"
+        
+        # Fallback: return "Road" if we can see Road-specific containers are visible
+        if self.surface_container.isVisible() or self.road_surface_container.isVisible():
+            self.reference_type = "Road"
+            return "Road"
+        
+        return None
+
+# =================================================================================================================================
+# MAP ROAD BASELINES TO 3D PLANES
+
+    def map_baselines_to_3d_planes(self):
+        """
+        Universal mapping method:
+        - For Bridge: Draw green polylines directly without dialog
+        - For Road: Ask for width via dialog, then create plane strips
+        - If any point has angle_deg  curved road (cumulative horizontal turns applied to X/Y path)
+        - If no angles  straight road (original behaviour)
+        """
+        import numpy as np
+        import vtk
+
+        if not self.zero_line_set:
+            QMessageBox.warning(self, "Zero Line Required", "Please set the Zero Line first.")
+            return
+        
+        # Determine reference type (Bridge or Road)
+        current_ref_type = self.get_current_reference_type()
+        
+        ref_z = self.zero_start_z if hasattr(self, 'zero_start_z') else self.zero_start_point[2]
+
+        baseline_checkboxes = {
+            'surface': self.surface_baseline,
+            'construction': self.construction_line,
+            'road_surface': self.road_surface_line,
+            'deck_line': self.deck_line,
+            'projection_line': self.projection_line,
+        }
+
+        checked_types = [ltype for ltype, cb in baseline_checkboxes.items() if cb.isChecked()]
+
+        if not checked_types:
+            QMessageBox.information(self, "Nothing Selected", "No baselines are checked for mapping.")
+            return
+
+        # ===== BRIDGE MODE: Skip dialog and draw green polylines directly =====
+        if current_ref_type == "Bridge":
+            self.message_text.append(f"ðŸŒ‰ Bridge Mode: Drawing green polylines (no width dialog)")
+            
+            # Collect 2D polylines
+            current_polylines = {}
+            for ltype in checked_types:
+                polylines = self.line_types[ltype]['polylines']
+                if polylines:
+                    current_polylines[ltype] = polylines
+
+            if not current_polylines:
+                QMessageBox.information(self, "No Data", "No line segments found in selected baselines.")
+                return
+
+            # Convert 2D polylines to 3D polylines (green color)
+            polyline_count = 0
+            for ltype, polylines in current_polylines.items():
+                display_name = ltype.replace('_', ' ').title()
+                
+                for poly_2d in polylines:
+                    if len(poly_2d) < 2:
+                        continue
+
+                    # Convert each 2D point (distance, z) to 3D coordinates
+                    points_3d = []
+                    
+                    # Ensure zero line points are numpy arrays for correct arithmetic
+                    start_pt = np.array(self.zero_start_point, dtype=float)
+                    end_pt = np.array(self.zero_end_point, dtype=float)
+                    
+                    for dist, rel_z in poly_2d:
+                        abs_z = ref_z + rel_z
+                        
+                        # Get position along zero line at this chainage
+                        if self.total_distance > 0:
+                            t = dist / self.total_distance
+                            t = max(0.0, min(1.0, t))  # Clamp to [0, 1]
+                            # Interpolate X, Y along zero line, then set Z to the baseline elevation
+                            pos_3d = start_pt + t * (end_pt - start_pt)
+                            pos_3d = np.array(pos_3d)  # Ensure it's a new copy
+                            pos_3d[2] = abs_z  # Override Z with the relative Z from the baseline
+                        else:
+                            pos_3d = np.array(start_pt)
+                            pos_3d[2] = abs_z
+
+                        points_3d.append(pos_3d.copy())  # Append a copy to avoid reference issues
+
+                    # Create green polyline actor (thicker line for visible baselines)
+                    if len(points_3d) >= 2:
+                        actor = self.create_vtk_polyline(points_3d, color=(0.0, 1.0, 0.0), line_width=2)  # Green color
+                        if actor:
+                            self.renderer.AddActor(actor)
+                            self.baseline_plane_actors.append(actor)
+                            polyline_count += 1
+                            self.message_text.append(f" {display_name} polyline added to 3D view")
+
+            # Render
+            rw = (self.vtk_widget if hasattr(self, 'vtk_widget') else self.vtkWidget).GetRenderWindow()
+            rw.Render()
+
+            self.message_text.append(f"Successfully mapped {polyline_count} green polyline(s) to 3D point cloud.")
+            QMessageBox.information(
+                self,
+                "Bridge Mapping Complete",
+                f"Added {polyline_count} green polyline(s) to 3D point cloud.\n\n"
+                f"Selected baselines: {', '.join([ltype.replace('_', ' ').title() for ltype in checked_types])}"
+            )
+            return
+
+        if not hasattr(self, 'baseline_configs'):
+            self.baseline_configs = {}
+
+        # # ===== ROAD MODE: Original behavior with width dialog =====
+        for ltype in checked_types:
+            current_config = self.baseline_configs.get(ltype)
+            current_width = current_config.get('width') if current_config and current_config.get('mode') == 'normal' else None
+            if current_width is None:
+                current_width = self.baseline_widths.get(ltype)
+
+            dialog = RoadPlaneWidthDialog(current_width=current_width, parent=self)
+            display_name = ltype.replace('_', ' ').title()
+            dialog.setWindowTitle(f"Configure Width & Plane for {display_name} Baseline")
+
+            if dialog.exec_() != QDialog.Accepted:
+                self.message_text.append(f" Mapping cancelled for {display_name}.")
+                continue
+
+            # Get full configuration (mode + width/sections)
+            config = dialog.get_configuration()
+            self.baseline_configs[ltype] = config
+            
+            # Keep legacy width for backward compatibility where possible
+            if config['mode'] == 'normal':
+                self.baseline_widths[ltype] = config['width']
+                self.message_text.append(f" Width confirmed  {display_name}: {config['width']:.2f} m")
+            else:
+                # self.baseline_widths[ltype] = config['sections'][0]['width'] if config['sections'] else 10.0
+                self.message_text.append(f" Lane Drop configuration confirmed for {display_name} ({len(config['sections'])} sections)")
+
+        valid_types = [ltype for ltype in checked_types if ltype in self.baseline_configs]
+    
+        if not valid_types:
+            QMessageBox.information(self, "No Valid Widths", "No baselines have a valid configuration. Mapping aborted.")
+            return
+
+
+        # ----- NEW: Check if we can create vertical walls -----
+        # Condition: road_surface is being mapped NOW, and construction line was mapped BEFORE (polylines exist + width stored)
+        create_walls = False
+        construction_z_map = []
+        if 'road_surface' in valid_types:
+            # Check if construction line was mapped previously
+            construction_exists = (
+                'construction' in self.line_types and
+                self.line_types['construction']['polylines'] and
+                'construction' in self.baseline_widths
+            )
+            if not construction_exists:
+                QMessageBox.warning(
+                    self,
+                    "Construction Line Missing",
+                    "Construction line has not been mapped yet.\n"
+                    "Vertical side walls will NOT be generated.\n\n"
+                    "Please map the construction line first if you need approach road side walls.\n"
+                    "Road surface plane will still be drawn."
+                )
+                create_walls = False
+            else:
+                create_walls = True
+                # Build a sorted list of (chainage, absolute Z) from all construction line polylines
+                const_polylines = self.line_types['construction']['polylines']   # â† FIXED: 'construction', not 'construction_line'
+                for poly in const_polylines:
+                    for dist, rel_z in poly:
+                        abs_z = ref_z + rel_z
+                        construction_z_map.append((dist, abs_z))
+                construction_z_map.sort(key=lambda x: x[0])
+
+                def get_construction_z(dist):
+                    """Interpolate absolute Z from construction line at given chainage."""
+                    if not construction_z_map:
+                        return ref_z
+                    for i in range(len(construction_z_map)-1):
+                        d1, z1 = construction_z_map[i]
+                        d2, z2 = construction_z_map[i+1]
+                        if d1 <= dist <= d2:
+                            if d2 - d1 < 1e-6:
+                                return z1
+                            t = (dist - d1) / (d2 - d1)
+                            return z1 + t * (z2 - z1)
+                    if dist < construction_z_map[0][0]:
+                        return construction_z_map[0][1]
+                    else:
+                        return construction_z_map[-1][1]
+
+        # Collect 2D polylines
+        current_polylines = {}
+        total_new_segments = 0
+        for ltype in valid_types:
+            polylines = self.line_types[ltype]['polylines']
+            if polylines:
+                current_polylines[ltype] = polylines
+                total_new_segments += sum(len(p) - 1 for p in polylines if len(p) >= 2)
+
+        if total_new_segments == 0:
+            QMessageBox.information(self, "No Data", "No line segments found in selected baselines.")
+            return
+
+        # AUTO DETECT: Curved if any angle in polylines (from loaded or current)
+        has_curves = any(
+            any("angle_deg" in pt for poly in current_polylines.get(ltype, []) for pt in poly)
+            for ltype in valid_types
+        )
+        mode_text = "curved road" if has_curves else "straight road"
+        self.message_text.append(f"Mapping as {mode_text} (curves detected: {has_curves}).")
+
+        plane_count_this_time = 0
+        width_summary = []
+
+        mapped_baseline_edges = {}
+        for ltype, polylines in current_polylines.items():
+            config = self.baseline_configs.get(ltype, {'mode': 'normal', 'width': self.baseline_widths.get(ltype, 10.0)})
+            
+            # Simple summary for the final message
+            if config['mode'] == 'normal':
+                width_summary.append(f"{ltype.replace('_', ' ').title()}: {config['width']:.2f} m")
+            else:
+                width_summary.append(f"{ltype.replace('_', ' ').title()}: Lane Drop ({len(config['sections'])} sections)")
+
+            
+            rgba = self.plane_colors.get(ltype, (0.5, 0.5, 0.5, 0.4))
+            color_rgb = rgba[:3]
+            opacity = rgba[3]
+            
+            for poly_2d in polylines:
+                if len(poly_2d) < 2:
+                    continue
+
+                # ----- ROAD SURFACE: use specialised helper (plane + walls) -----
+                if ltype == 'road_surface':
+                    added = self.process_road_surface_polyline(
+                        poly_2d, config, color_rgb, opacity,
+                        ref_z, self.zero_start_point, self.zero_end_point, self.total_distance,
+                        create_walls, get_construction_z if create_walls else None
+                    )
+                    plane_count_this_time += added
+                    continue   # skip generic processing
+
+                # ----- OTHER BASELINES (surface, construction, deck_line, projection_line) -----
+                # Reconstruct the path using the zero line and horizontal curves
+                current_pos = np.array(self.zero_start_point)
+                if self.total_distance > 0:
+                    current_dir = (self.zero_end_point - self.zero_start_point) / self.total_distance
+                else:
+                    current_dir = np.array([1.0, 0.0, 0.0])
+
+                all_left_pts = []
+                all_right_pts = []
+
+                for i in range(len(poly_2d) - 1):
+                    pt1 = poly_2d[i]
+                    pt2 = poly_2d[i + 1]
+
+                    # Unpack (2 or 3 values  angles may be present for future use)
+                    if len(pt1) == 3:
+                        dist1, rel_z1, _ = pt1
+                    else:
+                        dist1, rel_z1 = pt1
+
+                    if len(pt2) == 3:
+                        dist2, rel_z2, _ = pt2
+                    else:
+                        dist2, rel_z2 = pt2
+
+                    # Horizontal curve handling (unchanged)
+                    angle_deg1 = next((curve['config']['angle'] for curve in self.curve_labels
+                                    if abs(curve['chainage'] - dist1) < 0.5), 0.0)
+                    inner1 = next((curve['config']['inner_curve'] for curve in self.curve_labels
+                                if abs(curve['chainage'] - dist1) < 0.5), False)
+                    outer1 = next((curve['config']['outer_curve'] for curve in self.curve_labels
+                                if abs(curve['chainage'] - dist1) < 0.5), False)
+
+                    if angle_deg1 > 0:
+                        angle_rad = np.deg2rad(angle_deg1)
+                        direction = 'left' if inner1 else ('right' if outer1 else 'left')
+                        sin_a = np.sin(angle_rad) if direction == 'left' else -np.sin(angle_rad)
+                        cos_a = np.cos(angle_rad)
+                        rot_matrix = np.array([[cos_a, -sin_a, 0],
+                                            [sin_a, cos_a, 0],
+                                            [0, 0, 1]])
+                        current_dir = rot_matrix @ current_dir
+                        norm = np.linalg.norm(current_dir)
+                        if norm > 0:
+                            current_dir /= norm
+
+                    # Sample the segment
+                    sample_step = 1.0
+                    ch_samples = np.arange(dist1, dist2 + sample_step, sample_step)
+                    if ch_samples[-1] != dist2:
+                        ch_samples = np.append(ch_samples, dist2)
+
+                    for j in range(len(ch_samples)):
+                        ch = ch_samples[j]
+                        t_seg = (ch - dist1) / (dist2 - dist1) if (dist2 - dist1) > 0 else 0
+                        rel_z = rel_z1 + t_seg * (rel_z2 - rel_z1)
+                        abs_z = ref_z + rel_z
+
+                        seg_length = min(sample_step, dist2 - ch) if j < len(ch_samples) - 1 else 0
+                        delta_pos = current_dir * seg_length
+                        current_pos += delta_pos
+
+                        center = np.array([current_pos[0], current_pos[1], abs_z])
+
+                        # Perpendicular vector
+                        horiz = np.array([current_dir[0], current_dir[1], 0.0])
+                        hlen = np.linalg.norm(horiz)
+                        if hlen < 1e-6:
+                            perp = np.array([0, 1, 0])
+                        else:
+                            horiz /= hlen
+                            perp = np.array([-horiz[1], horiz[0], 0.0])
+
+                        # Dynamically get width at this chainage
+                        ch_width = self.get_width_at_chainage(config, ch)
+                        h_width = ch_width / 2.0
+
+                        left = center + perp * h_width
+                        right = center - perp * h_width
+
+                        all_left_pts.append(left)
+                        all_right_pts.append(right)
+
+                # Create the quad strip (plane) for this baseline
+                if len(all_left_pts) >= 2:
+                    mapped_baseline_edges[ltype] = {'left': all_left_pts, 'right': all_right_pts}
+                    actor = self.create_vtk_quad_strip(
+                        all_left_pts, all_right_pts,
+                        # ===== VEDANT CHANGE road_plane_surface START | 19-09-2026 =====
+                        # Map road edges to plane patches instead of sampled dots.
+                        # ===== VEDANT CHANGE baseline_mode_display START | 19-09-2026 =====
+                        # Render newly mapped surface and construction layers by mode.
+                        color=color_rgb, opacity=opacity, road_surface=(ltype == 'road_surface'),
+                        baseline_surface=ltype in ('surface', 'construction', 'surface_baseline', 'construction_baseline')
+                        # ===== VEDANT CHANGE baseline_mode_display END | 19-09-2026 =====
+                        # ===== VEDANT CHANGE road_plane_surface END | 19-09-2026 =====
+                    )
+                    if actor:
+                        self.renderer.AddActor(actor)
+                        self.baseline_plane_actors.append(actor)
+                        plane_count_this_time += 1
+
+        # ===== VEDANT CHANGE START | 17-09-2026 =====
+        # Generate 3D excavation pit sidewalls connecting top surface to bottom construction with KDTree colors
+        surf_key = next((k for k in ['road_surface', 'surface', 'projection_line'] if k in mapped_baseline_edges), None)
+        const_key = next((k for k in ['construction', 'construction_baseline'] if k in mapped_baseline_edges), None)
+        if surf_key and const_key:
+            top_l = mapped_baseline_edges[surf_key]['left']
+            top_r = mapped_baseline_edges[surf_key]['right']
+            bot_l = mapped_baseline_edges[const_key]['left']
+            bot_r = mapped_baseline_edges[const_key]['right']
+            pit_actor = self._create_excavation_pit_sidewalls_from_edges(top_l, top_r, bot_l, bot_r)
+            if pit_actor:
+                self.renderer.AddActor(pit_actor)
+                self.baseline_plane_actors.append(pit_actor)
+                if not hasattr(self, 'excavation_actors'):
+                    self.excavation_actors = []
+                self.excavation_actors.append(pit_actor)
+                self.message_text.append("Generated 3D excavation pit sidewalls with nearest point cloud colors.")
+        # ===== VEDANT CHANGE END | 17-09-2026 =====
+
+        # ======== Add Chainage Markers for newly mapped baselines =========
+        for ltype in valid_types:
+            if ltype in ['road_surface', 'surface']:
+                b_data = self._build_baseline_data(ltype)
+                if b_data:
+                    # In mapping context, we temporarily set 'created_by' so markers show up
+                    if not b_data.get("created_by"):
+                        b_data["created_by"] = getattr(self, 'full_name', None) or "Current User"
+                    left_offset_dist = b_data.get("width_meters", 10.0) / 2.0
+                    self.add_chainage_markers_along_baseline(b_data, left_offset=left_offset_dist)
+
+        # Render
+        rw = (self.vtk_widget if hasattr(self, 'vtk_widget') else self.vtkWidget).GetRenderWindow()
+        rw.Render()
+
+        # Summary
+        width_list = "\n".join(width_summary)
+        curve_info = f" (curved)" if has_curves else ""
+
+        self.message_text.append(f"Successfully mapped {plane_count_this_time} plane segments to 3D{curve_info}.")
+        self.message_text.append(f"Widths applied:\n{width_list}")
+
+        QMessageBox.information(
+            self,
+            "Mapping Complete",
+            f"Added {plane_count_this_time} plane segments{curve_info}.\n\n"
+            f"Widths used:\n{width_list}\n\n"
+            "Click 'Save' to store these baselines permanently with the entered widths."
+        )
+
+# =================================================================
+# New: create_vtk_polyline
+    def create_vtk_polyline(self, points_3d, color=(1.0, 0.0, 0.0), line_width=1):
+        """
+        Create a VTK polyline actor from 3D points.
+        Parameters:
+        - points_3d: List of [x, y, z] points
+        - color: RGB color tuple (0.0-1.0)
+        - line_width: Line thickness (default 1 for thin projection lines, use 3+ for visible baselines)
+        """
+        import vtk
+        vtk_points = vtk.vtkPoints()
+        for p in points_3d:
+            vtk_points.InsertNextPoint(p)
+
+        polyline = vtk.vtkPolyLine()
+        polyline.GetPointIds().SetNumberOfIds(len(points_3d))
+        for i in range(len(points_3d)):
+            polyline.GetPointIds().SetId(i, i)
+
+        cells = vtk.vtkCellArray()
+        cells.InsertNextCell(polyline)
+
+        polydata = vtk.vtkPolyData()
+        polydata.SetPoints(vtk_points)
+        polydata.SetLines(cells)
+
+        mapper = vtk.vtkPolyDataMapper()
+        mapper.SetInputData(polydata)
+
+        actor = vtk.vtkActor()
+        actor.SetMapper(mapper)
+        actor.GetProperty().SetColor(color)
+        actor.GetProperty().SetLineWidth(line_width)
+        return actor
+
+# ==========================================================================================================================================================
+# New: create_vtk_quad_strip (for plane-like surface)
+    # ===== VEDANT CHANGE road_plane_surface START | 19-09-2026 =====
+    # Allow road surfaces to opt into planes without changing other callers.
+    # ===== VEDANT CHANGE baseline_mode_display START | 19-09-2026 =====
+    # Allow surface and construction baselines to share the mode-aware plane display.
+    def create_vtk_quad_strip(self, pts1, pts2, color=(0.0, 1.0, 0.0), opacity=1.0, road_surface=False, baseline_surface=False):
+        # ===== VEDANT CHANGE baseline_mode_display END | 19-09-2026 =====
+        # ===== VEDANT CHANGE road_plane_surface END | 19-09-2026 =====
+        import vtk
+        if len(pts1) != len(pts2) or len(pts1) < 2:
+            return None
+
+        points = vtk.vtkPoints()
+        for i in range(len(pts1)):
+            points.InsertNextPoint(pts1[i])
+            points.InsertNextPoint(pts2[i])
+
+        quads = vtk.vtkCellArray()
+        for i in range(len(pts1) - 1):
+            quad = vtk.vtkQuad()
+            quad.GetPointIds().SetId(0, 2 * i)
+            quad.GetPointIds().SetId(1, 2 * (i + 1))
+            quad.GetPointIds().SetId(2, 2 * (i + 1) + 1)
+            quad.GetPointIds().SetId(3, 2 * i + 1)
+            quads.InsertNextCell(quad)
+
+        polydata = vtk.vtkPolyData()
+        polydata.SetPoints(points)
+        polydata.SetPolys(quads)
+
+        # ===== VEDANT CHANGE road_plane_surface START | 19-09-2026 =====
+        # Keep the existing edge geometry and use planes only for road surfaces.
+        if road_surface:
+            return self._create_road_plane_surface(polydata, color, opacity)
+        # ===== VEDANT CHANGE road_plane_surface END | 19-09-2026 =====
+        # ===== VEDANT CHANGE baseline_mode_display START | 19-09-2026 =====
+        # Keep non-road baseline colours while enabling their solid surface display.
+        if baseline_surface:
+            return self._create_road_plane_surface(polydata, color, opacity, road_style=False)
+        # ===== VEDANT CHANGE baseline_mode_display END | 19-09-2026 =====
+        return self._convert_to_point_cloud(polydata, color, opacity=opacity, distance=0.05)
+
+    # ===== VEDANT CHANGE road_plane_surface START | 19-09-2026 =====
+    # Build plane-source patches with the exact four corners of each road cell.
+    # ===== VEDANT CHANGE baseline_mode_display START | 19-09-2026 =====
+    # Reuse road plane construction for the other requested baseline surfaces.
+    def _create_road_plane_surface(self, polydata, color, opacity, road_style=True):
+        # ===== VEDANT CHANGE baseline_mode_display END | 19-09-2026 =====
+        patches = vtk.vtkAppendPolyData()
+        for cell_index in range(polydata.GetNumberOfCells()):
+            cell = polydata.GetCell(cell_index)
+            if cell.GetNumberOfPoints() != 4:
+                raise ValueError('Road plane surfaces require four-corner road cells.')
+            corners = [polydata.GetPoint(cell.GetPointId(i)) for i in range(4)]
+            plane = vtkPlaneSource()
+            plane.SetXResolution(1)
+            plane.SetYResolution(1)
+            plane.Update()
+            patch = vtk.vtkPolyData()
+            patch.DeepCopy(plane.GetOutput())
+            # Plane point order differs from quad boundary order. Preserve tapered
+            # and curved road corners instead of forcing them into parallelograms.
+            for point_index, corner_index in enumerate((0, 1, 3, 2)):
+                patch.GetPoints().SetPoint(point_index, corners[corner_index])
+            patch.GetPoints().Modified()
+            patch.GetPointData().SetNormals(None)
+            patches.AddInputData(patch)
+        patches.Update()
+        normals = vtk.vtkPolyDataNormals()
+        normals.SetInputConnection(patches.GetOutputPort())
+        normals.ComputePointNormalsOn()
+        normals.Update()
+        mapper = vtk.vtkPolyDataMapper()
+        mapper.SetInputConnection(normals.GetOutputPort())
+        mapper.ScalarVisibilityOff()
+        actor = vtk.vtkActor()
+        actor.SetMapper(mapper)
+        # ===== VEDANT CHANGE road_concrete_appearance START | 19-09-2026 =====
+        # Show the road as opaque dark concrete rather than a coloured transparent layer.
+        # ===== VEDANT CHANGE road_surface_black_embankment START | 27-09-2026 =====
+        # Use the same black Road Surface color when rebuilding construction actors.
+        actor.GetProperty().SetColor(0.05, 0.05, 0.05)
+        # ===== VEDANT CHANGE road_surface_black_embankment END | 27-09-2026 =====
+        actor.GetProperty().SetOpacity(1.0)
+        actor.GetProperty().SetAmbient(0.3)
+        actor.GetProperty().SetDiffuse(0.7)
+        actor.GetProperty().SetSpecular(0.0)
+        actor.GetProperty().EdgeVisibilityOff()
+        # ===== VEDANT CHANGE road_concrete_appearance END | 19-09-2026 =====
+        actor.GetProperty().SetRepresentationToSurface()
+        # ===== VEDANT CHANGE baseline_mode_display START | 19-09-2026 =====
+        # Cache the exact surface and original point appearance on the same actor.
+        if not road_style:
+            actor.GetProperty().SetColor(*color)
+        actor._baseline_plane_mapper = mapper
+        actor._baseline_plane_property = vtk.vtkProperty()
+        actor._baseline_plane_property.DeepCopy(actor.GetProperty())
+        actor._baseline_point_source = polydata
+        actor._baseline_point_color = color
+        actor._baseline_point_opacity = opacity
+        self._apply_baseline_display_mode(actor, getattr(self, 'app_mode', 'Design'))
+        # ===== VEDANT CHANGE baseline_mode_display END | 19-09-2026 =====
+        return actor
+    # ===== VEDANT CHANGE road_plane_surface END | 19-09-2026 =====
+
+    # ===== VEDANT CHANGE baseline_mode_display START | 19-09-2026 =====
+    # Switch only baseline rendering without recreating actors or changing geometry.
+    def _apply_baseline_display_mode(self, actor, mode):
+        if mode == 'Measurement':
+            if not hasattr(actor, '_baseline_point_mapper'):
+                point_actor = self._convert_to_point_cloud(
+                    actor._baseline_point_source, actor._baseline_point_color,
+                    opacity=actor._baseline_point_opacity, distance=0.05)
+                actor._baseline_point_mapper = point_actor.GetMapper()
+                actor._baseline_point_property = vtk.vtkProperty()
+                actor._baseline_point_property.DeepCopy(point_actor.GetProperty())
+            actor.SetMapper(actor._baseline_point_mapper)
+            actor.GetProperty().DeepCopy(actor._baseline_point_property)
+        elif mode == 'Design':
+            actor.SetMapper(actor._baseline_plane_mapper)
+            actor.GetProperty().DeepCopy(actor._baseline_plane_property)
+
+    def _update_baseline_display_mode(self, mode):
+        if mode not in ('Design', 'Measurement') or not getattr(self, 'renderer', None):
+            return
+        actors = self.renderer.GetActors()
+        actors.InitTraversal()
+        for _ in range(actors.GetNumberOfItems()):
+            actor = actors.GetNextActor()
+            if hasattr(actor, '_baseline_plane_mapper'):
+                self._apply_baseline_display_mode(actor, mode)
+        self.vtk_widget.GetRenderWindow().Render()
+    # ===== VEDANT CHANGE baseline_mode_display END | 19-09-2026 =====
+
+# ===========================================================================================================================================================
+    def clear_baseline_planes(self):
+        """Clear all baseline plane actors and excavation actors from the 3D view"""
+        if hasattr(self, 'renderer') and self.renderer:
+            for actor in getattr(self, 'baseline_plane_actors', []):
+                if self.renderer.HasViewProp(actor):
+                    self.renderer.RemoveActor(actor)
+
+            if hasattr(self, 'road_surface_plane_actors'):
+                for actor in self.road_surface_plane_actors:
+                    if self.renderer.HasViewProp(actor):
+                        self.renderer.RemoveActor(actor)
+                self.road_surface_plane_actors = []
+            
+            # Clear excavation pit actors 17-09
+            if hasattr(self, 'excavation_actors'):
+                for actor in self.excavation_actors:
+                    if self.renderer.HasViewProp(actor):
+                        self.renderer.RemoveActor(actor)
+                self.excavation_actors = []
+
+            # Clear chainage markers added to surface/road_surface baselines
+            if hasattr(self, 'chainage_marker_actors'):
+                for actor in self.chainage_marker_actors:
+                    if self.renderer.HasViewProp(actor):
+                        self.renderer.RemoveActor(actor)
+                self.chainage_marker_actors = []
+                
+        self.baseline_plane_actors = []
+        if hasattr(self, 'vtk_widget') and self.vtk_widget:
+            self.vtk_widget.GetRenderWindow().Render()
+
+# ===========================================================================================================================================================
+    def clear_current_design_layer(self):
+        """Clear all baselines from graph and 3D view to start a new design layer.
+        This preserves the point cloud data and worksheet state."""
+        
+        self.message_text.append("Clearing current design layer...")
+        # ===== VEDANT CHANGE plantation_clear START | 18-09-2026 =====
+        # Remove only plantation actors when clearing the active design view.
+        self.clear_plantation_actors()
+        # ===== VEDANT CHANGE plantation_clear END | 18-09-2026 =====
+        # ===== VEDANT CHANGE road_embankment_clear START | 21-09-2026 =====
+        # ===== VEDANT CHANGE re_enable_embankment START | 23-09-2026 =====
+        # Clear road embankment artists and actors when clearing design layer
+        if hasattr(self, 'cancel_subgrade_preview'):
+            self.cancel_subgrade_preview()
+        # ===== VEDANT CHANGE re_enable_embankment END | 23-09-2026 =====
+        # ===== VEDANT CHANGE road_embankment_clear END | 21-09-2026 =====
+        
+        # Clear bridge 2D construction dots, dot labels, deck labels, and 3D bridge actors
+        if hasattr(self, 'clear_bridge_components'):
+            self.clear_bridge_components()
+        if hasattr(self, 'clear_deck_actors_and_labels'):
+            self.clear_deck_actors_and_labels()
+
+        # ===== VEDANT CHANGE clear_design_layer_road_and_culvert_actors START | 05-10-2026 =====
+        # Clear road assets, drainage culverts, poles, and lane markings so deleted JSON data is not retained in 3D
+        if hasattr(self, 'road_asset_actors') and self.road_asset_actors:
+            for act in list(self.road_asset_actors):
+                try:
+                    if hasattr(self, 'renderer') and self.renderer and self.renderer.HasViewProp(act):
+                        self.renderer.RemoveActor(act)
+                except Exception:
+                    pass
+            self.road_asset_actors.clear()
+
+        if hasattr(self, 'drainage_culvert_actors_by_pos') and self.drainage_culvert_actors_by_pos:
+            for act_list in list(self.drainage_culvert_actors_by_pos.values()):
+                for act in act_list:
+                    try:
+                        if hasattr(self, 'renderer') and self.renderer and self.renderer.HasViewProp(act):
+                            self.renderer.RemoveActor(act)
+                    except Exception:
+                        pass
+            self.drainage_culvert_actors_by_pos.clear()
+
+        if hasattr(self, 'drainage_culvert_actors') and self.drainage_culvert_actors:
+            for act in list(self.drainage_culvert_actors):
+                try:
+                    if hasattr(self, 'renderer') and self.renderer and self.renderer.HasViewProp(act):
+                        self.renderer.RemoveActor(act)
+                except Exception:
+                    pass
+            self.drainage_culvert_actors.clear()
+
+        if hasattr(self, 'pole_actors') and self.pole_actors:
+            for act in list(self.pole_actors):
+                try:
+                    if hasattr(self, 'renderer') and self.renderer and self.renderer.HasViewProp(act):
+                        self.renderer.RemoveActor(act)
+                except Exception:
+                    pass
+            self.pole_actors.clear()
+
+        if hasattr(self, 'clear_lane_markings'):
+            self.clear_lane_markings()
+
+        if hasattr(self, 'measurement_actors') and self.measurement_actors:
+            for act in list(self.measurement_actors):
+                try:
+                    if hasattr(self, 'renderer') and self.renderer and self.renderer.HasViewProp(act):
+                        self.renderer.RemoveActor(act)
+                except Exception:
+                    pass
+            self.measurement_actors.clear()
+            self.measurement_points = []
+            self.polygon_points = []
+        # ===== VEDANT CHANGE clear_design_layer_road_and_culvert_actors END | 05-10-2026 =====
+        
+        # 1. Clear 2D graph baseline artists
+        for line_type in self.line_types:
+            for artist in self.line_types[line_type]['artists']:
+                try:
+                    artist.remove()
+                except Exception:
+                    pass
+            self.line_types[line_type]['artists'] = []
+            self.line_types[line_type]['polylines'] = []
+        
+        # 2. Clear 3D baseline plane actors
+        self.clear_baseline_planes()
+        
+        # 3. Clear material-related artists from 2D graph
+        for idx in list(self.material_polylines_artists.keys()):
+            for artist in self.material_polylines_artists.get(idx, []):
+                try:
+                    artist.remove()
+                except Exception:
+                    pass
+        self.material_polylines_artists = {}
+        self.material_polylines = {}
+        
+        # 4. Clear material fill patches
+        if hasattr(self, 'material_fill_patches'):
+            for idx in list(self.material_fill_patches.keys()):
+                for patch_dict in self.material_fill_patches.get(idx, []):
+                    try:
+                        if 'bg' in patch_dict:
+                            patch_dict['bg'].remove()
+                        if 'hatch' in patch_dict:
+                            patch_dict['hatch'].remove()
+                    except Exception:
+                        pass
+            self.material_fill_patches = {}
+        
+        # 5. Clear 3D material actors
+        if hasattr(self, 'material_3d_actors') and self.renderer:
+            for idx in list(self.material_3d_actors.keys()):
+                for actor in self.material_3d_actors.get(idx, []):
+                    try:
+                        if self.renderer.HasViewProp(actor):
+                            self.renderer.RemoveActor(actor)
+                    except Exception:
+                        pass
+            self.material_3d_actors = {}
+        
+        # 6. Clear curve-related items from 2D graph
+        if hasattr(self, 'curve_labels'):
+            for label in self.curve_labels:
+                try:
+                    label.remove()
+                except Exception:
+                    pass
+            self.curve_labels = []
+        
+        if self.curve_annotation:
+            try:
+                self.curve_annotation.remove()
+            except Exception:
+                pass
+            self.curve_annotation = None
+        
+        if self.curve_arrow_annotation:
+            try:
+                self.curve_arrow_annotation.remove()
+            except Exception:
+                pass
+            self.curve_arrow_annotation = None
+        
+        # 7. Clear 3D curve actors
+        if hasattr(self, 'curve_3d_actors') and self.renderer:
+            for actor in self.curve_3d_actors:
+                try:
+                    if self.renderer.HasViewProp(actor):
+                        self.renderer.RemoveActor(actor)
+                except Exception:
+                    pass
+            self.curve_3d_actors = []
+        
+        # 8. Clear material segment labels
+        if hasattr(self, 'material_segment_labels'):
+            for idx in list(self.material_segment_labels.keys()):
+                for label in self.material_segment_labels.get(idx, []):
+                    try:
+                        label.remove()
+                    except Exception:
+                        pass
+            self.material_segment_labels = {}
+        
+        # 9. Clear ALL text annotations from the graph (length labels, distance tags, etc.)
+        if hasattr(self, 'ax') and self.ax:
+            # Remove all text annotations
+            for text in list(self.ax.texts):
+                try:
+                    text.remove()
+                except Exception:
+                    pass
+            
+            # Clear the legend if present
+            legend = self.ax.get_legend()
+            if legend:
+                try:
+                    legend.remove()
+                except Exception:
+                    pass
+        
+        # 10. Clear road plane actors from 3D view (the planes along zero line)
+        if hasattr(self, 'renderer') and self.renderer:
+            if hasattr(self, 'road_surface_plane_actors'):
+                for actor in self.road_surface_plane_actors:
+                    try:
+                        if self.renderer.HasViewProp(actor):
+                            self.renderer.RemoveActor(actor)
+                    except Exception:
+                        pass
+                self.road_surface_plane_actors = []
+
+            # Clear road plane actors (left + right planes along zero line)
+            if hasattr(self, 'road_plane_actors'):
+                for actor in self.road_plane_actors:
+                    try:
+                        if self.renderer.HasViewProp(actor):
+                            self.renderer.RemoveActor(actor)
+                    except Exception:
+                        pass
+                self.road_plane_actors = []
+            
+            # Clear road plane center actor
+            if hasattr(self, 'road_plane_center_actor') and self.road_plane_center_actor:
+                try:
+                    if self.renderer.HasViewProp(self.road_plane_center_actor):
+                        self.renderer.RemoveActor(self.road_plane_center_actor)
+                except Exception:
+                    pass
+                self.road_plane_center_actor = None
+            
+            # Clear slider marker actor
+            if hasattr(self, 'slider_marker_actor') and self.slider_marker_actor:
+                try:
+                    if self.renderer.HasViewProp(self.slider_marker_actor):
+                        self.renderer.RemoveActor(self.slider_marker_actor)
+                except Exception:
+                    pass
+                self.slider_marker_actor = None
+        
+        # 11. Clear Zero Line from 2D graph
+        if hasattr(self, 'zero_graph_line') and self.zero_graph_line:
+            try:
+                self.zero_graph_line.remove()
+            except Exception:
+                pass
+            self.zero_graph_line = None
+        
+        # 10. Clear Zero Line actors from 3D view
+        if hasattr(self, 'renderer') and self.renderer:
+            # Remove zero line actor
+            if hasattr(self, 'zero_line_actor') and self.zero_line_actor:
+                try:
+                    if self.renderer.HasViewProp(self.zero_line_actor):
+                        self.renderer.RemoveActor(self.zero_line_actor)
+                except Exception:
+                    pass
+                self.zero_line_actor = None
+            
+            # Remove zero start point actor
+            if hasattr(self, 'zero_start_actor') and self.zero_start_actor:
+                try:
+                    if self.renderer.HasViewProp(self.zero_start_actor):
+                        self.renderer.RemoveActor(self.zero_start_actor)
+                except Exception:
+                    pass
+                self.zero_start_actor = None
+            
+            # Remove zero end point actor
+            if hasattr(self, 'zero_end_actor') and self.zero_end_actor:
+                try:
+                    if self.renderer.HasViewProp(self.zero_end_actor):
+                        self.renderer.RemoveActor(self.zero_end_actor)
+                except Exception:
+                    pass
+                self.zero_end_actor = None
+            
+            # Remove temporary zero actors
+            for actor in getattr(self, 'temp_zero_actors', []):
+                try:
+                    if self.renderer.HasViewProp(actor):
+                        self.renderer.RemoveActor(actor)
+                except Exception:
+                    pass
+            self.temp_zero_actors = []
+        
+        # 11. Reset Zero Line state variables
+        self.zero_line_set = False
+        self.zero_start_point = None
+        self.zero_end_point = None
+        self.zero_start_km = None
+        self.zero_start_chainage = None
+        self.zero_end_km = None
+        self.zero_end_chainage = None
+        self.zero_interval = None
+        self.zero_physical_dist = 0.0
+        self.zero_start_z = 0.0
+        self.drawing_zero_line = False
+        self.zero_points = []
+        
+        # 12. Reset state variables (but keep worksheet and point cloud)
+        self.baseline_widths = {}
+        self.curve_active = False
+        self.current_curve_text = ""
+        self.curve_start_x = None
+        self.material_drawing_active = False
+        self.active_material_index = None
+        self.active_line_type = None
+        
+        # 13. Reset checkboxes to unchecked state
+        try:
+            self.zero_line.setChecked(False)
+            self.surface_baseline.setChecked(False)
+            self.construction_line.setChecked(False)
+            self.road_surface_line.setChecked(False)
+            if hasattr(self, 'bridge_zero_line'):
+                self.bridge_zero_line.setChecked(False)
+            if hasattr(self, 'deck_line'):
+                self.deck_line.setChecked(False)
+            if hasattr(self, 'projection_line'):
+                self.projection_line.setChecked(False)
+            if hasattr(self, 'construction_dots_line'):
+                self.construction_dots_line.setChecked(False)
+        except Exception:
+            pass
+        
+        # 14. Clear Bridge Components from 3D view
+        self.clear_bridge_components()
+
+        # self.clear_baseline_text_actors()
+        
+        # 11. Redraw 2D canvas
+        self.canvas.draw_idle()
+        
+        # 12. Re-render 3D view
+        if hasattr(self, 'vtk_widget') and self.vtk_widget:
+            self.vtk_widget.GetRenderWindow().Render()
+        
+        self.message_text.append("Design layer cleared. Ready to draw new baselines.")
+
+
+    def clear_current_material_line(self, index=None):
+        """Clear the graphical representations of a specific material line or all material lines"""
+        if index is None:
+            # Clear ALL material lines
+            # Remove all polyline artists from 2D graph
+            for idx in list(self.material_polylines_artists.keys()):
+                for artist in self.material_polylines_artists.get(idx, []):
+                    try:
+                        artist.remove()
+                    except Exception:
+                        pass
+                if idx in self.material_polylines_artists:
+                    self.material_polylines_artists[idx].clear()
+            self.material_polylines_artists.clear()
+            
+            # Remove all fill patches
+            for idx in list(self.material_fill_patches.keys()):
+                for patch_dict in self.material_fill_patches.get(idx, []):
+                    if isinstance(patch_dict, dict):
+                        if 'bg' in patch_dict and patch_dict['bg']:
+                            try:
+                                patch_dict['bg'].remove()
+                            except Exception:
+                                pass
+                        if 'hatch' in patch_dict and patch_dict['hatch']:
+                            try:
+                                patch_dict['hatch'].remove()
+                            except Exception:
+                                pass
+                if idx in self.material_fill_patches:
+                    self.material_fill_patches[idx].clear()
+            self.material_fill_patches.clear()
+
+            # Remove all 3D actors
+            for idx in list(self.material_3d_actors.keys()):
+                for actor in self.material_3d_actors.get(idx, []):
+                    try:
+                        if hasattr(self, 'renderer') and self.renderer:
+                            if self.renderer.HasViewProp(actor):
+                                self.renderer.RemoveActor(actor)
+                    except Exception:
+                        pass
+                if idx in self.material_3d_actors:
+                    self.material_3d_actors[idx].clear()
+            self.material_3d_actors.clear()
+            
+            # Remove all segment labels
+            for idx in list(self.material_segment_labels.keys()):
+                for label in self.material_segment_labels.get(idx, []):
+                    try:
+                        label.remove()
+                    except Exception:
+                        pass
+                if idx in self.material_segment_labels:
+                    self.material_segment_labels[idx].clear()
+            self.material_segment_labels.clear()
+            
+            # Clear any preview line
+            if hasattr(self, 'current_material_line_artist') and self.current_material_line_artist:
+                try:
+                    self.current_material_line_artist.remove()
+                except Exception:
+                    pass
+                self.current_material_line_artist = None
+            
+            # Reset drawing points
+            self.material_drawing_points = []
+            
+            self.message_text.append("Cleared all material lines from the graph.")
+            
+        else:
+            # Clear specific material line
+            if index in self.material_polylines_artists:
+                for artist in self.material_polylines_artists[index]:
+                    if artist and artist in self.ax.lines:
+                        artist.remove()
+                self.material_polylines_artists[index].clear()
+                del self.material_polylines_artists[index]
+            
+            if index in self.material_fill_patches:
+                for patch_dict in self.material_fill_patches[index]:
+                    if 'bg' in patch_dict and patch_dict['bg']:
+                        try:
+                            patch_dict['bg'].remove()
+                        except Exception:
+                            pass
+                    if 'hatch' in patch_dict and patch_dict['hatch']:
+                        try:
+                            patch_dict['hatch'].remove()
+                        except Exception:
+                            pass
+                self.material_fill_patches[index].clear()
+                del self.material_fill_patches[index]
+
+            if index in self.material_3d_actors:
+                for actor in self.material_3d_actors[index]:
+                    try:
+                        if hasattr(self, 'renderer') and self.renderer:
+                            self.renderer.RemoveActor(actor)
+                    except Exception:
+                        pass
+                self.material_3d_actors[index].clear()
+                del self.material_3d_actors[index]
+            
+            if index in self.material_segment_labels:
+                for label in self.material_segment_labels[index]:
+                    if label and label in self.ax.texts:
+                        label.remove()
+                self.material_segment_labels[index].clear()
+                del self.material_segment_labels[index]
+            
+            # If this is the active material, clear preview too
+            if self.active_material_index == index:
+                if hasattr(self, 'current_material_line_artist') and self.current_material_line_artist:
+                    if self.current_material_line_artist in self.ax.lines:
+                        self.current_material_line_artist.remove()
+                    self.current_material_line_artist = None
+                self.material_drawing_points = []
+                
+                # Uncheck the checkbox if it exists
+                if index < len(self.material_items):
+                    item = self.material_items[index]
+                    if item['checkbox']:
+                        item['checkbox'].setChecked(False)
+                
+                self.active_material_index = None
+                self.active_line_type = None
+            
+            self.message_text.append(f"Cleared material line M{index+1} from the graph.")
+        
+        # Redraw the canvas
+        self.canvas.draw_idle()
+        if hasattr(self, 'vtkWidget') and self.vtkWidget:
+            rw = self.vtkWidget.GetRenderWindow()
+            if rw:
+                rw.Render()
+
+# ===========================================================================================================================================================
+    def focus_camera_on_full_cloud(self):
+        """Focus camera on the entire point cloud"""
+        if not self.point_cloud or not self.point_cloud_actor:
+            return
+        try:
+            bounds = self.point_cloud_actor.GetBounds()
+            if bounds[0] >= bounds[1]:  # Invalid bounds
+                return
+            center = [(bounds[0] + bounds[1]) / 2,
+                      (bounds[2] + bounds[3]) / 2,
+                      (bounds[4] + bounds[5]) / 2]
+            size_x = bounds[1] - bounds[0]
+            size_y = bounds[3] - bounds[2]
+            size_z = bounds[5] - bounds[4]
+            avg_size = (size_x + size_y + size_z) / 3.0
+
+            camera = self.renderer.GetActiveCamera()
+            camera.SetFocalPoint(*center)
+            offset = avg_size * 1.8  # Slightly farther for full view
+            camera.SetPosition(center[0] + offset, center[1], center[2] + offset * 0.2)
+            camera.SetViewUp(0, 0, 1)
+            camera.SetViewAngle(15.0)
+            self.renderer.ResetCameraClippingRange()
+            self.vtk_widget.GetRenderWindow().Render()
+        except Exception as e:
+            print(f"Error in full cloud focus: {e}")
+
+    def _focus_camera_to_bbox(self, min_pt, max_pt):
+        """Position the camera to frame the given axis-aligned bbox (min_pt, max_pt)."""
+        try:
+            center = [(min_pt[0] + max_pt[0]) / 2.0,
+                      (min_pt[1] + max_pt[1]) / 2.0,
+                      (min_pt[2] + max_pt[2]) / 2.0]
+
+            size_x = max_pt[0] - min_pt[0]
+            size_y = max_pt[1] - min_pt[1]
+            size_z = max_pt[2] - min_pt[2]
+            max_dim = max(size_x, size_y, size_z, 1.0)
+
+            # offset distance: scale with bbox size, but stay closer for stronger zoom
+            offset = max_dim * 1.15
+
+            camera = self.renderer.GetActiveCamera()
+            camera.SetFocalPoint(*center)
+            # position camera obliquely: offset along X and above Z
+            camera.SetPosition(center[0] + offset, center[1], center[2] + offset * 0.25)
+            camera.SetViewUp(0, 0, 1)
+            try:
+                camera.SetViewAngle(12.0)
+            except Exception:
+                pass
+            self.renderer.ResetCameraClippingRange()
+            if hasattr(self, 'vtk_widget') and self.vtk_widget:
+                self.vtk_widget.GetRenderWindow().Render()
+        except Exception as e:
+            print(f"Error in _focus_camera_to_bbox: {e}")
+    
+    
+    # ================== Camera View: Deck Robot Assembly Added by Adinath Kalbande: 02/09/2026 ==================
+    def _create_deck_robot_assembly(self):
+        """Create the humanoid robot assembly from VTK geometric primitives."""
+        import vtk
+        assembly = vtk.vtkAssembly()
+
+        # Color Palette
+        armor_white = (0.9, 0.92, 0.95)
+        joint_dark  = (0.15, 0.15, 0.18)
+        glow_cyan   = (0.0, 0.85, 1.0)
+        gold_accent = (0.85, 0.65, 0.15)
+
+        def create_robot_part(source, color, pos=(0, 0, 0), rot=(0, 0, 0), scale=(1, 1, 1), specular=0.6, spec_power=30):
+            """Utility function to configure mapper, actor, material properties and transformation."""
+            mapper = vtk.vtkPolyDataMapper()
+            mapper.SetInputConnection(source.GetOutputPort())
+
+            actor = vtk.vtkActor()
+            actor.SetMapper(mapper)
+
+            prop = actor.GetProperty()
+            prop.SetColor(color)
+            prop.SetSpecular(specular)
+            prop.SetSpecularPower(spec_power)
+            prop.SetInterpolationToPhong()
+
+            actor.SetScale(scale)
+            actor.RotateX(rot[0])
+            actor.RotateY(rot[1])
+            actor.RotateZ(rot[2])
+            actor.SetPosition(pos)
+
+            return actor
+
+        self._robot_limbs = {}
+
+        # ------------------- HEAD ASSEMBLY -------------------
+        head_assembly = vtk.vtkAssembly()
+        head_assembly.SetOrigin(0.0, 3.65, 0.0)
+
+        head = vtk.vtkSphereSource()
+        head.SetRadius(0.6)
+        head.SetPhiResolution(40)
+        head.SetThetaResolution(40)
+        head_assembly.AddPart(create_robot_part(head, armor_white, pos=(0, 4.3, 0), scale=(0.9, 1.1, 1.0)))
+
+        # Visor (Glowing LED)
+        visor = vtk.vtkCubeSource()
+        visor.SetXLength(0.7)
+        visor.SetYLength(0.2)
+        visor.SetZLength(0.4)
+        visor_actor = create_robot_part(visor, glow_cyan, pos=(0, 4.4, 0.45), specular=1.0, spec_power=80)
+        visor_actor.GetProperty().SetAmbient(0.8)
+        head_assembly.AddPart(visor_actor)
+
+        # Neck Joint
+        neck = vtk.vtkCylinderSource()
+        neck.SetRadius(0.25)
+        neck.SetHeight(0.5)
+        neck.SetResolution(30)
+        head_assembly.AddPart(create_robot_part(neck, joint_dark, pos=(0, 3.65, 0)))
+
+        assembly.AddPart(head_assembly)
+        self._robot_limbs['head'] = head_assembly
+
+        # ------------------- TORSO & CORE -------------------
+        # Upper Chest Armor
+        chest = vtk.vtkCubeSource()
+        chest.SetXLength(2.2)
+        chest.SetYLength(1.4)
+        chest.SetZLength(1.2)
+        assembly.AddPart(create_robot_part(chest, armor_white, pos=(0, 2.7, 0)))
+
+        # Chest Power Core (Glowing Sphere)
+        core = vtk.vtkSphereSource()
+        core.SetRadius(0.3)
+        core.SetPhiResolution(30)
+        core_actor = create_robot_part(core, glow_cyan, pos=(0, 2.8, 0.55), specular=1.0)
+        core_actor.GetProperty().SetAmbient(0.9)
+        assembly.AddPart(core_actor)
+
+        # Spine/Abdomen Mechanical Core & Armored Plates (Matched to Chest Size X=2.2, Z=1.2)
+        abdomen_core = vtk.vtkCubeSource()
+        abdomen_core.SetXLength(2.1)
+        abdomen_core.SetYLength(1.05)
+        abdomen_core.SetZLength(1.15)
+        assembly.AddPart(create_robot_part(abdomen_core, joint_dark, pos=(0, 1.48, 0)))
+
+        # Tiered Abdominal Rib Plates matching chest width
+        for i, (width_x, y_pos) in enumerate([(2.16, 1.78), (2.06, 1.48), (1.96, 1.18)]):
+            rib_plate = vtk.vtkCubeSource()
+            rib_plate.SetXLength(width_x)
+            rib_plate.SetYLength(0.26)
+            rib_plate.SetZLength(1.18 - (i * 0.03))
+            assembly.AddPart(create_robot_part(rib_plate, joint_dark, pos=(0, y_pos, 0)))
+
+        # Side Mechanical Cylinders / Waist Actuators
+        for side in [-1, 1]:
+            actuator = vtk.vtkCylinderSource()
+            actuator.SetRadius(0.18)
+            actuator.SetHeight(1.0)
+            actuator.SetResolution(24)
+            assembly.AddPart(create_robot_part(actuator, joint_dark, pos=(side * 0.9, 1.48, 0)))
+
+        # Pelvis Armor
+        pelvis = vtk.vtkCubeSource()
+        pelvis.SetXLength(1.9)
+        pelvis.SetYLength(0.7)
+        pelvis.SetZLength(1.0)
+        assembly.AddPart(create_robot_part(pelvis, armor_white, pos=(0, 0.6, 0)))
+
+        # ------------------- ARMS & SHOULDERS -------------------
+        for side, side_name in [(-1, 'left'), (1, 'right')]:
+            arm_assembly = vtk.vtkAssembly()
+            arm_assembly.SetOrigin(side * 1.55, 2.8, 0.0)
+
+            # Shoulder Ball Joints
+            shoulder_joint = vtk.vtkSphereSource()
+            shoulder_joint.SetRadius(0.45)
+            arm_assembly.AddPart(create_robot_part(shoulder_joint, joint_dark, pos=(side * 1.35, 2.8, 0)))
+
+            # Shoulder Armor Pads
+            pad = vtk.vtkSphereSource()
+            pad.SetRadius(0.55)
+            arm_assembly.AddPart(create_robot_part(pad, armor_white, pos=(side * 1.45, 2.95, 0), scale=(1.1, 0.7, 1.1)))
+
+            # Biceps
+            bicep = vtk.vtkCylinderSource()
+            bicep.SetRadius(0.28)
+            bicep.SetHeight(1.2)
+            arm_assembly.AddPart(create_robot_part(bicep, armor_white, pos=(side * 1.55, 1.9, 0)))
+
+            # Elbow Joints
+            elbow = vtk.vtkSphereSource()
+            elbow.SetRadius(0.3)
+            arm_assembly.AddPart(create_robot_part(elbow, gold_accent, pos=(side * 1.55, 1.2, 0)))
+
+            # Forearms
+            forearm = vtk.vtkCylinderSource()
+            forearm.SetRadius(0.25)
+            forearm.SetHeight(1.2)
+            arm_assembly.AddPart(create_robot_part(forearm, armor_white, pos=(side * 1.55, 0.5, 0)))
+
+            # Hands
+            hand = vtk.vtkCubeSource()
+            hand.SetXLength(0.25)
+            hand.SetYLength(0.4)
+            hand.SetZLength(0.3)
+            arm_assembly.AddPart(create_robot_part(hand, joint_dark, pos=(side * 1.55, -0.3, 0)))
+
+            assembly.AddPart(arm_assembly)
+            self._robot_limbs[f'{side_name}_arm'] = arm_assembly
+
+        # ------------------- LEGS -------------------
+        for side, side_name in [(-1, 'left'), (1, 'right')]:
+            leg_assembly = vtk.vtkAssembly()
+            leg_assembly.SetOrigin(side * 0.65, 0.25, 0.0)
+
+            # Hip Joints
+            hip = vtk.vtkSphereSource()
+            hip.SetRadius(0.4)
+            leg_assembly.AddPart(create_robot_part(hip, joint_dark, pos=(side * 0.65, 0.25, 0)))
+
+            # Thighs (Armor Plated)
+            thigh = vtk.vtkCylinderSource()
+            thigh.SetRadius(0.38)
+            thigh.SetHeight(1.6)
+            leg_assembly.AddPart(create_robot_part(thigh, armor_white, pos=(side * 0.65, -0.7, 0)))
+
+            # Knee Joints
+            knee = vtk.vtkSphereSource()
+            knee.SetRadius(0.33)
+            leg_assembly.AddPart(create_robot_part(knee, gold_accent, pos=(side * 0.65, -1.6, 0.05)))
+
+            # Lower Legs / Shins
+            shin = vtk.vtkCylinderSource()
+            shin.SetRadius(0.32)
+            shin.SetHeight(1.7)
+            leg_assembly.AddPart(create_robot_part(shin, armor_white, pos=(side * 0.65, -2.5, 0)))
+
+            # Feet
+            foot = vtk.vtkCubeSource()
+            foot.SetXLength(0.5)
+            foot.SetYLength(0.25)
+            foot.SetZLength(0.9)
+            leg_assembly.AddPart(create_robot_part(foot, joint_dark, pos=(side * 0.65, -3.45, 0.2)))
+
+            assembly.AddPart(leg_assembly)
+            self._robot_limbs[f'{side_name}_leg'] = leg_assembly
+
+        self._deck_robot_assembly = assembly
+        self._deck_robot_actor = assembly
+        return assembly
+
+    def _get_road_surface_point_at_distance(self, dist):
+        """Returns (pos_xyz, (ux, uy), total_length) at distance along road surface baseline."""
+        import numpy as np
+        import math
+
+        # 1. Master curved path samples
+        if hasattr(self, 'master_curved_path_samples') and self.master_curved_path_samples:
+            samples = self.master_curved_path_samples
+            n = len(samples)
+            if n > 0:
+                chs = [s.get('ch', float(i)) for i, s in enumerate(samples)]
+                start_ch = chs[0]
+                end_ch = chs[-1]
+                total_len = max(end_ch - start_ch, 1.0)
+                target_ch = start_ch + max(0.0, min(dist, total_len))
+
+                idx = 0
+                for i in range(n - 1):
+                    if chs[i] <= target_ch <= chs[i+1]:
+                        idx = i
+                        break
+                    if target_ch > chs[i+1]:
+                        idx = i + 1
+
+                if idx >= n - 1:
+                    idx = max(0, n - 2)
+
+                s0 = samples[idx]
+                s1 = samples[idx + 1] if idx + 1 < n else samples[idx]
+                ch0 = chs[idx]
+                ch1 = chs[idx + 1] if idx + 1 < n else chs[idx]
+                t = 0.0 if abs(ch1 - ch0) < 1e-6 else (target_ch - ch0) / (ch1 - ch0)
+                t = max(0.0, min(1.0, t))
+
+                p0 = np.array(s0.get('center', [0, 0, 0]), dtype=float)
+                p1 = np.array(s1.get('center', [0, 0, 0]), dtype=float)
+                pos = p0 + t * (p1 - p0)
+
+                # Relative Z elevation from baseline data if present
+                rel_z = 0.0
+                if hasattr(self, 'loaded_baselines') and self.loaded_baselines:
+                    for lk in ['road_surface', 'surface', 'road_surface_baseline']:
+                        if lk in self.loaded_baselines:
+                            rel_z = self.interpolate_rel_z_at_chainage(self.loaded_baselines[lk], target_ch)
+                            break
+                elif hasattr(self, 'line_types'):
+                    for lk in ['road_surface', 'surface', 'road_surface_baseline']:
+                        if lk in self.line_types and self.line_types[lk].get('polylines'):
+                            polys = self.line_types[lk]['polylines']
+                            if polys and len(polys[0]) > 0:
+                                p_chs = [pt[0] for pt in polys[0]]
+                                p_zs = [pt[1] for pt in polys[0]]
+                                rel_z = float(np.interp(target_ch, p_chs, p_zs))
+                                break
+                pos[2] = pos[2] + rel_z
+
+                dir_vec = p1 - p0 if np.linalg.norm(p1 - p0) > 1e-6 else s0.get('dir', np.array([0.0, 1.0, 0.0]))
+                dx, dy = float(dir_vec[0]), float(dir_vec[1])
+                norm_xy = math.sqrt(dx * dx + dy * dy)
+                ux, uy = (dx / norm_xy, dy / norm_xy) if norm_xy > 1e-6 else (0.0, 1.0)
+                return list(pos), (ux, uy), total_len
+
+        # 2. 3D baseline points from design layer
+        if hasattr(self, 'get_road_baseline_points_3d'):
+            try:
+                pts_3d = self.get_road_baseline_points_3d()
+                if pts_3d and len(pts_3d) > 0:
+                    chs = [p[0] for p in pts_3d]
+                    start_ch, end_ch = chs[0], chs[-1]
+                    total_len = max(end_ch - start_ch, 1.0)
+                    target_ch = start_ch + max(0.0, min(dist, total_len))
+
+                    n = len(pts_3d)
+                    if n == 1:
+                        pos = [pts_3d[0][1], pts_3d[0][2], pts_3d[0][3]]
+                        return pos, (0.0, 1.0), total_len
+
+                    idx = 0
+                    for i in range(n - 1):
+                        if chs[i] <= target_ch <= chs[i+1]:
+                            idx = i
+                            break
+                        if target_ch > chs[i+1]:
+                            idx = i + 1
+                    idx = max(0, min(idx, n - 2))
+
+                    p0 = np.array([pts_3d[idx][1], pts_3d[idx][2], pts_3d[idx][3]], dtype=float)
+                    p1 = np.array([pts_3d[idx+1][1], pts_3d[idx+1][2], pts_3d[idx+1][3]], dtype=float)
+                    ch0, ch1 = chs[idx], chs[idx+1]
+                    t = 0.0 if abs(ch1 - ch0) < 1e-6 else (target_ch - ch0) / (ch1 - ch0)
+                    t = max(0.0, min(1.0, t))
+                    pos = p0 + t * (p1 - p0)
+                    dir_vec = p1 - p0
+                    dx, dy = float(dir_vec[0]), float(dir_vec[1])
+                    norm_xy = math.sqrt(dx * dx + dy * dy)
+                    ux, uy = (dx / norm_xy, dy / norm_xy) if norm_xy > 1e-6 else (0.0, 1.0)
+                    return list(pos), (ux, uy), total_len
+            except Exception as e:
+                print(f"Error in _get_road_surface_point_at_distance: {e}")
+
+        # 3. 2D polylines mapped to 3D zero line
+        if hasattr(self, 'zero_start_point') and hasattr(self, 'zero_end_point') and self.zero_start_point is not None and self.zero_end_point is not None:
+            total_d = getattr(self, 'total_distance', 150.0)
+            if total_d <= 0:
+                total_d = 150.0
+            dist_clamped = max(0.0, min(dist, total_d))
+            t = dist_clamped / total_d
+            xy = self.zero_start_point + t * (self.zero_end_point - self.zero_start_point)
+            
+            rel_z = 0.0
+            if hasattr(self, 'line_types'):
+                for lk in ['road_surface', 'surface', 'road_surface_baseline']:
+                    if lk in self.line_types and self.line_types[lk].get('polylines'):
+                        polys = self.line_types[lk]['polylines']
+                        if polys and len(polys[0]) > 0:
+                            p_chs = [pt[0] for pt in polys[0]]
+                            p_zs = [pt[1] for pt in polys[0]]
+                            rel_z = float(np.interp(dist_clamped, p_chs, p_zs))
+                            break
+
+            z_val = getattr(self, 'zero_start_z', 0.0) + rel_z
+            pos = [float(xy[0]), float(xy[1]), float(z_val)]
+            dir_vec = self.zero_end_point - self.zero_start_point
+            dx, dy = float(dir_vec[0]), float(dir_vec[1])
+            norm_xy = math.sqrt(dx * dx + dy * dy)
+            ux, uy = (dx / norm_xy, dy / norm_xy) if norm_xy > 1e-6 else (0.0, 1.0)
+            return pos, (ux, uy), total_d
+
+        # 4. Fallback
+        pos = [0.0, 0.0, 0.0]
+        if hasattr(self, 'renderer') and self.renderer:
+            cam = self.renderer.GetActiveCamera()
+            if cam:
+                fp = cam.GetFocalPoint()
+                pos = [fp[0], fp[1], fp[2]]
+        return pos, (0.0, 1.0), 100.0
+
+    def _update_deck_robot_transform(self, x, y, z, facing_yaw):
+        """Update robot's 3D position and facing direction transform."""
+        import vtk
+        import math
+
+        if not hasattr(self, '_deck_robot_assembly') or self._deck_robot_assembly is None:
+            return
+
+        ux = math.cos(facing_yaw)
+        uy = math.sin(facing_yaw)
+
+        # Scale robot to 5 feet (1.524 meters)
+        target_height_m = 5.0 * 0.3048
+        raw_height = 8.535
+        robot_scale = target_height_m / raw_height
+
+        transform = vtk.vtkTransform()
+        transform.PostMultiply()
+        transform.Translate(0.0, 3.575, 0.0)
+        transform.Scale(robot_scale, robot_scale, robot_scale)
+
+        rot_mat = vtk.vtkMatrix4x4()
+        rot_mat.SetElement(0, 0, -uy)
+        rot_mat.SetElement(0, 1, 0.0)
+        rot_mat.SetElement(0, 2, ux)
+        rot_mat.SetElement(0, 3, 0.0)
+
+        rot_mat.SetElement(1, 0, ux)
+        rot_mat.SetElement(1, 1, 0.0)
+        rot_mat.SetElement(1, 2, uy)
+        rot_mat.SetElement(1, 3, 0.0)
+
+        rot_mat.SetElement(2, 0, 0.0)
+        rot_mat.SetElement(2, 1, 1.0)
+        rot_mat.SetElement(2, 2, 0.0)
+        rot_mat.SetElement(2, 3, 0.0)
+
+        rot_mat.SetElement(3, 0, 0.0)
+        rot_mat.SetElement(3, 1, 0.0)
+        rot_mat.SetElement(3, 2, 0.0)
+        rot_mat.SetElement(3, 3, 1.0)
+
+        transform.Concatenate(rot_mat)
+        transform.Translate(x, y, z)
+        self._deck_robot_assembly.SetUserTransform(transform)
+
+    def _update_deck_robot_camera(self, x, y, z, facing_yaw):
+        """Update third-person camera perspective behind the robot along its facing direction."""
+        import math
+
+        if not hasattr(self, 'renderer') or not self.renderer:
+            return
+
+        ux = math.cos(facing_yaw)
+        uy = math.sin(facing_yaw)
+
+        cam_dist = 5.0
+        cam_height = 1.6
+        cam_x = x - cam_dist * ux
+        cam_y = y - cam_dist * uy
+        cam_z = z + cam_height
+
+        focal_dist = 50.0
+        focal_x = x + focal_dist * ux
+        focal_y = y + focal_dist * uy
+        focal_z = z + cam_height * 0.8
+
+        camera = self.renderer.GetActiveCamera()
+        if camera:
+            camera.SetPosition(cam_x, cam_y, cam_z)
+            camera.SetFocalPoint(focal_x, focal_y, focal_z)
+            camera.SetViewUp(0.0, 0.0, 1.0)
+            camera.SetViewAngle(55.0)
+            camera.SetClippingRange(0.1, 5000.0)
+
+        if hasattr(self, 'vtk_widget') and self.vtk_widget:
+            self.vtk_widget.GetRenderWindow().Render()
+
+    # ===== VEDANT CHANGE robot_support_surface START | 22-09-2026 =====
+    # Use existing footpath and divider geometry beneath the robot.
+    def _get_robot_support_surface_z(self, x, y, road_z, layer_folder, lane_name):
+        """Return the existing footpath/divider top at this position, or road height."""
+        import vtk
+        if not layer_folder or not lane_name:
+            return road_z
+        layer_key = os.path.normcase(os.path.abspath(layer_folder))
+        tops = []
+        for actor in getattr(self, 'road_asset_actors', []):
+            key = getattr(actor, '_position_asset_key', None)
+            if (not key or len(key) < 3 or key[0] != layer_key
+                    or str(key[1]).lower() not in ('footpath', 'divider')
+                    or key[2] != lane_name or not actor.GetVisibility()
+                    or not self.renderer.HasViewProp(actor)):
+                continue
+            surface = getattr(actor, '_baseline_point_source', None)
+            if surface is None or surface.GetNumberOfCells() == 0:
+                continue
+            transform = vtk.vtkTransform()
+            transform.SetMatrix(actor.GetMatrix())
+            world = vtk.vtkTransformPolyDataFilter()
+            world.SetTransform(transform)
+            world.SetInputData(surface)
+            world.Update()
+            mesh = world.GetOutput()
+            bounds = mesh.GetBounds()
+            if not (bounds[0] <= x <= bounds[1] and bounds[2] <= y <= bounds[3]):
+                continue
+            # Extend the ray beyond both faces; this margin is not a placement height.
+            margin = max(bounds[5] - bounds[4], 1.0)
+            locator = vtk.vtkOBBTree()
+            locator.SetDataSet(mesh)
+            locator.BuildLocator()
+            hits = vtk.vtkPoints()
+            locator.IntersectWithLine((x, y, bounds[5] + margin),
+                                      (x, y, bounds[4] - margin), hits, None)
+            if hits.GetNumberOfPoints():
+                tops.append(max(hits.GetPoint(i)[2] for i in range(hits.GetNumberOfPoints())))
+        return max(tops) if tops else road_z
+    # ===== VEDANT CHANGE robot_support_surface END | 22-09-2026 =====
+
+    def _move_deck_robot(self, step_dist):
+        """Move the robot forward (step_dist > 0) or backward (step_dist < 0) along road track on mouse scroll.
+        Lateral position (fixed_t) is locked so looking/turning left/right does not cause lateral deviation into the road."""
+        if not hasattr(self, '_deck_robot_assembly') or self._deck_robot_assembly is None:
+            return
+        if not hasattr(self, '_robot_walk_state') or not self._robot_walk_state:
+            return
+
+        import math
+        state = self._robot_walk_state
+        facing_yaw = state.get('facing_yaw', state.get('yaw', 0.0))
+        yaw = state.get('yaw', 0.0)
+        start_x = state['start_x']
+        start_y = state['start_y']
+        deck_top_z = state['deck_top_z']
+
+        min_s = state.get('min_s', 0.0)
+        max_s = state.get('max_s', state.get('max_distance', 150.0))
+        fixed_t = state.get('fixed_t', state.get('lateral_offset_t', 0.0))
+
+        # Check orientation relative to road forward:
+        # If facing forward hemisphere (cos >= 0), forward step moves +s along road.
+        # If facing backward hemisphere (cos < 0), forward step moves -s along road.
+        cos_rel = math.cos(facing_yaw - yaw)
+        sign = 1.0 if cos_rel >= 0 else -1.0
+        step_s = step_dist * sign
+
+        # ===== VEDANT CHANGE robot_curve_lane_turn START | 02-10-2026 =====
+        # Keep robot inside selected lane along curves and rotate robot and camera with road curvature
+        curr_s = state.get('curr_s', 0.0)
+        start_s = state.get('start_s', 5.0)
+        new_s = curr_s + step_s
+
+        # The actual station distance along the road baseline
+        target_road_dist = start_s + new_s
+        cur_dist_query = max(0.0, min(max_s, target_road_dist))
+        s_clamped = cur_dist_query - start_s
+
+        # Follow road curve if baseline / master curved path samples are available
+        curve_success = False
+        new_road_yaw = yaw
+        if hasattr(self, '_get_road_surface_point_at_distance'):
+            try:
+                pos_center, (ux, uy), _ = self._get_road_surface_point_at_distance(cur_dist_query)
+                if pos_center and len(pos_center) >= 3:
+                    # ux, uy is the unit forward tangent along the road curve at cur_dist_query
+                    # (-uy, ux) is the perpendicular normal pointing left of the road curve
+                    new_x = pos_center[0] + fixed_t * (-uy)
+                    new_y = pos_center[1] + fixed_t * ux
+                    if not state.get('is_ground_mode', False):
+                        deck_top_z = pos_center[2]
+                        state['deck_top_z'] = deck_top_z
+                    new_road_yaw = math.atan2(uy, ux)
+                    curve_success = True
+            except Exception:
+                curve_success = False
+
+        if not curve_success:
+            # Fallback for straight line if curve query fails
+            fwd_x = math.cos(yaw)
+            fwd_y = math.sin(yaw)
+            left_x = -math.sin(yaw)
+            left_y = math.cos(yaw)
+            new_x = start_x + (s_clamped * fwd_x) + (fixed_t * left_x)
+            new_y = start_y + (s_clamped * fwd_y) + (fixed_t * left_y)
+            new_road_yaw = yaw
+
+        # In ground mode, sample terrain point cloud elevation around new position
+        if state.get('is_ground_mode', False) and hasattr(self, 'point_cloud') and self.point_cloud:
+            try:
+                import numpy as np
+                pts = np.asarray(self.point_cloud.points)
+                mask = (
+                    (pts[:, 0] >= new_x - 3.0) & (pts[:, 0] <= new_x + 3.0) &
+                    (pts[:, 1] >= new_y - 3.0) & (pts[:, 1] <= new_y + 3.0)
+                )
+                sub = pts[mask]
+                if len(sub) > 0:
+                    deck_top_z = float(np.percentile(sub[:, 2], 98))
+                    state['deck_top_z'] = deck_top_z
+            except Exception:
+                pass
+
+        # Rotate robot and camera facing direction with the curve of the road
+        relative_facing = facing_yaw - yaw
+        new_facing_yaw = new_road_yaw + relative_facing
+
+        curr_x = state.get('robot_x', start_x)
+        curr_y = state.get('robot_y', start_y)
+        dist_moved = math.hypot(new_x - curr_x, new_y - curr_y)
+        if dist_moved < 1e-4:
+            # Reached boundary
+            return
+
+        state['curr_s'] = s_clamped
+        state['robot_x'] = new_x
+        state['robot_y'] = new_y
+        state['yaw'] = new_road_yaw
+        state['facing_yaw'] = new_facing_yaw
+        facing_yaw = new_facing_yaw
+        yaw = new_road_yaw
+        # ===== VEDANT CHANGE robot_curve_lane_turn END | 02-10-2026 =====
+
+        # ===== VEDANT CHANGE robot_support_surface START | 22-09-2026 =====
+        # Use existing footpath and divider geometry beneath the robot.
+        if state.get('support_lane_name') and not state.get('is_ground_mode', False):
+            deck_top_z = self._get_robot_support_surface_z(
+                new_x, new_y, deck_top_z, state.get('support_layer_folder'),
+                state['support_lane_name'])
+            state['deck_top_z'] = deck_top_z
+        # ===== VEDANT CHANGE robot_support_surface END | 22-09-2026 =====
+
+        # Track continuous walking distance for limb gait cycle and body bobbing
+        walk_dist = state.get('walk_dist', 0.0) + dist_moved
+        state['walk_dist'] = walk_dist
+
+        step_stride = 2.5
+        walk_cycle = walk_dist / step_stride
+        bob_z = abs(math.sin(walk_cycle * math.pi)) * 0.015
+        robot_z = deck_top_z + bob_z
+
+        # Update robot position & orientation
+        self._update_deck_robot_transform(new_x, new_y, robot_z, facing_yaw)
+
+        # Update arms and legs walking gait animation (slowed down, gentle natural rhythm)
+        if hasattr(self, '_robot_limbs') and self._robot_limbs:
+            phase = walk_cycle * math.pi
+            arm_amp = 15.0   # Gentle arm swing angle in degrees
+            leg_amp = 16.0   # Gentle leg step angle in degrees
+
+            s_sin = math.sin(phase)
+            sign = 1.0 if step_dist >= 0 else -1.0
+            left_arm_angle = -arm_amp * s_sin * sign
+            right_arm_angle = arm_amp * s_sin * sign
+            left_leg_angle = leg_amp * s_sin * sign
+            right_leg_angle = -leg_amp * s_sin * sign
+
+            limbs = self._robot_limbs
+            if 'left_arm' in limbs and limbs['left_arm']:
+                limbs['left_arm'].SetOrientation(left_arm_angle, 0, 0)
+            if 'right_arm' in limbs and limbs['right_arm']:
+                limbs['right_arm'].SetOrientation(right_arm_angle, 0, 0)
+            if 'left_leg' in limbs and limbs['left_leg']:
+                limbs['left_leg'].SetOrientation(left_leg_angle, 0, 0)
+            if 'right_leg' in limbs and limbs['right_leg']:
+                limbs['right_leg'].SetOrientation(right_leg_angle, 0, 0)
+
+        # Update camera perspective along the facing direction
+        self._update_deck_robot_camera(new_x, new_y, deck_top_z, facing_yaw)
+
+        if hasattr(self, 'vtk_widget') and self.vtk_widget:
+            self.vtk_widget.GetRenderWindow().Render()
+    # =============== Camera View: Turn robot with Camera Added by Adinath Kalbande: 02-09-2026========================================
+    def _turn_deck_robot_relative(self, delta_deg):
+        """Turn robot and camera by delta_deg (+30 for Left, -30 for Right)."""
+        if not hasattr(self, '_robot_walk_state') or not self._robot_walk_state:
+            return
+        import math
+        state = self._robot_walk_state
+        facing_yaw = state.get('facing_yaw', state.get('yaw', 0.0))
+        facing_yaw += math.radians(delta_deg)
+        state['facing_yaw'] = facing_yaw
+
+        robot_x = state.get('robot_x', state['start_x'])
+        robot_y = state.get('robot_y', state['start_y'])
+        deck_top_z = state.get('deck_top_z', 0.0)
+
+        self._update_deck_robot_transform(robot_x, robot_y, deck_top_z, facing_yaw)
+        self._update_deck_robot_camera(robot_x, robot_y, deck_top_z, facing_yaw)
+        if hasattr(self, 'vtk_widget') and self.vtk_widget:
+            self.vtk_widget.GetRenderWindow().Render()
+
+    def _turn_deck_robot(self, direction):
+        """Apply the keyboard direction command to the robot camera."""
+        if direction == 'left':
+            self._turn_deck_robot_relative(30.0)
+        elif direction == 'right':
+            self._turn_deck_robot_relative(-30.0)
+        elif direction == 'forward':
+            self._set_deck_robot_facing_mode('front')
+        elif direction == 'backward':
+            self._set_deck_robot_facing_mode('back')
+
+    def _set_deck_robot_facing_mode(self, mode):
+        """Set robot and camera facing direction: 'front' (forward) or 'back' (backward/180 deg)."""
+        if not hasattr(self, '_robot_walk_state') or not self._robot_walk_state:
+            return
+        import math
+        state = self._robot_walk_state
+        yaw = state.get('yaw', 0.0)
+        facing_yaw = yaw if mode == 'front' else (yaw + math.pi)
+        state['facing_yaw'] = facing_yaw
+
+        robot_x = state.get('robot_x', state['start_x'])
+        robot_y = state.get('robot_y', state['start_y'])
+        deck_top_z = state.get('deck_top_z', 0.0)
+
+        self._update_deck_robot_transform(robot_x, robot_y, deck_top_z, facing_yaw)
+        self._update_deck_robot_camera(robot_x, robot_y, deck_top_z, facing_yaw)
+        if hasattr(self, 'vtk_widget') and self.vtk_widget:
+            self.vtk_widget.GetRenderWindow().Render()
+    # ===========================================================================================================
+    def _setup_robot_wheel_observers(self):
+        """Attach MouseWheel observers to VTK interactor for scrolling robot forward/backward."""
+        if hasattr(self, 'vtk_widget') and self.vtk_widget:
+            self.vtk_widget.installEventFilter(self)
+
+        if hasattr(self, 'interactor') and self.interactor:
+            if not hasattr(self, '_robot_wheel_observers_installed') or not self._robot_wheel_observers_installed:
+                self._robot_wheel_observers_installed = True
+
+                # ===== VEDANT CHANGE mouse_scroll_camera_fix START | 23-09-2026 =====
+                # Only move robot if robot mode is explicitly active, robot exists, and zero line travel is not running
+                def _on_wheel_forward(obj, event):
+                    if (getattr(self, '_robot_mode_active', False)
+                            and getattr(self, '_deck_robot_assembly', None) is not None):
+                        self._move_deck_robot(0.6)
+                        obj.SetAbortFlag(1)
+
+                def _on_wheel_backward(obj, event):
+                    if (getattr(self, '_robot_mode_active', False)
+                            and getattr(self, '_deck_robot_assembly', None) is not None):
+                        self._move_deck_robot(-0.6)
+                        obj.SetAbortFlag(1)
+                # ===== VEDANT CHANGE mouse_scroll_camera_fix END | 23-09-2026 =====
+
+                self.interactor.AddObserver('MouseWheelForwardEvent', _on_wheel_forward, 10.0)
+                self.interactor.AddObserver('MouseWheelBackwardEvent', _on_wheel_backward, 10.0)
+
+    def on_view_top_clicked(self):
+        """Place robot on road surface (Left/Right lane if lane markings exist, else Center)."""
+        import math
+        # ===== VEDANT CHANGE robot_lane_import START | 22-09-2026 =====
+        # Import the JSON manager before loading robot lane choices.
+        from json_manager import DesignConstructionManager
+        # ===== VEDANT CHANGE robot_lane_import END | 22-09-2026 =====
+        try:
+            lateral_offset_t = 0.0
+            # ===== VEDANT CHANGE robot_lane_dropdown START | 22-09-2026 =====
+            # Select robot lanes using saved design names and widths.
+            selected_lane_name = "Centerline"
+            # ===== VEDANT CHANGE top_lane_confirmation START | 22-09-2026 =====
+            # Always show lane selection and change placement only after confirmation.
+            lane_options = []
+            lanes = {}
+            lane_error = None
+            # ===== VEDANT CHANGE top_lane_confirmation END | 22-09-2026 =====
+            try:
+                layer_folder = getattr(self, 'current_design_layer_path', None)
+                if not layer_folder:
+                    worksheet = getattr(self, 'current_worksheet_name', None)
+                    layer_name = getattr(self, 'current_layer_name', None)
+                    if worksheet and layer_name:
+                        layer_folder = os.path.join(self.WORKSHEETS_BASE_DIR, worksheet, 'designs', layer_name)
+                lane_data = DesignConstructionManager.get_lane_marking(layer_folder) if layer_folder else None
+                lanes = self._plantation_lanes({'lane_marking': lane_data})
+                lane_options = []
+                configs = lane_data if isinstance(lane_data, list) else [lane_data]
+                for config in configs:
+                    if not isinstance(config, dict):
+                        continue
+                    keys = {key.lower(): value for key, value in config.items()}
+                    entries = []
+                    for side in ('Left', 'Right'):
+                        for index in range(1, int(config.get('lanes_' + side.lower(), 0)) + 1):
+                            label = f'{side} Lane {index}'
+                            entries.append((label, keys.get(f'{label.lower()} name')))
+                    entries.append(('Center Lane', config.get('center_lane_name')))
+                    for side in ('Left', 'Right'):
+                        if config.get('hard_shoulder_' + side.lower(), False):
+                            entries.append((f'{side} Shoulder', keys.get(f'{side.lower()} shoulder lane name')))
+                    for label, name in entries:
+                        if name in lanes and not any(item[1] == name for item in lane_options):
+                            lane_options.append((f'{label} ({name})', name))
+            # ===== VEDANT CHANGE robot_default_zero_line_placement START | 26-10-2026 =====
+            # If no reference lanes exist, default to placing robot on Zero Line (Centerline at offset 0.0m)
+            except (ValueError, TypeError, KeyError, OSError):
+                lane_options = []
+
+            if not lane_options:
+                lane_options = [("Zero Line (Centerline / 0.0m)", "Centerline")]
+                lanes["Centerline"] = (0.0, 0.0)
+
+            dialog = LaneSelectionDialog(parent=self, lane_options=lane_options)
+            if dialog.exec_() != QDialog.Accepted:
+                return
+            selected_lane_name = dialog.get_selected_lane() or "Centerline"
+            lateral_offset_t = lanes.get(selected_lane_name, (0.0, 0.0))[0]
+            self._active_view_mode = 'top'
+            self._robot_mode_active = True
+            # ===== VEDANT CHANGE robot_default_zero_line_placement END | 26-10-2026 =====
+
+            # Ensure robot assembly exists and is added to renderer
+            if not hasattr(self, '_deck_robot_assembly') or self._deck_robot_assembly is None or not self.renderer.HasViewProp(self._deck_robot_assembly):
+                assembly = self._create_deck_robot_assembly()
+                self.renderer.AddActor(assembly)
+                self._deck_robot_assembly = assembly
+                self._deck_robot_actor = assembly
+
+            # Retrieve starting position and road orientation at 5.0m
+            pos, (ux, uy), total_len = self._get_road_surface_point_at_distance(5.0)
+            road_yaw = math.atan2(uy, ux)
+
+            start_x = pos[0] + lateral_offset_t * (-uy)
+            start_y = pos[1] + lateral_offset_t * ux
+            # ===== VEDANT CHANGE robot_support_surface START | 22-09-2026 =====
+            # Use existing footpath and divider geometry beneath the robot.
+            start_z = self._get_robot_support_surface_z(
+                start_x, start_y, pos[2], layer_folder, selected_lane_name)
+            # ===== VEDANT CHANGE robot_support_surface END | 22-09-2026 =====
+
+            self._robot_walk_state = {
+                'start_x': pos[0],
+                'start_y': pos[1],
+                'deck_top_z': start_z,
+                'robot_x': start_x,
+                'robot_y': start_y,
+                'yaw': road_yaw,
+                'facing_yaw': road_yaw,
+                'curr_s': 0.0,
+                'fixed_t': lateral_offset_t,
+                'min_s': 0.0,
+                'max_s': total_len,
+                'min_t': -7.5,
+                'max_t': 7.5,
+                'walk_dist': 0.0,
+                'is_ground_mode': False,
+                # ===== VEDANT CHANGE robot_support_surface START | 22-09-2026 =====
+                # Use existing footpath and divider geometry beneath the robot.
+                'support_layer_folder': layer_folder,
+                'support_lane_name': selected_lane_name,
+                # ===== VEDANT CHANGE robot_support_surface END | 22-09-2026 =====
+            }
+
+            self._update_deck_robot_transform(start_x, start_y, start_z, road_yaw)
+            self._update_deck_robot_camera(start_x, start_y, start_z, road_yaw)
+            self._setup_robot_wheel_observers()
+
+            if hasattr(self, 'vtk_widget') and self.vtk_widget:
+                self.vtk_widget.GetRenderWindow().Render()
+
+            if hasattr(self, 'message_text') and self.message_text:
+                # ===== VEDANT CHANGE robot_lane_dropdown START | 22-09-2026 =====
+                # Select robot lanes using saved design names and widths.
+                side = selected_lane_name
+                # ===== VEDANT CHANGE robot_lane_dropdown END | 22-09-2026 =====
+                self.message_text.append(f"🤖 Robot placed on {side}. Scroll mouse wheel to navigate.")
+        except Exception as e:
+            print(f"Error setting top view with robot: {e}")
+    
+    # =========== Camera view: Left and right click Added by Adinath Kalbande: 02-09-2026 ================================================== 
+    def on_view_left_clicked(self):
+        """Place robot 5m outside the left side width end point of the road surface line."""
+        import math
+        self._active_view_mode = 'left'
+        self._robot_mode_active = True
+        try:
+            # ===== VEDANT CHANGE robot_placement_at_surface_width_edge START | 31-10-2026 11:00 =====
+            # Place robot at the last edge of surface width (not on the surface)
+            w_surface = float(getattr(self, 'baseline_widths', {}).get('surface', 0.0) or 0.0)
+            if w_surface <= 0.0:
+                try:
+                    from json_manager import DesignConstructionManager
+                    layer_folder = getattr(self, 'current_design_layer_path', None)
+                    if not layer_folder:
+                        worksheet = getattr(self, 'current_worksheet_name', None)
+                        layer_name = getattr(self, 'current_layer_name', None)
+                        if worksheet and layer_name:
+                            layer_folder = os.path.join(self.WORKSHEETS_BASE_DIR, worksheet, 'designs', layer_name)
+                    if layer_folder:
+                        s_data = DesignConstructionManager.load_baseline_from_unified(layer_folder, 'surface_baseline')
+                        if s_data and 'polylines' in s_data:
+                            for poly in s_data.get('polylines', []):
+                                for pt in poly.get('points', []):
+                                    w_surface = max(w_surface, float(pt.get('width_m', 0.0) or 0.0))
+                except Exception:
+                    pass
+            if w_surface <= 0.0:
+                w_surface = float(getattr(self, 'baseline_widths', {}).get('road_surface', 15.0))
+
+            surface_edge = w_surface / 2.0
+            lateral_offset_t = surface_edge + 3
+            # ===== VEDANT CHANGE robot_placement_at_surface_width_edge END | 31-10-2026 11:00 =====
+
+            if not hasattr(self, '_deck_robot_assembly') or self._deck_robot_assembly is None or not self.renderer.HasViewProp(self._deck_robot_assembly):
+                assembly = self._create_deck_robot_assembly()
+                self.renderer.AddActor(assembly)
+                self._deck_robot_assembly = assembly
+                self._deck_robot_actor = assembly
+
+            pos, (ux, uy), total_len = self._get_road_surface_point_at_distance(5.0)
+            road_yaw = math.atan2(uy, ux)
+
+            start_x = pos[0] + lateral_offset_t * (-uy)
+            start_y = pos[1] + lateral_offset_t * ux
+            # ===== VEDANT CHANGE robot_placement_at_surface_width_edge START | 31-10-2026 11:00 =====
+            # Initialize ground Z elevation at surface width edge from surface baseline
+            start_z = pos[2]
+            if hasattr(self, 'line_types') and 'surface' in self.line_types and self.line_types['surface'].get('polylines'):
+                s_polys = self.line_types['surface']['polylines']
+                if s_polys and len(s_polys[0]) > 0:
+                    import numpy as np
+                    p_chs = [pt[0] for pt in s_polys[0]]
+                    p_zs = [pt[1] for pt in s_polys[0]]
+                    rel_z = float(np.interp(5.0, p_chs, p_zs))
+                    start_z = getattr(self, 'zero_start_z', 0.0) + rel_z
+            if start_z == pos[2]:
+                try:
+                    from json_manager import DesignConstructionManager
+                    layer_folder = getattr(self, 'current_design_layer_path', None)
+                    if not layer_folder:
+                        worksheet = getattr(self, 'current_worksheet_name', None)
+                        layer_name = getattr(self, 'current_layer_name', None)
+                        if worksheet and layer_name:
+                            layer_folder = os.path.join(self.WORKSHEETS_BASE_DIR, worksheet, 'designs', layer_name)
+                    if layer_folder:
+                        s_data = DesignConstructionManager.load_baseline_from_unified(layer_folder, 'surface_baseline')
+                        if s_data and 'polylines' in s_data and s_data['polylines']:
+                            pts = s_data['polylines'][0].get('points', [])
+                            if pts:
+                                import numpy as np
+                                p_chs = [float(p['chainage_m']) for p in pts]
+                                if 'world_coordinates' in pts[0]:
+                                    p_wzs = [float(p['world_coordinates'][2]) for p in pts]
+                                    start_z = float(np.interp(5.0, p_chs, p_wzs))
+                                elif 'relative_elevation_m' in pts[0]:
+                                    base_z = np.array(self.zero_start_point, dtype=float)[2] if hasattr(self, 'zero_start_point') and self.zero_start_point is not None else 0.0
+                                    start_z = base_z + float(np.interp(5.0, p_chs, [float(p['relative_elevation_m']) for p in pts]))
+                except Exception:
+                    pass
+            # ===== VEDANT CHANGE robot_placement_at_surface_width_edge END | 31-10-2026 11:00 =====
+
+            # Adjust Z elevation from terrain point cloud if available
+            if hasattr(self, 'point_cloud') and self.point_cloud:
+                try:
+                    import numpy as np
+                    pts = np.asarray(self.point_cloud.points)
+                    mask = (
+                        (pts[:, 0] >= start_x - 3.0) & (pts[:, 0] <= start_x + 3.0) &
+                        (pts[:, 1] >= start_y - 3.0) & (pts[:, 1] <= start_y + 3.0)
+                    )
+                    sub = pts[mask]
+                    if len(sub) > 0:
+                        start_z = float(np.percentile(sub[:, 2], 98))
+                except Exception:
+                    pass
+
+            self._robot_walk_state = {
+                'start_x': pos[0],
+                'start_y': pos[1],
+                'deck_top_z': start_z,
+                'robot_x': start_x,
+                'robot_y': start_y,
+                'yaw': road_yaw,
+                'facing_yaw': road_yaw,
+                'curr_s': 0.0,
+                'fixed_t': lateral_offset_t,
+                'min_s': 0.0,
+                'max_s': total_len,
+                'min_t': -50.0,
+                'max_t': 50.0,
+                'walk_dist': 0.0,
+                'is_ground_mode': True,
+            }
+
+            self._update_deck_robot_transform(start_x, start_y, start_z, road_yaw)
+            self._update_deck_robot_camera(start_x, start_y, start_z, road_yaw)
+            self._setup_robot_wheel_observers()
+
+            if hasattr(self, 'vtk_widget') and self.vtk_widget:
+                self.vtk_widget.GetRenderWindow().Render()
+
+            if hasattr(self, 'message_text') and self.message_text:
+                # ===== VEDANT CHANGE robot_placement_at_surface_width_edge START | 31-10-2026 11:00 =====
+                # Update status message for surface width edge placement
+                self.message_text.append(f"🤖 Robot placed on Left Side (last edge of surface width, offset: +{lateral_offset_t:.2f}m). Scroll mouse wheel to navigate.")
+                # ===== VEDANT CHANGE robot_placement_at_surface_width_edge END | 31-10-2026 11:00 =====
+        except Exception as e:
+            print(f"Error setting left view with robot: {e}")
+
+    def on_view_right_clicked(self):
+        """Place robot 5m outside the right side width end point of the road surface line."""
+        import math
+        self._active_view_mode = 'right'
+        self._robot_mode_active = True
+        try:
+            # ===== VEDANT CHANGE robot_placement_at_surface_width_edge START | 31-10-2026 11:00 =====
+            # Place robot at the last edge of surface width (not on the surface)
+            w_surface = float(getattr(self, 'baseline_widths', {}).get('surface', 0.0) or 0.0)
+            if w_surface <= 0.0:
+                try:
+                    from json_manager import DesignConstructionManager
+                    layer_folder = getattr(self, 'current_design_layer_path', None)
+                    if not layer_folder:
+                        worksheet = getattr(self, 'current_worksheet_name', None)
+                        layer_name = getattr(self, 'current_layer_name', None)
+                        if worksheet and layer_name:
+                            layer_folder = os.path.join(self.WORKSHEETS_BASE_DIR, worksheet, 'designs', layer_name)
+                    if layer_folder:
+                        s_data = DesignConstructionManager.load_baseline_from_unified(layer_folder, 'surface_baseline')
+                        if s_data and 'polylines' in s_data:
+                            for poly in s_data.get('polylines', []):
+                                for pt in poly.get('points', []):
+                                    w_surface = max(w_surface, float(pt.get('width_m', 0.0) or 0.0))
+                except Exception:
+                    pass
+            if w_surface <= 0.0:
+                w_surface = float(getattr(self, 'baseline_widths', {}).get('road_surface', 15.0))
+
+            surface_edge = w_surface / 2.0
+            lateral_offset_t = -surface_edge - 3
+            # ===== VEDANT CHANGE robot_placement_at_surface_width_edge END | 31-10-2026 11:00 =====
+
+            if not hasattr(self, '_deck_robot_assembly') or self._deck_robot_assembly is None or not self.renderer.HasViewProp(self._deck_robot_assembly):
+                assembly = self._create_deck_robot_assembly()
+                self.renderer.AddActor(assembly)
+                self._deck_robot_assembly = assembly
+                self._deck_robot_actor = assembly
+
+            pos, (ux, uy), total_len = self._get_road_surface_point_at_distance(5.0)
+            road_yaw = math.atan2(uy, ux)
+
+            start_x = pos[0] + lateral_offset_t * (-uy)
+            start_y = pos[1] + lateral_offset_t * ux
+            # ===== VEDANT CHANGE robot_placement_at_surface_width_edge START | 31-10-2026 11:00 =====
+            # Initialize ground Z elevation at surface width edge from surface baseline
+            start_z = pos[2]
+            if hasattr(self, 'line_types') and 'surface' in self.line_types and self.line_types['surface'].get('polylines'):
+                s_polys = self.line_types['surface']['polylines']
+                if s_polys and len(s_polys[0]) > 0:
+                    import numpy as np
+                    p_chs = [pt[0] for pt in s_polys[0]]
+                    p_zs = [pt[1] for pt in s_polys[0]]
+                    rel_z = float(np.interp(5.0, p_chs, p_zs))
+                    start_z = getattr(self, 'zero_start_z', 0.0) + rel_z
+            if start_z == pos[2]:
+                try:
+                    from json_manager import DesignConstructionManager
+                    layer_folder = getattr(self, 'current_design_layer_path', None)
+                    if not layer_folder:
+                        worksheet = getattr(self, 'current_worksheet_name', None)
+                        layer_name = getattr(self, 'current_layer_name', None)
+                        if worksheet and layer_name:
+                            layer_folder = os.path.join(self.WORKSHEETS_BASE_DIR, worksheet, 'designs', layer_name)
+                    if layer_folder:
+                        s_data = DesignConstructionManager.load_baseline_from_unified(layer_folder, 'surface_baseline')
+                        if s_data and 'polylines' in s_data and s_data['polylines']:
+                            pts = s_data['polylines'][0].get('points', [])
+                            if pts:
+                                import numpy as np
+                                p_chs = [float(p['chainage_m']) for p in pts]
+                                if 'world_coordinates' in pts[0]:
+                                    p_wzs = [float(p['world_coordinates'][2]) for p in pts]
+                                    start_z = float(np.interp(5.0, p_chs, p_wzs))
+                                elif 'relative_elevation_m' in pts[0]:
+                                    base_z = np.array(self.zero_start_point, dtype=float)[2] if hasattr(self, 'zero_start_point') and self.zero_start_point is not None else 0.0
+                                    start_z = base_z + float(np.interp(5.0, p_chs, [float(p['relative_elevation_m']) for p in pts]))
+                except Exception:
+                    pass
+            # ===== VEDANT CHANGE robot_placement_at_surface_width_edge END | 31-10-2026 11:00 =====
+
+            # Adjust Z elevation from terrain point cloud if available
+            if hasattr(self, 'point_cloud') and self.point_cloud:
+                try:
+                    import numpy as np
+                    pts = np.asarray(self.point_cloud.points)
+                    mask = (
+                        (pts[:, 0] >= start_x - 3.0) & (pts[:, 0] <= start_x + 3.0) &
+                        (pts[:, 1] >= start_y - 3.0) & (pts[:, 1] <= start_y + 3.0)
+                    )
+                    sub = pts[mask]
+                    if len(sub) > 0:
+                        start_z = float(np.percentile(sub[:, 2], 98))
+                except Exception:
+                    pass
+
+            self._robot_walk_state = {
+                'start_x': pos[0],
+                'start_y': pos[1],
+                'deck_top_z': start_z,
+                'robot_x': start_x,
+                'robot_y': start_y,
+                'yaw': road_yaw,
+                'facing_yaw': road_yaw,
+                'curr_s': 0.0,
+                'fixed_t': lateral_offset_t,
+                'min_s': 0.0,
+                'max_s': total_len,
+                'min_t': -50.0,
+                'max_t': 50.0,
+                'walk_dist': 0.0,
+                'is_ground_mode': True,
+            }
+
+            self._update_deck_robot_transform(start_x, start_y, start_z, road_yaw)
+            self._update_deck_robot_camera(start_x, start_y, start_z, road_yaw)
+            self._setup_robot_wheel_observers()
+
+            if hasattr(self, 'vtk_widget') and self.vtk_widget:
+                self.vtk_widget.GetRenderWindow().Render()
+
+            if hasattr(self, 'message_text') and self.message_text:
+                # ===== VEDANT CHANGE robot_placement_at_surface_width_edge START | 31-10-2026 11:00 =====
+                # Update status message for surface width edge placement
+                self.message_text.append(f"🤖 Robot placed on Right Side (last edge of surface width, offset: {lateral_offset_t:.2f}m). Scroll mouse wheel to navigate.")
+                # ===== VEDANT CHANGE robot_placement_at_surface_width_edge END | 31-10-2026 11:00 =====
+        except Exception as e:
+            print(f"Error setting right view with robot: {e}")
+
+# ===========================================================================================================================================================
+    # ===== VEDANT CHANGE zero_line_travel_camera_fix START | 23-09-2026 =====
+    # Fix white screen and camera reset when traveling using zero line slider
+    def update_camera_view(self, slider_value):
+        """Update camera to track the current slider marker along the zero line.
+        If a view mode (TOP / LEFT / RIGHT) is active, that perspective is applied;
+        in FREE mode, the camera tracks the marker while preserving the user's current orientation.
+        """
+        if not self.zero_line_set or not hasattr(self, 'zero_start_point') or self.zero_start_point is None or not hasattr(self, 'zero_end_point') or self.zero_end_point is None:
+            return
+
+        try:
+            max_slider = self.volume_slider.maximum() if hasattr(self, 'volume_slider') else 100
+            if max_slider <= 0:
+                max_slider = 100
+
+            fraction = np.clip(slider_value / max_slider, 0.0, 1.0)
+            start_pt = np.array(self.zero_start_point, dtype=float)
+            end_pt = np.array(self.zero_end_point, dtype=float)
+            dir_vec = end_pt - start_pt
+            zero_length = float(np.linalg.norm(dir_vec))
+            if zero_length <= 1e-6:
+                return
+
+            unit_dir = dir_vec / zero_length
+            marker_pos = start_pt + fraction * dir_vec
+
+            # Place / move the red sphere marker
+            self.add_or_update_slider_marker(marker_pos)
+
+            camera = self.renderer.GetActiveCamera()
+            view_mode = getattr(self, '_active_view_mode', 'free')
+
+            # Perpendicular horizontal direction to zero line
+            zero_horizontal = np.array([unit_dir[0], unit_dir[1], 0.0])
+            h_len = np.linalg.norm(zero_horizontal)
+            h_unit = zero_horizontal / h_len if h_len > 1e-6 else np.array([1.0, 0.0, 0.0])
+            perp = np.array([-h_unit[1], h_unit[0], 0.0])
+
+            # Optimal zoom distance to clearly inspect the road at zero line point
+            zoom_dist = 40.0
+            travel_view_angle = 45.0
+
+            if view_mode == 'top':
+                camera.SetFocalPoint(marker_pos[0], marker_pos[1], marker_pos[2])
+                camera.SetPosition(marker_pos[0], marker_pos[1], marker_pos[2] + zoom_dist)
+                camera.SetViewUp(h_unit[0], h_unit[1], 0.0)
+                camera.SetViewAngle(travel_view_angle)
+
+            elif view_mode == 'left':
+                camera_pos = marker_pos + perp * zoom_dist + np.array([0.0, 0.0, zoom_dist * 0.3])
+                camera.SetFocalPoint(marker_pos[0], marker_pos[1], marker_pos[2])
+                camera.SetPosition(camera_pos[0], camera_pos[1], camera_pos[2])
+                camera.SetViewUp(0.0, 0.0, 1.0)
+                camera.SetViewAngle(travel_view_angle)
+
+            elif view_mode == 'right':
+                camera_pos = marker_pos - perp * zoom_dist + np.array([0.0, 0.0, zoom_dist * 0.3])
+                camera.SetFocalPoint(marker_pos[0], marker_pos[1], marker_pos[2])
+                camera.SetPosition(camera_pos[0], camera_pos[1], camera_pos[2])
+                camera.SetViewUp(0.0, 0.0, 1.0)
+                camera.SetViewAngle(travel_view_angle)
+
+            else:
+                # FREE mode: zoom in directly on zero line point with elevated perpendicular view if far,
+                # or preserve close orientation if already inspecting
+                cur_focal = np.array(camera.GetFocalPoint(), dtype=float)
+                cur_pos = np.array(camera.GetPosition(), dtype=float)
+                cam_offset = cur_pos - cur_focal
+                dist_to_focal = float(np.linalg.norm(cam_offset))
+
+                if dist_to_focal > 65.0 or dist_to_focal < 2.0 or np.allclose(cur_focal, [0.0, 0.0, 0.0]):
+                    # Zoom in directly on zero line marker position with elevated perpendicular view
+                    cam_pos = marker_pos + perp * (zoom_dist * 0.6) + np.array([0.0, 0.0, zoom_dist * 0.75])
+                    camera.SetFocalPoint(marker_pos[0], marker_pos[1], marker_pos[2])
+                    camera.SetPosition(cam_pos[0], cam_pos[1], cam_pos[2])
+                    camera.SetViewUp(0.0, 0.0, 1.0)
+                    camera.SetViewAngle(travel_view_angle)
+                else:
+                    # Translate camera with marker preserving user orientation and distance
+                    new_cam_pos = marker_pos + cam_offset
+                    camera.SetFocalPoint(marker_pos[0], marker_pos[1], marker_pos[2])
+                    camera.SetPosition(new_cam_pos[0], new_cam_pos[1], new_cam_pos[2])
+
+            # ===== VEDANT CHANGE zero_line_zoom_clip_fix START | 23-09-2026 =====
+            # Maintain high depth-precision clipping range to prevent point cloud points from disappearing or white screening
+            cam_p = np.array(camera.GetPosition(), dtype=float)
+            cam_f = np.array(camera.GetFocalPoint(), dtype=float)
+            cam_d = float(np.linalg.norm(cam_p - cam_f))
+            near_c = max(0.5, cam_d * 0.05)
+            far_c = max(3000.0, cam_d * 10.0)
+            camera.SetClippingRange(near_c, far_c)
+            self.vtk_widget.GetRenderWindow().Render()
+            # ===== VEDANT CHANGE zero_line_zoom_clip_fix END | 23-09-2026 =====
+
+        except Exception as e:
+            print(f"Error updating camera view: {e}")
+
+# ===========================================================================================================================================================
+    def volume_changed(self, value):
+        print(f"Volume slider changed to: {value}%")
+
+        if self.zero_line_set:
+            self.update_scale_marker()
+            self.update_main_graph_marker(value)
+            self.update_camera_view(value)
+        else:
+            self.remove_slider_marker()
+
+        self.scroll_graph_with_slider(value)
+    # ===== VEDANT CHANGE zero_line_travel_camera_fix END | 23-09-2026 =====
+
+# ===========================================================================================================================================================
+    def add_or_update_slider_marker(self, world_pos):
+        """Create or move the red sphere that marks the current slider/chainage position"""
+        if self.slider_marker_actor is None:
+            # Create new sphere
+            sphere = vtkSphereSource()
+            sphere.SetRadius(self.slider_marker_radius)
+            sphere.SetThetaResolution(32)
+            sphere.SetPhiResolution(32)
+
+            mapper = vtkPolyDataMapper()
+            mapper.SetInputConnection(sphere.GetOutputPort())
+
+            self.slider_marker_actor = vtkActor()
+            self.slider_marker_actor.SetMapper(mapper)
+            self.slider_marker_actor.GetProperty().SetColor(1.0, 0.0, 0.0)  # Red
+            self.slider_marker_actor.GetProperty().SetOpacity(0.9)
+
+            self.renderer.AddActor(self.slider_marker_actor)
+
+        # Always update position
+        self.slider_marker_actor.SetPosition(world_pos[0], world_pos[1], world_pos[2])
+
+    def remove_slider_marker(self):
+        """Remove the slider position sphere from the scene"""
+        if self.slider_marker_actor is not None:
+            self.renderer.RemoveActor(self.slider_marker_actor)
+            self.slider_marker_actor = None
+            self.vtk_widget.GetRenderWindow().Render()
+
+# =============================================================================================================================================================
+    def open_zero_line_dialog(self, auto_opened=False):
+        """
+        Open Zero Line Configuration Dialog â€” called manually or automatically.
+        Stores exactly what the user entered in the dialog.
+        """
+        # Pass current values if already set (for editing existing zero line)
+        p1 = self.zero_start_point if self.zero_line_set else None
+        p2 = self.zero_end_point if self.zero_line_set else None
+
+        km1      = getattr(self, 'zero_start_km',       None)
+        km2      = getattr(self, 'zero_end_km',         None)
+        interval = getattr(self, 'zero_interval',       20.0)
+
+        dialog = ZeroLineDialog(
+            point1   = p1,
+            point2   = p2,
+            km1      = km1,
+            km2      = km2,
+            interval = interval,
+            parent   = self
+        )
+
+        if dialog.exec_() == QDialog.Accepted:
+            p1, p2 = dialog.get_points()
+            if p1 is None or p2 is None:
+                QMessageBox.warning(self, "Invalid Input", "Please enter valid numeric coordinates.")
+                if auto_opened:
+                    self.zero_line.setChecked(False)
+                return
+
+           # ======================================================================
+            # VERY IMPORTANT: Get configuration and debug what we actually got
+           # ======================================================================
+            config = dialog.get_configuration()
+
+            # Debug print (remove later if you want)
+            print("DEBUG: Dialog returned configuration:")
+            print(f"  km1         = {config.get('km1')}")
+            print(f"  chainage1   = {config.get('chainage1')}")
+            print(f"  km2         = {config.get('km2')}")
+            print(f"  chainage2   = {config.get('chainage2')}")
+            print(f"  interval    = {config.get('interval')}")
+
+            # Store EXACTLY what came from the dialog
+            self.zero_start_km       = config['km1']
+            self.zero_start_chainage = config['chainage1']
+            self.zero_end_km         = config['km2']
+            self.zero_end_chainage   = config['chainage2']
+            self.zero_interval       = config['interval']
+
+            # Store the actual coordinate points (numpy arrays)
+            self.zero_start_point = p1
+            self.zero_end_point   = p2
+            self.zero_start_z     = float(p1[2]) if p1 is not None and len(p1) >= 3 else None
+            self.zero_line_set    = True
+
+            # Calculate displayed / used distance from CHAINAGE values (what user sees)
+            total_m1 = (self.zero_start_km or 0) * 1000 + (self.zero_start_chainage or 0.0)
+            total_m2 = (self.zero_end_km   or 0) * 1000 + (self.zero_end_chainage   or 0.0)
+            self.total_distance = total_m2 - total_m1
+            self.original_total_distance = self.total_distance
+
+            # Update graph axis and ticks based on chainage distance
+            self.update_chainage_ticks()
+            self.update_scale_ticks()
+
+            if hasattr(self, 'scale_section'):
+                self.scale_section.setVisible(True)
+
+            # Redraw zero line on 2D plot (from 0 to chainage distance)
+            if hasattr(self, 'zero_graph_line') and self.zero_graph_line is not None:
+                self.zero_graph_line.remove()
+
+            self.zero_graph_line, = self.ax.plot(
+                [0, self.total_distance],
+                [0, 0],
+                color='purple',
+                linewidth=3,
+                label='Zero Line'
+            )
+            self.canvas.draw_idle()   # more efficient redraw
+
+            # Refresh 3D view if available
+            if hasattr(self, 'vtk_widget') and self.vtk_widget is not None:
+                self.vtk_widget.GetRenderWindow().Render()
+
+            # Save to JSON â€” should now use the exact chainage values
+            success = self.save_zero_line_config_to_current_layer()
+            if success:
+                self.message_text.append("Zero line successfully configured and saved to current layer!")
+            else:
+                self.message_text.append("Warning: Zero line configured but save failed.")
+
+            # Feedback to user â€” show what was actually stored
+            feedback = [
+                "Zero Line Set Successfully!",
+                f"   â€¢ Length (chainage-based): {self.total_distance:.2f} m",
+                f"   â€¢ Interval: {self.zero_interval:.1f} m",
+            ]
+            if self.zero_start_km is not None:
+                feedback.append(f"   â€¢ Start: {self.zero_start_km}+{self.zero_start_chainage:06.3f}")
+            if self.zero_end_km is not None:
+                feedback.append(f"   â€¢ End:   {self.zero_end_km}+{self.zero_end_chainage:06.3f}")
+
+            for line in feedback:
+                self.message_text.append(line)
+        else:
+            # Canceled
+            if auto_opened and not self.zero_line_set:
+                self.zero_line.setChecked(False)
+            self.message_text.append("Zero line configuration canceled.")
+
+
+
+# ========================================================================================================================================================
+    def get_current_design_layer_path(self):
+        """Return path to current active design layer, fallback to worksheet root"""
+        if not hasattr(self, 'current_worksheet_name') or not self.current_worksheet_name:
+            self.message_text.append("No active worksheet â€” cannot determine layer path.")
+            return None
+
+        worksheet_path = os.path.join(self.WORKSHEETS_BASE_DIR, self.current_worksheet_name)
+
+        # If we have a current construction layer
+        if hasattr(self, 'current_layer_name') and self.current_layer_name:
+            # Assuming construction layers are inside "designs" subfolder
+            layer_path = os.path.join(worksheet_path, "designs", self.current_layer_name)
+            if os.path.exists(layer_path):
+                return layer_path
+            else:
+                self.message_text.append(f"Construction layer folder not found: {layer_path}")
+        
+        # Fallback to worksheet root
+        self.message_text.append("Using worksheet root for saving (no active construction layer).")
+        return worksheet_path
+    
+# =========================================================================================================================================================
+    def save_zero_line_config_to_current_layer(self):
+        """
+        Returns zero line configuration data (does NOT save individual file anymore).
+        Data will be saved as part of the unified layer JSON file.
+        
+        Returns:
+            dict: Zero line configuration or None
+        """
+        save_path = self.get_current_design_layer_path()
+        if not save_path:
+            return None
+
+        if self.zero_start_point is None or self.zero_end_point is None:
+            return None
+
+        # Real 3D distance between the two points
+        measured_length = float(np.linalg.norm(self.zero_end_point - self.zero_start_point))
+
+        # Use values directly from dialog
+        from_km        = self.zero_start_km
+        from_chainage  = float(self.zero_start_chainage) if self.zero_start_chainage is not None else 0.0
+        to_km          = self.zero_end_km
+        to_chainage    = float(self.zero_end_chainage) if self.zero_end_chainage is not None else 0.0
+        interval       = float(self.zero_interval) if hasattr(self, 'zero_interval') and self.zero_interval is not None else 10.0
+
+        zero_config = {
+            "zero_line_set": True,
+            "point1": {
+                "coordinates": [float(x) for x in self.zero_start_point],
+                "from_km": from_km,
+                "from_chainage": from_chainage
+            },
+            "point2": {
+                "coordinates": [float(x) for x in self.zero_end_point],
+                "to_km": to_km,
+                "to_chainage": to_chainage
+            },
+            "length_m_measured": measured_length,
+            "length_m_used": measured_length,
+            "interval_m": interval,
+            "reference_elevation_z": float(self.zero_start_z) if hasattr(self, 'zero_start_z') and self.zero_start_z is not None else None,
+            "saved_at": datetime.now().isoformat(),
+            "saved_by": getattr(self, 'current_user', 'aniket07')
+        }
+
+        # ===== VEDANT CHANGE persist_zero_line_to_master_json START | 11-11-2026 09:51 Persist zero line config directly to design_construction_config.json =====
+        try:
+            from json_manager import DesignConstructionManager
+            DesignConstructionManager.set_design_zero_line_config(save_path, zero_config)
+        except Exception as e:
+            print(f"Error persisting zero line config: {e}")
+        # ===== VEDANT CHANGE persist_zero_line_to_master_json END | 11-11-2026 09:51 =====
+
+        return zero_config
+        
+# ===========================================================================================================================================================
+    def format_chainage(self, x, for_dialog=False):
+        """
+        Convert chainage in meters to KM+Interval format.
+        CRITICAL FIX: Now uses EXACT meter value for chainage string (supports sub-intervals).
+        """
+        if not self.zero_line_set or self.zero_start_km is None:
+            return f"{x:.2f}m"
+
+        # Total meters along the zero line
+        total_meters = x
+
+        # Base KM from zero line start
+        base_km = int(self.zero_start_km)
+
+        # Calculate total meters from KM 0+000
+        start_chain = getattr(self, 'zero_start_chainage', 0.0)
+        total_from_zero = base_km * 1000 + start_chain + total_meters
+
+        # Final KM = integer part of total meters / 1000
+        final_km = int(total_from_zero // 1000)
+        chainage_m = int(round(total_from_zero % 1000))  # Exact meters within KM
+
+        chainage_str = f"{final_km}+{chainage_m:03d}"
+
+        # Only add approximation note if NOT for dialog (i.e., for display only)
+        if not for_dialog:
+            # Show exact distance in meters for transparency
+            chainage_str += f" ({x:.2f}m)"
+
+        return chainage_str
+
+# =======================================================================================================================================
+# MATERIAL LINE HANDLING
+    def toggle_material_line_visibility(self, index, state):
+        """Toggle visibility of a material line's 2D and 3D components."""
+        # --- SAFEGUARD ---
+        items_len = len(self.material_items) if hasattr(self, 'material_items') else 0
+        configs_len = len(self.material_configs) if hasattr(self, 'material_configs') else 0
+        if index >= items_len and index >= configs_len:
+            self.message_text.append(f"Warning: Invalid index {index} for material visibility toggle. Action skipped.")
+            print(f"Attempted to toggle visibility for out-of-range material index: {index}")
+            return
+        # --- END SAFEGUARD ---
+
+        is_visible = (state == Qt.Checked)
+        material_config = self.material_configs[index] if index < configs_len else {}
+        material_item = self.material_items[index] if index < items_len else {}
+        material_name = (
+            material_config.get('name')
+            or material_config.get('material_line_id')
+            or material_item.get('folder')
+            or f'M{index+1}'
+        )
+        # If turning on, load and draw the filling if it doesn't exist
+        if is_visible:
+            # Check if this material is brand new in this session to prevent loading stale leftover data
+            if not material_config.get('is_new_in_session', False):
+                if not self.material_fill_patches.get(index) or not self.material_3d_actors.get(index):
+                    self.load_and_draw_material_filling(index)
+
+        self.canvas.draw_idle()
+        self.vtk_widget.GetRenderWindow().Render()
+        self.message_text.append(f"Material '{material_name}' is now {'visible' if is_visible else 'hidden'}.")
+        """Activate/deactivate a material line â€” drawing requires 'Start' button"""
+        if 0 <= index < len(self.material_items):
+            item = self.material_items[index]
+            is_visible = state == Qt.Checked
+            item['data']['visible'] = is_visible
+
+            if index < len(self.material_configs):
+                self.material_configs[index]['visible'] = is_visible
+
+            if is_visible:
+                self.active_material_index = index
+                self.active_line_type = 'material'
+                self.material_drawing_active = False
+
+                # ====== CRITICAL FIX: COMPLETELY RESET MATERIAL DRAWING STATE ======
+                # Clear any ongoing preview
+                if hasattr(self, 'current_material_line_artist') and self.current_material_line_artist:
+                    self.current_material_line_artist.remove()
+                    self.current_material_line_artist = None
+                
+                # IMPORTANT: Initialize/reset material_drawing_points as empty list
+                if not hasattr(self, 'material_drawing_points'):
+                    self.material_drawing_points = []
+                else:
+                    self.material_drawing_points = []  # Always reset to fresh state
+                
+                # Reset current_points as well to avoid cross-contamination
+                self.current_points = []
+
+                self.message_text.append(
+                    f"Material line M{index+1} ACTIVATED.\n"
+                    " Click the green 'START' button (bottom toolbar) to begin drawing.\n"
+                    " Left-click: add points | Right-click: undo last | Click 'STOP' to finish"
+                )
+
+                # Show previously saved permanent lines
+                if index in self.material_polylines_artists:
+                    for artist in self.material_polylines_artists[index]:
+                        artist.set_visible(True)
+                        if artist not in self.ax.lines:
+                            self.ax.add_line(artist)
+
+                # Show saved filling (background + hatching)
+                if index in self.material_fill_patches:
+                    for patch_dict in self.material_fill_patches[index]:
+                        if 'bg' in patch_dict:
+                            patch_dict['bg'].set_visible(True)
+                        if 'hatch' in patch_dict:
+                            patch_dict['hatch'].set_visible(True)
+
+                # Show segment labels
+                if index in self.material_segment_labels:
+                    for label in self.material_segment_labels[index]:
+                        label.set_visible(True)
+
+                # Show 3D actors
+                if index in self.material_3d_actors:
+                    for actor in self.material_3d_actors[index]:
+                        actor.SetVisibility(1)  # 1 = visible
+
+                # NEW: Load and draw saved filling if not already present
+                if index not in self.material_fill_patches:
+                    if not material_config.get('is_new_in_session', False):
+                        self.load_and_draw_material_filling(index)
+
+                # Safe 3D render
+                if hasattr(self, 'vtkWidget') and self.vtkWidget:
+                    rw = self.vtkWidget.GetRenderWindow()
+                    if rw:
+                        rw.Render()
+
+            else:
+                # Deactivate
+                if self.active_material_index == index:
+                    self.active_material_index = None
+                    self.active_line_type = None
+                    self.material_drawing_active = False
+
+                    # Force Stop if drawing was active
+                    if self.start_stop_button.isChecked():
+                        self.start_stop_button.setChecked(False)
+
+                    # Clear preview
+                    if hasattr(self, 'current_material_line_artist') and self.current_material_line_artist:
+                        self.current_material_line_artist.remove()
+                        self.current_material_line_artist = None
+
+                # Hide saved lines
+                if index in self.material_polylines_artists:
+                    for artist in self.material_polylines_artists[index]:
+                        artist.set_visible(False)
+
+                # Hide filling patches
+                if index in self.material_fill_patches:
+                    for patch_dict in self.material_fill_patches[index]:
+                        if 'bg' in patch_dict:
+                            patch_dict['bg'].set_visible(False)
+                        if 'hatch' in patch_dict:
+                            patch_dict['hatch'].set_visible(False)
+
+                # Hide segment labels
+                if index in self.material_segment_labels:
+                    for label in self.material_segment_labels[index]:
+                        label.set_visible(False)
+
+                # Hide 3D actors
+                if index in self.material_3d_actors:
+                    for actor in self.material_3d_actors[index]:
+                        actor.SetVisibility(0)  # 0 = hidden
+
+                self.message_text.append(f"Material line M{index+1} deactivated.")
+
+                # Safe 3D render
+                if hasattr(self, 'vtkWidget') and self.vtkWidget:
+                    rw = self.vtkWidget.GetRenderWindow()
+                    if rw:
+                        rw.Render()
+
+            # Always redraw 2D canvas
+            self.canvas.draw_idle()
+    # =====================================================================
+    # NEW: Handle ESC key to finish material line drawing
+    # =====================================================================
+    def on_material_key_press(self, event):
+        """Handle ESC key to finish material drawing"""
+        if event.key == 'escape' and self.active_line_type == 'material':
+            if len(self.material_drawing_points) >= 2:
+                self.finish_material_segment()
+            else:
+                self.message_text.append("Need at least 2 points to finish material segment.")
+    
+    # =====================================================================
+    def on_material_draw_click(self, event, override_x=None, override_y=None):
+        """Handle mouse clicks only when material drawing is active"""
+        if not self.material_drawing_active or event.inaxes != self.ax:
+            return
+
+        if override_x is not None and override_y is not None:
+            x, y = override_x, override_y
+        else:
+            x, y = event.xdata, event.ydata
+        if x is None or y is None or not (0 <= x <= self.total_distance):
+            return
+
+        idx = self.active_material_index
+
+        if event.button == 1:  # Left click â€” add point
+            self.material_drawing_points.append((x, y))
+
+            # Update preview
+            if hasattr(self, 'current_material_line_artist') and self.current_material_line_artist:
+                self.current_material_line_artist.remove()
+
+            xs = [p[0] for p in self.material_drawing_points]
+            ys = [p[1] for p in self.material_drawing_points]
+            self.current_material_line_artist = self.ax.plot(
+                xs, ys, color='orange', linewidth=3, linestyle='--', alpha=0.7
+            )[0]
+
+            # Add segment label if â‰¥2 points
+            if len(self.material_drawing_points) >= 2:
+                prev_x, prev_y = self.material_drawing_points[-2]
+                mid_x = (prev_x + x) / 2
+                mid_y = max(prev_y, y) + 0.2
+                seg_num = len(self.material_drawing_points) - 1
+                label_text = f"M{idx+1}-{seg_num}"
+
+                annot = self.ax.annotate(
+                    label_text, (mid_x, mid_y),
+                    xytext=(0, 10),
+                    textcoords='offset points',
+                    ha='center',
+                    fontsize=9,
+                    fontweight='bold',
+                    color='white',
+                    bbox=dict(boxstyle='round,pad=0.4', facecolor='orange', alpha=0.9, edgecolor='darkorange'),
+                    picker=10  # Fix: Use 'picker=10' for pick radius (replaces any 'pickradius')
+                )
+
+                annot.point_data = {
+                    'type': 'material_segment_label',
+                    'material_index': idx,
+                    'segment_number': seg_num,
+                    'from_chainage_m': prev_x,
+                    'to_chainage_m': x,
+                    'config': {}
+                }
+
+                if idx not in self.material_segment_labels:
+                    self.material_segment_labels[idx] = []
+                self.material_segment_labels[idx].append(annot)
+
+            self.message_text.append(f"Point added at {self.format_chainage(x)}")
+            self.canvas.draw_idle()
+
+        elif event.button == 3:  # Right click â€” undo
+            if self.material_drawing_points:
+                self.material_drawing_points.pop()
+
+                # Remove last label
+                if idx in self.material_segment_labels and self.material_segment_labels[idx]:
+                    last_label = self.material_segment_labels[idx].pop()
+                    last_label.remove()
+
+                # Redraw preview
+                if hasattr(self, 'current_material_line_artist') and self.current_material_line_artist:
+                    self.current_material_line_artist.remove()
+
+                if self.material_drawing_points:
+                    xs = [p[0] for p in self.material_drawing_points]
+                    ys = [p[1] for p in self.material_drawing_points]
+                    self.current_material_line_artist = self.ax.plot(
+                        xs, ys, color='orange', linewidth=3, linestyle='--', alpha=0.7
+                    )[0]
+
+                self.canvas.draw_idle()
+                self.message_text.append("Last point removed.")
+
+# ==============================================================================================================================================================
+    def _get_material_line_points_for_segment(self, material_index, from_m, to_m):
+        """
+        UPDATED & 100% WORKING: Handles BOTH old single-segment JSONs
+        AND new multi-segment JSONs (with "segments" list).
+        Combines all polyline_points from every segment for full accurate hatching.
+        CRITICAL: Filters points to ONLY the specific segment range [from_m, to_m]
+        """
+        if not hasattr(self, 'material_items') or not self.material_items:
+            self.message_text.append("No material lines defined yet.")
+            return [], []
+        if material_index >= len(self.material_items):
+            self.message_text.append(f"Material index {material_index} out of range.")
+            return [], []
+        target_item = self.material_items[material_index]
+        target_config = self.material_configs[material_index] if material_index < len(self.material_configs) else {}
+        folder_name = (
+            target_item.get('folder')
+            or target_item.get('name')
+            or target_item.get('data', {}).get('folder_name')
+            or target_config.get('folder_name')
+            or target_config.get('material_line_name')
+            or target_config.get('material_line_id')
+        )
+        if not folder_name:
+            self.message_text.append("Material folder name not found.")
+            return [], []
+            
+        unified_file_path = os.path.join(self.current_construction_layer_path, 'material_construction_config.json')
+        if not os.path.exists(unified_file_path):
+            self.message_text.append(f"Material JSON not found: {unified_file_path}")
+            return [], []
+            
+        try:
+            with open(unified_file_path, 'r', encoding='utf-8') as f:
+                full_data = json.load(f)
+                
+            # Find the specific material by folder, name, or id.
+            seg_data = self._find_material_record(
+                full_data.get("materials", []),
+                self._material_match_candidates(target_config, target_item, folder_name)
+            )
+                    
+            if not seg_data:
+                self.message_text.append(f"Material '{folder_name}' not found in unified config.")
+                return [], []
+                
+            # === CRITICAL FIX: Extract polyline points correctly ===
+            all_poly_points = []
+            if "segments" in seg_data and seg_data["segments"]:
+                # NEW FORMAT: collect points from ALL segments
+                for segment in seg_data["segments"]:
+                    points = segment.get("polyline_points", [])
+                    all_poly_points.extend(points)
+                self.message_text.append(f"Loaded multi-segment JSON: {len(seg_data['segments'])} segments  {len(all_poly_points)} total points")
+            elif "polyline_points" in seg_data:
+                # OLD FORMAT: direct at root
+                all_poly_points = seg_data.get("polyline_points", [])
+                self.message_text.append("Loaded old single-segment JSON format.")
+            else:
+                self.message_text.append("No polyline_points found in JSON (neither in segments nor root).")
+                return [], []
+            if len(all_poly_points) < 2:
+                self.message_text.append("Not enough polyline points saved to draw hatching.")
+                return [], []
+            # Sort by chainage to be safe
+            all_poly_points.sort(key=lambda p: p["chainage_m"])
+            
+            # Deduplicate by chainage to prevent np.interp from failing due to non-strictly-increasing xs
+            unique_points = []
+            seen_x = set()
+            for p in all_poly_points:
+                ch = p["chainage_m"]
+                if ch not in seen_x:
+                    seen_x.add(ch)
+                    unique_points.append(p)
+            all_poly_points = unique_points
+            
+            # ====== CRITICAL FIX: FILTER POINTS TO SPECIFIC SEGMENT RANGE ======
+            # Only include points that fall within [from_m, to_m] to avoid overlapping fillings
+            tolerance = 0.1  # Small tolerance for floating-point comparison
+            segment_poly_points = [
+                p for p in all_poly_points 
+                if from_m - tolerance <= p["chainage_m"] <= to_m + tolerance
+            ]
+            
+            if len(segment_poly_points) < 2:
+                # Fallback: include at least the boundary points
+                segment_poly_points = [
+                    p for p in all_poly_points 
+                    if from_m <= p["chainage_m"] <= to_m
+                ]
+                if len(segment_poly_points) < 2:
+                    # If still not enough, add interpolated boundary points
+                    first_before = next((p for p in all_poly_points if p["chainage_m"] >= from_m), None)
+                    last_after = next((p for p in reversed(all_poly_points) if p["chainage_m"] <= to_m), None)
+                    
+                    if first_before and last_after:
+                        segment_poly_points = [first_before, last_after]
+                    else:
+                        self.message_text.append(f"WARNING: Could not find points in range [{from_m}, {to_m}]")
+                        return [], []
+            
+            mat_xs = [p["chainage_m"] for p in segment_poly_points]
+            mat_ys = [p["relative_elevation_m"] for p in segment_poly_points]
+        except Exception as e:
+            self.message_text.append(f"Error reading material JSON: {str(e)}")
+            return [], []
+        # Generate dense line for smooth hatching
+        import numpy as np
+        x_dense = np.linspace(from_m, to_m, 1500)
+        y_dense = np.interp(x_dense, mat_xs, mat_ys, left=mat_ys[0], right=mat_ys[-1])
+        self.message_text.append(f" Segment [{from_m}, {to_m}] filled using {len(segment_poly_points)} points")
+        return x_dense.tolist(), y_dense.tolist()
+
+# =======================================================================================================================================
+    def finish_material_segment(self):
+        """Finish the current material line drawing and save permanently with real-world coordinates"""
+        material_idx = self.active_material_index
+
+        if not self.material_drawing_points or len(self.material_drawing_points) < 2:
+            self.message_text.append("Not enough points to finish segment.")
+            return
+
+        first_point = self.material_drawing_points[0]
+        last_point  = self.material_drawing_points[-1]
+
+        first_x = first_point[0]
+        last_x  = last_point[0]
+
+        from_chainage_str = self.format_chainage(first_x, for_dialog=True)
+        to_chainage_str   = self.format_chainage(last_x, for_dialog=True)
+
+        # Get available IDs
+        try:
+            worksheet_id = self.current_worksheet_data.get('id') if self.current_worksheet_data else None
+        except:
+            worksheet_id = None
+            
+        current_layer_id = getattr(self, 'current_layer_id', None)
+
+        dialog = MaterialSegmentDialog(
+            from_chainage=from_chainage_str,
+            to_chainage=to_chainage_str,
+            material_thickness=None,
+            width=None,
+            after_rolling=None,
+            design_layer_id=current_layer_id,
+            worksheet_id=worksheet_id,
+            material_index=material_idx,
+            parent=self
+        )
+        dialog.setWindowTitle(f"Material Segment - M{material_idx+1}")
+
+        if dialog.exec_() == QDialog.Accepted:
+            config = dialog.get_data()
+            if config is None:
+                return
+
+            from_m = config.get('from_chainage_m')
+            to_m   = config.get('to_chainage_m')
+            thickness_m = config.get('material_thickness_m', 0.0)
+
+            if from_m is None or to_m is None or to_m <= from_m:
+                QMessageBox.warning(self, "Invalid Input", "From chainage must be less than To chainage.")
+                return
+
+            if thickness_m <= 0:
+                reply = QMessageBox.question(
+                    self, "Thickness Zero",
+                    "Material thickness is 0 m  this is for documentation only.\nContinue anyway?",
+                    QMessageBox.Yes | QMessageBox.No
+                )
+                if reply == QMessageBox.No:
+                    return
+
+            # ===================================================
+            #   Prepare polyline_points WITH absolute coordinates
+            # ===================================================
+            polyline_points = []
+            for p in self.material_drawing_points:
+                chainage = round(p[0], 3)
+                rel_elev = round(p[1], 3)
+
+                X, Y, Z_center = self.get_real_coordinates_from_chainage(chainage)
+                if X is None or Y is None or Z_center is None:
+                    X, Y, Z_center = self.interpolate_xyz(chainage)
+
+                abs_z = Z_center + rel_elev
+
+                polyline_points.append({
+                    "chainage_m": chainage,
+                    "relative_elevation_m": rel_elev,
+                    "absolute_coordinates": [
+                        round(X, 3),
+                        round(Y, 3),
+                        round(abs_z, 3)
+                    ]
+                })
+
+            # Save
+            self.save_material_segment_to_json(
+                material_idx=material_idx,
+                config=config,
+                from_m=from_m,
+                to_m=to_m,
+                point_number=None,
+                polyline_points=polyline_points
+            )
+
+            # Show volume feedback (optional but recommended)
+            try:
+                json_path = os.path.join(self.current_construction_layer_path,
+                                    f"{self.material_configs[material_idx]['folder_name']}.json")
+                with open(json_path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                last_seg = data["segments"][-1]
+                self.message_text.append(
+                    f"Segment saved  Volume: {last_seg.get('volume_m3', 0):.2f} m³   "
+                    f"Avg height: {last_seg.get('avg_height_m', 0):.3f} m"
+                )
+            except Exception as ex:
+                self.message_text.append(f"Note: Could not read saved volume info ({ex})")
+
+            # Draw permanent line
+            xs = [p[0] for p in self.material_drawing_points]
+            ys = [p[1] for p in self.material_drawing_points]
+
+            permanent_line = self.ax.plot(
+                xs, ys,
+                color='orange', linewidth=3, linestyle='-',
+                marker='o', markersize=6,
+                markerfacecolor='orange', markeredgecolor='darkred',
+                alpha=0.9
+            )[0]
+
+            if material_idx not in self.material_polylines_artists:
+                self.material_polylines_artists[material_idx] = []
+            self.material_polylines_artists[material_idx].append(permanent_line)
+
+            if hasattr(self, 'current_material_line_artist') and self.current_material_line_artist:
+                self.current_material_line_artist.remove()
+                self.current_material_line_artist = None
+
+            self.material_drawing_points = []
+
+            # Draw filling
+            self.draw_material_filling(
+                from_chainage_m=from_m,
+                to_chainage_m=to_m,
+                thickness_m=thickness_m,
+                material_index=material_idx,
+                material_config=self.material_configs[material_idx],
+                color='#FF9800',
+                alpha=0.6,
+                width_m=config.get('width_m', 0.0)
+            )
+
+            self.message_text.append(f"Material segment M{material_idx+1} finished and filled.")
+            self.message_text.append(f"   Chainage: {self.format_chainage(from_m)}  {self.format_chainage(to_m)}")
+            self.message_text.append(f"   Nominal thickness (doc only): {thickness_m*1000:.0f} mm")
+
+            self.canvas.draw_idle()
+
+        else:
+            # Cancelled
+            if hasattr(self, 'current_material_line_artist') and self.current_material_line_artist:
+                self.current_material_line_artist.remove()
+                self.current_material_line_artist = None
+            self.material_drawing_points = []
+            self.message_text.append("Material segment cancelled.")
+            self.canvas.draw_idle()
+
+# =======================================================================================================================================
+    def on_material_drawing_toggle(self, checked):
+        """Handle clicks on Start/Stop button"""
+        if self.active_material_index is None:
+            if checked:
+                self.start_stop_button.setChecked(False)
+                self.message_text.append("  Please first check a Material Line box to select it.")
+            return
+
+        if checked:  # START
+            self.material_drawing_active = True
+            
+            # ====== CRITICAL FIX: COMPLETELY RESET DRAWING STATE BEFORE STARTING ======
+            # Initialize material_drawing_points if not exists
+            if not hasattr(self, 'material_drawing_points'):
+                self.material_drawing_points = []
+            else:
+                self.material_drawing_points = []  # ALWAYS clear to fresh state
+            
+            # Reset current_points as well
+            self.current_points = []
+
+            # Clear old preview
+            if hasattr(self, 'current_material_line_artist') and self.current_material_line_artist:
+                self.current_material_line_artist.remove()
+                self.current_material_line_artist = None
+
+            # Clear old labels for this material (start fresh)
+            idx = self.active_material_index
+            if idx in self.material_segment_labels:
+                for label in self.material_segment_labels[idx]:
+                    label.remove()
+                self.material_segment_labels[idx] = []
+
+            self.message_text.append(
+                f"ðŸŸ¢ STARTED drawing Material M{idx+1}\n"
+                "â€¢ Left-click on graph to add points\n"
+                "â€¢ Right-click to remove last point\n"
+                "â€¢ Click 'STOP' when complete  dialog will open to configure the full segment"
+            )
+
+        else:  # STOP
+            self.material_drawing_active = False
+            self.finish_material_line_drawing()  # This now triggers dialog + full segment save
+
+# ================================================================================================================================================================
+    
+    def finish_material_line_drawing(self):
+        """Called when STOP is clicked - finish multi-point material line drawing"""
+        if len(self.material_drawing_points) < 2:
+            if hasattr(self, 'current_material_line_artist') and self.current_material_line_artist:
+                self.current_material_line_artist.remove()
+                self.current_material_line_artist = None
+            self.material_drawing_points = []
+            self.current_points = []  # Reset current_points as well
+            idx = self.active_material_index
+            if idx in self.material_segment_labels:
+                for label in self.material_segment_labels[idx]:
+                    label.remove()
+                self.material_segment_labels[idx] = []
+            self.message_text.append("Drawing cancelled â€” need at least 2 points.")
+            self.canvas.draw_idle()
+            return
+
+        idx = self.active_material_index
+
+        # Sort + snap to intervals
+        self.material_drawing_points.sort(key=lambda p: p[0])
+        drawn_xs = [p[0] for p in self.material_drawing_points]
+        drawn_ys = [p[1] for p in self.material_drawing_points]
+
+        min_x = drawn_xs[0]
+        max_x = drawn_xs[-1]
+
+        import numpy as np
+        interval = getattr(self, 'zero_interval', 20.0)
+        first_target = np.ceil(min_x / interval) * interval
+        target_xs = np.arange(first_target, max_x + 1e-6, interval).tolist()
+
+        all_xs = sorted(set([min_x, max_x] + target_xs))
+        all_ys = np.interp(all_xs, drawn_xs, drawn_ys, left=drawn_ys[0], right=drawn_ys[-1])
+
+        self.material_drawing_points = list(zip(all_xs, all_ys))
+
+        # Clean old permanent lines
+        if idx in self.material_polylines_artists:
+            for line in self.material_polylines_artists[idx]:
+                if line in self.ax.lines:
+                    line.remove()
+            self.material_polylines_artists[idx] = []
+
+        # Draw permanent line
+        xs = [p[0] for p in self.material_drawing_points]
+        ys = [p[1] for p in self.material_drawing_points]
+
+        permanent_line = self.ax.plot(
+            xs, ys,
+            color='orange', linewidth=3, linestyle='-',
+            marker='o', markersize=6,
+            markerfacecolor='orange', markeredgecolor='darkred',
+            alpha=0.9
+        )[0]
+
+        self.material_polylines_artists.setdefault(idx, []).append(permanent_line)
+
+        # Clear old labels
+        if idx in self.material_segment_labels:
+            for label in self.material_segment_labels[idx]:
+                label.remove()
+            self.material_segment_labels[idx] = []
+
+        # Add labels between points
+        self.material_segment_labels[idx] = []
+        num_points = len(self.material_drawing_points)
+
+        for i in range(num_points - 1):
+            prev_x, prev_y = self.material_drawing_points[i]
+            curr_x, curr_y = self.material_drawing_points[i + 1]
+            mid_x = (prev_x + curr_x) / 2
+            mid_y = max(prev_y, curr_y) + 0.25
+            seg_num = i + 1
+            label_text = f"M{idx+1}-{seg_num}"
+
+            annot = self.ax.annotate(
+                label_text, (mid_x, mid_y),
+                xytext=(0, 12), textcoords='offset points',
+                ha='center', va='bottom',
+                fontsize=9, fontweight='bold', color='white',
+                bbox=dict(boxstyle='round,pad=0.4', facecolor='orange', alpha=0.9, edgecolor='darkorange'),
+                picker=10
+            )
+
+            annot.point_data = {
+                'type': 'material_segment_label',
+                'material_index': idx,
+                'segment_number': seg_num,
+                'from_chainage_m': prev_x,
+                'to_chainage_m': curr_x,
+                'config': {}
+            }
+            self.material_segment_labels[idx].append(annot)
+
+        # Clear preview
+        if hasattr(self, 'current_material_line_artist') and self.current_material_line_artist:
+            self.current_material_line_artist.remove()
+            self.current_material_line_artist = None
+
+        self.canvas.draw_idle()
+
+        # ========= AUTO-CALCULATE AVERAGE THICKNESS ==========
+        # FIX (Bug 1): For M2+ the material_config may contain 'dialog_segments' whose
+        # from_chainage/to_chainage come from material_lines_config.txt and cover a
+        # completely different chainage range than what the user just drew.
+        # _load_baseline_from_design_layer uses dialog_segments to stitch the baseline,
+        # returning a profile only over those old chainages — so np.interp gives edge
+        # values for every drawn x → thickness_values ≈ 0 → avg_thick_m_val = None
+        # → "Before Thickness" field shows blank in the dialog.
+        #
+        # Fixed: Now passing full material_config so hybrid dialog_segments are respected.
+        # Chainage parsing in _load_baseline_from_design_layer handles absolute/relative conversion.
+        avg_thick_m_val = None
+        try:
+            material_config = self.material_configs[idx] if hasattr(self, 'material_configs') and idx < len(self.material_configs) else {}
+            ref_xs, ref_ys = self._load_baseline_from_design_layer(material_config)
+            
+            if ref_xs and len(ref_xs) >= 2:
+                import numpy as np
+                sorted_ref_idx = np.argsort(ref_xs)
+                ref_xs = np.array(ref_xs)[sorted_ref_idx]
+                ref_ys = np.array(ref_ys)[sorted_ref_idx]
+                
+                # We have all_xs and all_ys from the drawn line
+                # Aniket added 05-05-2026: Step-aware thickness calculation
+                # Use a tiny offset (0.001) to stay INSIDE the drawn line range 
+                # and pick the correct elevation at vertical steps in the baseline.
+                bottom_ys = []
+                for x in all_xs:
+                    # Look slightly back for the end point, slightly forward for start point
+                    lookup_x = x - 0.001 if x > all_xs[0] else x + 0.001
+                    bottom_ys.append(np.interp(lookup_x, ref_xs, ref_ys, left=ref_ys[0], right=ref_ys[-1]))
+                
+                thickness_values = np.array(all_ys) - np.array(bottom_ys)
+                avg_thick_m = float(np.mean(thickness_values))
+                if avg_thick_m > 0:
+                    avg_thick_m_val = round(avg_thick_m, 3)
+        except Exception as e:
+            print(f"Error auto-calculating thickness: {e}")
+        # =====================================================
+
+        # ===== VEDANT CHANGE main_app_material_embankment START | 26-09-2026 =====
+        # Measure one reference angle from the Surface and Road Surface outer edges.
+        angle_segment = {
+            'from_chainage_m': min_x,
+            'to_chainage_m': max_x,
+            'material_thickness_m': avg_thick_m_val or 0.0,
+            'width_m': float(getattr(self, 'baseline_widths', {}).get('road_surface', 0.0) or 0.0)
+        }
+        calculated_angle, _ = self._calculate_segment_embankment_angle_and_data(angle_segment, idx)
+        # ===== VEDANT CHANGE main_app_material_embankment END | 26-09-2026 =====
+        # Open configuration dialog
+        # Pass numeric chainage values directly, not formatted strings
+        dialog = MaterialSegmentDialog(
+            from_chainage_m=min_x,  # Numeric value in meters
+            to_chainage_m=max_x,    # Numeric value in meters
+            material_thickness=avg_thick_m_val,
+            width=None,
+            after_rolling=None,
+            material_index=idx,
+            calculated_angle=calculated_angle,
+            left_angle_deg=calculated_angle,
+            right_angle_deg=calculated_angle,
+            parent=self
+        )
+        dialog.setWindowTitle(f"Configure Material Line - M{idx+1}")
+
+        if dialog.exec_() == QDialog.Accepted:
+            config = dialog.get_data()
+            if config is None:
+                self.message_text.append("Configuration cancelled.")
+                self.canvas.draw_idle()
+                return
+
+            from_m_dialog = config.get('from_chainage_m')
+            to_m_dialog   = config.get('to_chainage_m')
+            thickness_m   = config.get('material_thickness_m', 0.0)
+            width_m       = config.get('width_m', 20.0)  # fallback
+            after_rolling_m = config.get('after_rolling_thickness_m', 0.0)
+
+            if from_m_dialog is None or to_m_dialog is None or to_m_dialog <= from_m_dialog:
+                QMessageBox.warning(self, "Invalid Range", "To chainage must be greater than From chainage.")
+                return
+
+            # FIX (Bug 2): The dialog's from/to are documentation-only. The actual drawn
+            # extents are min_x / max_x (computed from self.material_drawing_points above).
+            # Use min_x/max_x for save + draw so the fill always lands at the drawn location.
+            # Only narrow to dialog values when the user explicitly brought them inside the range.
+            if from_m_dialog >= min_x and to_m_dialog <= max_x and (to_m_dialog - from_m_dialog) >= 1.0:
+                from_m = from_m_dialog
+                to_m   = to_m_dialog
+            else:
+                from_m = min_x
+                to_m   = max_x
+
+            config['from_chainage_m'] = from_m
+            config['to_chainage_m']   = to_m
+
+            # Fixed: Now passing full material_config so hybrid dialog_segments are respected.
+            ref_xs, ref_ys = self._load_baseline_from_design_layer(self.material_configs[idx])
+
+            if not ref_xs or len(ref_xs) < 2:
+                self.message_text.append("Warning: No reference baseline found — using 0.0 as bottom")
+                ref_xs = all_xs
+                ref_ys = [0.0] * len(all_xs)
+            else:
+                self.message_text.append(f"Reference baseline loaded successfully with {len(ref_xs)} points")
+
+            # Build segments with REAL thickness calculation
+            segments = []
+            for i in range(num_points - 1):
+                seg_from_m = self.material_drawing_points[i][0]
+                seg_to_m = self.material_drawing_points[i + 1][0]
+                seg_num = i + 1
+
+                from_X, from_Y, from_Z = self.interpolate_xyz(seg_from_m)
+                to_X, to_Y, to_Z = self.interpolate_xyz(seg_to_m)
+
+                seg_poly_points = []
+                for j in range(num_points):
+                    x, y = self.material_drawing_points[j]
+                    if seg_from_m <= x <= seg_to_m + 1e-6:
+                        chainage = round(x, 3)
+                        material_rel = round(y, 3)
+
+                        # Aniket added 05-05-2026: Step-Aware reference elevation lookup (1000% Accuracy)
+                        # Pick the side of the vertical step that is INSIDE this specific segment
+                        lookup_ch = chainage
+                        if abs(chainage - seg_from_m) < 0.0001:
+                            lookup_ch = chainage + 0.001
+                        elif abs(chainage - seg_to_m) < 0.0001:
+                            lookup_ch = chainage - 0.001
+
+                        ref_elev = np.interp(
+                            lookup_ch,
+                            ref_xs,
+                            ref_ys,
+                            left=ref_ys[0],
+                            right=ref_ys[-1]
+                        )
+
+                        # Calculate real thickness (material - reference)
+                        real_thickness = material_rel - ref_elev
+
+                        # Positive thickness for volume calculation (filling)
+                        thickness_positive = max(0.0, real_thickness)  # Changed to prefer positive fill
+
+                        # Get absolute coordinates
+                        X, Y, Z_center = self.get_real_coordinates_from_chainage(chainage)
+                        if X is None or Y is None or Z_center is None:
+                            X, Y, Z_center = self.interpolate_xyz(chainage)
+                        abs_z = Z_center + material_rel
+
+                        seg_poly_points.append({
+                            "chainage_m": chainage,
+                            "relative_elevation_m": material_rel,
+                            "reference_elevation_m": round(ref_elev, 3),
+                            "actual_thickness_m": round(real_thickness, 3),
+                            "thickness_positive_m": round(thickness_positive, 3),
+                            "absolute_coordinates": [
+                                round(X, 3),
+                                round(Y, 3),
+                                round(abs_z, 3)
+                            ]
+                        })
+
+                segments.append({
+                    "segment_number": seg_num,
+                    "segment_label": f"M{idx+1}-{seg_num}",
+                    "from_chainage_m": round(seg_from_m, 3),
+                    "to_chainage_m": round(seg_to_m, 3),
+                    "from_chainage_str": self.format_chainage(seg_from_m, for_dialog=True),
+                    "to_chainage_str": self.format_chainage(seg_to_m, for_dialog=True),
+                    "from_coordinates": [round(from_X, 3), round(from_Y, 3), round(from_Z, 3)],
+                    "to_coordinates": [round(to_X, 3), round(to_Y, 3), round(to_Z, 3)],
+                    "polyline_points": seg_poly_points,
+                    "material_thickness_m": thickness_m,
+                    "width_m": width_m,
+                    "after_rolling_thickness_m": after_rolling_m,
+                    "material_description": config.get('material_description', ''),
+                    # ===== VEDANT CHANGE main_app_material_embankment START | 26-09-2026 =====
+                    # Persist the side angles used by this material polygon.
+                    "left_angle_deg": config.get('left_angle_deg', calculated_angle),
+                    "right_angle_deg": config.get('right_angle_deg', calculated_angle),
+                    "calculated_angle_deg": calculated_angle
+                    # ===== VEDANT CHANGE main_app_material_embankment END | 26-09-2026 =====
+                })
+
+                # Debug: show average thickness for this segment
+                thicknesses = [p["thickness_positive_m"] for p in seg_poly_points]
+                avg_seg = np.mean(thicknesses) if thicknesses else 0.0
+                self.message_text.append(f"Segment {seg_num}: avg positive thickness = {avg_seg:.3f} m")
+
+            # Save with calculated thicknesses
+            self.save_material_segment_to_json(
+                material_idx=idx,
+                config=config,
+                from_m=from_m,
+                to_m=to_m,
+                segments_list=segments
+            )
+
+            # ===== VEDANT CHANGE main_app_material_embankment START | 26-09-2026 =====
+            # Draw immediately with the accepted segment angles.
+            material_draw_config = dict(self.material_configs[idx])
+            material_draw_config.update({
+                'left_angle_deg': config.get('left_angle_deg', calculated_angle),
+                'right_angle_deg': config.get('right_angle_deg', calculated_angle),
+                'calculated_angle_deg': calculated_angle,
+                'is_below_ground': config.get('is_below_ground', False)
+            })
+            # ===== VEDANT CHANGE main_app_material_embankment END | 26-09-2026 =====
+            self.draw_material_filling(
+                from_chainage_m=from_m,
+                to_chainage_m=to_m,
+                thickness_m=thickness_m,
+                material_index=idx,
+                material_config=material_draw_config,
+                color='#FF9800',
+                alpha=0.6,
+                width_m=width_m
+            )
+
+            total_segs = len(segments)
+            self.message_text.append(
+                f"Material M{idx+1} saved successfully!\n"
+                f" {total_segs} segments created with REAL height calculation"
+            )
+        else:
+            self.message_text.append("Configuration cancelled.")
+
+        self.canvas.draw_idle()
+        # ====== CRITICAL FIX: ENSURE COMPLETE STATE RESET AFTER FINISHING ======
+        self.material_drawing_points = []
+        self.current_points = []  # Reset current_points to prevent cross-contamination
+        
+        # Clear preview artist if any remains
+        if hasattr(self, 'current_material_line_artist') and self.current_material_line_artist:
+            self.current_material_line_artist.remove()
+            self.current_material_line_artist = None
+
+# =======================================================================================================================================
+# CONSOLIDATED: Single setup_label_click_handler (remove duplicates; use unified on_label_pick)
+# =======================================================================================================================================
+    def setup_label_click_handler(self):
+        """Set up the unified label click event handler after canvas is fully initialized"""
+        if self.canvas:
+            # Disconnect any existing to avoid duplicates
+            if hasattr(self, 'label_pick_id') and self.label_pick_id is not None:
+                try:
+                    self.canvas.mpl_disconnect(self.label_pick_id)
+                except ValueError:
+                    pass  # Already disconnected
+            self.label_pick_id = self.canvas.mpl_connect('pick_event', self.on_label_pick)  # Unified handler
+            # print("Unified pick event connected")  # Debug - remove later
+
+# ====================================================================================================================================================
+    def on_label_pick(self, event):
+        """
+        Unified handler for clicking on labels (construction dots, deck labels, material dots).
+        Handles configuration dialogs and updates visuals accordingly.
+        Also saves material segment data to JSON files.
+        """
+        if not hasattr(event.artist, 'point_data'):
+            return
+
+        artist = event.artist
+        point_data = artist.point_data
+
+        # === MATERIAL SEGMENT LABEL CLICKED ===
+        if point_data.get('type') == 'material_segment_label':
+            self.on_material_segment_label_clicked(artist)
+            return
+
+        # =====================================================================
+        # Handle DECK LABEL click (D1, D2, ...)
+        # =====================================================================
+        elif point_data.get('type') == 'deck_label':
+            deck_label = point_data.get('deck_label')
+            p1_name = point_data.get('p1_name')
+            p2_name = point_data.get('p2_name')
+            
+            if deck_label and p1_name and p2_name:
+                
+                self.message_text.append(f"DECK LABEL CLICKED: {deck_label}")
+                self.message_text.append(f"  Between pillars: {p1_name}  {p2_name}")
+                self.open_deck_config_dialog(deck_label, p1_name, p2_name)
+                
+            return
+
+        # =====================================================================
+        # Handle CONSTRUCTION dot click - BRIDGE CONSTRUCTION WORKFLOW
+        # =====================================================================
+        if point_data.get('type') == 'construction_dot':
+            point_number = point_data['point_number']
+            x = point_data['x']  # Distance along zero line (meters)
+            y = point_data['y']
+
+            
+            self.message_text.append(f"CONSTRUCTION DOT CLICKED: P{point_number}")
+            self.message_text.append(f"  Position on 2D Graph: X={x:.2f}m, Y={y:.2f}")
+
+            try:
+                # Step 1: Extract chainage from X position on graph
+                chainage_data = self.get_chainage_from_position(x)
+                if not chainage_data:
+                    QMessageBox.warning(self, "Invalid Position", "Cannot determine chainage at this location.")
+                    self.message_text.append(f" ERROR: Could not extract chainage from position {x}")
+                    return
+                
+                chainage_km = chainage_data['km']
+                chainage_m = chainage_data['m']
+                chainage_label = f"KM {chainage_km} + {chainage_m:.2f}m"
+                self.message_text.append(f"  Chainage extracted: {chainage_label}")
+
+                # Step 2: Get 3D coordinate from chainage (interpolate on zero line)
+                point_3d = self.get_3d_coordinate_from_chainage(x)
+                if point_3d is None:
+                    QMessageBox.warning(self, "Invalid Coordinate", "Cannot determine 3D position for bridge component.")
+                    self.message_text.append(f" ERROR: Could not determine 3D coordinate")
+                    return
+                
+                self.message_text.append(f"  3D Coordinate: X={point_3d[0]:.2f}, Y={point_3d[1]:.2f}, Z={point_3d[2]:.2f}")
+
+                # Step 3: Open bridge construction configuration dialog
+                self.message_text.append(f"   Opening Bridge Construction Dialog...")
+                construction_dot_name = f"P{point_number}"
+                self.open_bridge_construction_dialog(chainage_km, chainage_m, chainage_label, point_3d, construction_dot_name)
+
+                # Update label appearance to show configured
+                if hasattr(artist, 'set_text'):
+                    artist.set_text(f'P{point_number}')
+                if hasattr(artist, 'set_bbox'):
+                    artist.set_bbox(dict(
+                        boxstyle='round,pad=0.5',
+                        facecolor='lightgreen',
+                        alpha=0.9,
+                        edgecolor='green',
+                        linewidth=2
+                    ))
+
+                self.canvas.draw_idle()
+                
+
+            except Exception as e:
+                error_msg = f"Error processing construction dot: {str(e)}"
+                QMessageBox.critical(self, "Error", error_msg)
+                self.message_text.append(f" CRITICAL ERROR: {error_msg}")
+                import traceback
+                self.message_text.append(traceback.format_exc())
+
+            return
+
+        # =====================================================================
+        # Handle MATERIAL dot click
+        # =====================================================================
+        elif point_data.get('type') == 'material_dot':
+            point_number = point_data['point_number']
+            x = point_data['x']                     # chainage in meters
+            y = point_data['y']
+            material_idx = point_data['material_index']
+            current_config = point_data.get('config', {})
+
+            # Pre-fill "From" with the clicked point's chainage
+            from_chainage_str = self.format_chainage(x, for_dialog=True)
+
+            # Open the **material / new construction layer** dialog
+            dialog = MaterialSegmentDialog(
+                from_chainage=from_chainage_str,
+                to_chainage="",
+                material_thickness=current_config.get('material_thickness_m'),
+                width=current_config.get('width_m'),
+                after_rolling=current_config.get('after_rolling_thickness_m'),
+                material_description=current_config.get('material_description'),
+                parent=self
+            )
+            dialog.setWindowTitle(f"Material / Construction Segment - M{material_idx + 1}-{point_number}")
+
+            if dialog.exec_() == QDialog.Accepted:
+                config = dialog.get_data()   # â† assuming ConstructionNewDialog has get_data()
+                if config is None:
+                    return
+
+                from_m = config['from_chainage_m']
+                to_m   = config['to_chainage_m']
+                thickness_m = config['material_thickness_m']
+
+                # Validation
+                if from_m is None or to_m is None:
+                    QMessageBox.warning(self, "Invalid Input", "Both From and To chainage must be provided.")
+                    return
+                if to_m <= from_m:
+                    QMessageBox.warning(self, "Invalid Range", "To chainage must be greater than From chainage.")
+                    return
+                if thickness_m <= 0:
+                    QMessageBox.warning(self, "Invalid Thickness", "Thickness must be greater than 0 mm.")
+                    return
+
+                # SAVE TO JSON FILE (in materials/ folder)
+                self.save_material_segment_to_json(
+                    material_idx=material_idx,
+                    config=config,
+                    from_m=from_m,
+                    to_m=to_m,
+                    point_number=point_number
+                )
+
+                # Update stored config on the point
+                point_data['config'] = config
+
+                # Update label text and visual feedback
+                new_label = f"M{material_idx + 1}-{point_number}"
+                if thickness_m:
+                    new_label += f" ({thickness_m:.0f}mm)"
+                artist.set_text(new_label)
+
+                artist.set_bbox(dict(
+                    facecolor='lightgreen',
+                    alpha=0.9,
+                    edgecolor='green',
+                    linewidth=2
+                ))
+
+                # Draw the material filling
+                self.draw_material_filling(
+                    from_chainage_m=from_m,
+                    to_chainage_m=to_m,
+                    thickness_m=thickness_m,
+                    material_index=material_idx,
+                    material_config=self.material_configs[material_idx],
+                    color='#FF9800',
+                    alpha=0.55,
+                    width_m=config.get('width_m', 0.0)
+                )
+
+                # Store segment for later export/editing
+                if not hasattr(self, 'material_segments'):
+                    self.material_segments = []
+                self.material_segments.append({
+                    'material_index': material_idx,
+                    'point_number': point_number,
+                    'from_m': from_m,
+                    'to_m': to_m,
+                    'thickness_m': thickness_m,
+                    'width_m': config.get('width_m'),
+                    'after_rolling_mm': config.get('after_rolling_thickness_m'),
+                    'label_artist': artist
+                })
+
+                self.canvas.draw_idle()
+
+                # User feedback
+                self.message_text.append(f"Material segment configured: M{material_idx + 1}-{point_number}")
+                self.message_text.append(f"  From: {self.format_chainage(from_m)}")
+                self.message_text.append(f"  To:   {self.format_chainage(to_m)}")
+                self.message_text.append(f"  Thickness: {thickness_m:.0f} mm")
+                self.message_text.append(f"  Width: {config.get('width_m', 0):.1f} m")
+                self.message_text.append(f"  After Rolling: {config.get('after_rolling_thickness_m', 0):.0f} mm")
+                self.message_text.append("   JSON file saved in 'materials/' folder")
+                self.message_text.append("")
+
+            else:
+                self.message_text.append(f"Material segment configuration cancelled for M{material_idx + 1}-{point_number}")
+# ===============================================================================================================================================================
+    def on_material_segment_label_clicked(self, artist):
+        """Handle click on segment label  update values in existing JSON"""
+        point_data = artist.point_data
+        mat_idx = point_data['material_index']
+        seg_num = point_data['segment_number']
+        from_m = point_data['from_chainage_m']
+        to_m = point_data['to_chainage_m']
+
+        from_str = self.format_chainage(from_m, for_dialog=True)
+        to_str = self.format_chainage(to_m, for_dialog=True)
+
+        # Find the JSON file
+        folder_name = None
+        if hasattr(self, 'material_configs') and 0 <= mat_idx < len(self.material_configs):
+            folder_name = self.material_configs[mat_idx].get('folder_name')
+        if not folder_name and hasattr(self, 'material_items') and 0 <= mat_idx < len(self.material_items):
+            folder_name = self.material_items[mat_idx].get('folder')
+
+        unified_file_path = os.path.join(self.current_construction_layer_path, 'material_construction_config.json')
+        if not os.path.exists(unified_file_path):
+            self.message_text.append(f"Material JSON not found: {unified_file_path}")
+            return
+
+        try:
+            with open(unified_file_path, 'r', encoding='utf-8') as f:
+                full_data = json.load(f)
+
+            data = self._find_material_record(
+                full_data.get("materials", []),
+                self._material_match_candidates(
+                    self.material_configs[mat_idx] if hasattr(self, 'material_configs') and 0 <= mat_idx < len(self.material_configs) else {},
+                    self.material_items[mat_idx] if hasattr(self, 'material_items') and 0 <= mat_idx < len(self.material_items) else {},
+                    folder_name,
+                )
+            )
+
+            if not data:
+                self.message_text.append(f"Material '{folder_name}' not found in unified config.")
+                return
+
+        except Exception as e:
+            self.message_text.append(f"Error reading JSON: {str(e)}")
+            return
+
+        # Find the segment
+        target_segment = None
+        for seg in data.get("segments", []):
+            if seg.get("segment_number") == seg_num:
+                target_segment = seg
+                break
+
+        if not target_segment:
+            self.message_text.append("Segment not found in JSON.")
+            return
+
+        # Get global below_ground setting if present
+        is_below = data.get('is_below_ground', False)
+
+        # ===== VEDANT CHANGE main_app_material_embankment START | 26-09-2026 =====
+        # Restore calculated and side-specific slope angles for segment editing.
+        calculated_angle, calculation = self._calculate_segment_embankment_angle_and_data(target_segment, mat_idx)
+        # ===== VEDANT CHANGE main_app_material_embankment END | 26-09-2026 =====
+        # Open dialog with current values
+        dialog = MaterialSegmentDialog(
+            from_chainage=from_str,
+            to_chainage=to_str,
+            material_thickness=target_segment.get("material_thickness_m", 0.0),
+            width=target_segment.get("width_m"),
+            after_rolling=target_segment.get("after_rolling_thickness_m"),
+            material_description=target_segment.get("material_description"),
+            material_index=mat_idx,
+            calculated_angle=calculated_angle,
+            left_angle_deg=target_segment.get('left_angle_deg', calculated_angle),
+            right_angle_deg=target_segment.get('right_angle_deg', calculated_angle),
+            is_below_ground=is_below,
+            parent=self
+        )
+        dialog.below_ground_radio.setChecked(is_below)
+        dialog.above_ground_radio.setChecked(not is_below)
+        dialog.setWindowTitle(f"Update Segment M{mat_idx + 1}-{seg_num}")
+
+        if dialog.exec_() == QDialog.Accepted:
+            config = dialog.get_data()
+            if config is None:
+                return
+
+            old_thickness_m = float(target_segment.get("material_thickness_m", 0.0) or 0.0)
+            new_thickness_m = float(config.get('material_thickness_m', target_segment["material_thickness_m"]))
+            new_width_m = float(config.get('width_m', target_segment["width_m"]))
+            new_after_rolling_m = float(config.get('after_rolling_thickness_m', target_segment["after_rolling_thickness_m"]))
+            new_description = config.get('material_description', target_segment.get("material_description", ""))
+            thickness_delta = new_thickness_m - old_thickness_m
+
+            # Update the segment header fields.
+            target_segment["material_thickness_m"] = new_thickness_m
+            target_segment["width_m"] = new_width_m
+            target_segment["after_rolling_thickness_m"] = new_after_rolling_m
+            target_segment["material_description"] = new_description
+            # ===== VEDANT CHANGE main_app_material_embankment START | 26-09-2026 =====
+            # Replace old side angles with the current dialog values.
+            target_segment['left_angle_deg'] = float(config.get('left_angle_deg', calculated_angle or 90.0))
+            target_segment['right_angle_deg'] = float(config.get('right_angle_deg', calculated_angle or 90.0))
+            target_segment['calculated_angle_deg'] = float(calculated_angle or target_segment['left_angle_deg'])
+            if calculation:
+                target_segment['embankment_calculation'] = calculation
+            # ===== VEDANT CHANGE main_app_material_embankment END | 26-09-2026 =====
+
+            # If user toggled it in the dialog, apply to the whole material line
+            if 'is_below_ground' in config:
+                data['is_below_ground'] = config['is_below_ground']
+                self.material_configs[mat_idx]['is_below_ground'] = config['is_below_ground']
+
+            # Rebuild point-level geometry so the draw and volume logic use the edited thickness.
+            ref_xs, ref_ys = self._load_baseline_from_design_layer(self.material_configs[mat_idx])
+            self._apply_thickness_delta_to_segment(target_segment, thickness_delta, ref_xs, ref_ys)
+            self._recalculate_segment_volume_and_heights(target_segment)
+
+            # Save updated JSON
+            try:
+                total_volume = 0.0
+                for seg in data.get("segments", []):
+                    total_volume += float(seg.get("volume_m3", 0.0) or 0.0)
+                data["total_volume_m3"] = round(total_volume, 2)
+                data["updated_at"] = datetime.now().isoformat()
+
+                with open(unified_file_path, 'w', encoding='utf-8') as f:
+                    json.dump(full_data, f, indent=4, ensure_ascii=False)
+
+                # Update label
+                thickness = target_segment["material_thickness_m"]
+                new_text = f"M{mat_idx + 1}-{seg_num}"
+                if thickness > 0:
+                    new_text += f" ({thickness*1000:.0f}mm)"
+                artist.set_text(new_text)
+                artist.set_bbox(dict(boxstyle='round,pad=0.5', facecolor='lightgreen', alpha=0.9, edgecolor='green', linewidth=2))
+
+                self.canvas.draw_idle()
+
+                # Clear old visuals first, then redraw from the updated JSON.
+                self.clear_current_material_line(mat_idx)
+
+                # Redraw filling (using overall extents)
+                overall_from = data["overall_from_chainage"]["chainage_m"]
+                overall_to = data["overall_to_chainage"]["chainage_m"]
+                self.draw_material_filling(
+                    from_chainage_m=overall_from,
+                    to_chainage_m=overall_to,
+                    thickness_m=new_thickness_m,
+                    material_index=mat_idx,
+                    material_config=self.material_configs[mat_idx],
+                    color='#FF9800',
+                    alpha=0.6,
+                    width_m=new_width_m
+                )
+
+                self.message_text.append(f"Segment M{mat_idx + 1}-{seg_num} updated and saved.")
+
+            except Exception as e:
+                QMessageBox.critical(self, "Save Failed", f"Could not update JSON:\n{str(e)}")
+        else:
+            self.message_text.append("Update cancelled.")
+
+# ===========================================================================================================================================================
+    def interpolate_xyz(self, chainage_m, use_projection_for_bridge=False):
+        """
+        Kept for backward compatibility, but now prioritizes accurate alignment.
+        Falls back to linear only if alignment is not available.
+        For Bridge mode with construction dots, set use_projection_for_bridge=True to use projection line data.
+        """
+        # For Bridge mode construction dots: use projection line if available
+        if use_projection_for_bridge:
+            current_ref_type = self.get_current_reference_type()
+            if current_ref_type == "Bridge" and 'projection_line' in self.line_types:
+                polylines = self.line_types['projection_line']['polylines']
+                if polylines:
+                    # Get 2D point from projection line
+                    dist_2d, z_2d = None, None
+                    
+                    for poly in polylines:
+                        for i in range(len(poly) - 1):
+                            ch1, y1 = poly[i]
+                            ch2, y2 = poly[i + 1]
+                            
+                            if ch1 <= chainage_m <= ch2:
+                                if ch2 == ch1:
+                                    dist_2d, z_2d = ch1, y1
+                                else:
+                                    t = (chainage_m - ch1) / (ch2 - ch1)
+                                    dist_2d = chainage_m
+                                    z_2d = y1 + t * (y2 - y1)
+                                break
+                        if dist_2d is not None:
+                            break
+                    
+                    # If found in projection line, get 3D position
+                    if dist_2d is not None:
+                        X, Y = self.get_real_coordinates_from_chainage(chainage_m)[:2]
+                        if X is not None and Y is not None:
+                            Z = z_2d + (self.zero_start_z if hasattr(self, 'zero_start_z') else self.zero_start_point[2])
+                            return round(X, 3), round(Y, 3), round(Z, 3)
+        
+        X, Y, Z = self.get_real_coordinates_from_chainage(chainage_m)
+        if X is not None and Y is not None and Z is not None:
+            return round(X, 3), round(Y, 3), round(Z, 3)
+
+        # Fallback: linear interpolation using zero line start/end (only if alignment missing)
+        if (not self.zero_line_set or
+            not hasattr(self, 'zero_start_point') or
+            not hasattr(self, 'zero_end_point') or
+            not hasattr(self, 'total_distance') or
+            self.total_distance <= 0):
+            return 0.0, 0.0, 0.0
+
+        import numpy as np
+        start_pt = np.array(self.zero_start_point)
+        end_pt = np.array(self.zero_end_point)
+        total_len = float(self.total_distance)
+        t = np.clip(chainage_m / total_len, 0.0, 1.0)
+        point_3d = start_pt + t * (end_pt - start_pt)
+        return round(float(point_3d[0]), 3), round(float(point_3d[1]), 3), round(float(point_3d[2]), 3)
+    
+# =================================================================================================================================================================
+    def save_material_segment_to_json(self, material_idx, config, from_m, to_m, point_number=None, polyline_points=None, segments_list=None):
+        """
+        Save material line data to UNIFIED material_construction_config.json file.
+        All materials are stored in a single array, NOT as separate files.
+        """
+        import os
+        import json
+        import math
+        from datetime import datetime
+        import numpy as np
+
+        mat_config = self.material_configs[material_idx]
+        folder_name = mat_config.get('folder_name')
+        display_name = mat_config.get('name', folder_name)
+        if not folder_name:
+            QMessageBox.critical(self, "Error", "Material folder name not found.")
+            return
+
+        # UNIFIED FILE: All materials in ONE file
+        unified_file_path = os.path.join(self.current_construction_layer_path, 'material_construction_config.json')
+
+        from_X, from_Y, from_Z = self.get_real_coordinates_from_chainage(from_m)
+        to_X, to_Y, to_Z = self.get_real_coordinates_from_chainage(to_m)
+
+        if from_X is None or to_X is None:
+            from_X, from_Y, from_Z = self.interpolate_xyz(from_m)
+            to_X, to_Y, to_Z = self.interpolate_xyz(to_m)
+
+        from_chainage_str = self.format_chainage(from_m, for_dialog=True)
+        to_chainage_str = self.format_chainage(to_m, for_dialog=True)
+
+        # Handle single segment  multi-segment conversion
+        if segments_list is None and polyline_points is not None:
+            thickness_m = config.get('material_thickness_m', 0.0)
+            width_m = config.get('width_m', 20.0)
+            after_rolling_m = config.get('after_rolling_thickness_m', 0.0)
+            seg_poly_points = []
+            for p in polyline_points:
+                chainage = p["chainage_m"]
+                rel_elev = p["relative_elevation_m"]
+                abs_X, abs_Y, abs_Z = self.get_real_coordinates_from_chainage(chainage)
+                if abs_X is None:
+                    abs_X, abs_Y, abs_Z = self.interpolate_xyz(chainage)
+                seg_poly_points.append({
+                    "chainage_m": round(chainage, 3),
+                    "relative_elevation_m": round(rel_elev, 3),
+                    "absolute_coordinates": [round(abs_X, 3), round(abs_Y, 3), round(abs_Z + rel_elev, 3)]
+                })
+            segments_list = [{
+                "segment_number": 1 if point_number is None else point_number,
+                "segment_label": f"M{material_idx+1}-{1 if point_number is None else point_number}",
+                "from_chainage_m": round(from_m, 3),
+                "to_chainage_m": round(to_m, 3),
+                "from_chainage_str": from_chainage_str,
+                "to_chainage_str": to_chainage_str,
+                "from_coordinates": [round(from_X, 3), round(from_Y, 3), round(from_Z, 3)],
+                "to_coordinates": [round(to_X, 3), round(to_Y, 3), round(to_Z, 3)],
+                "polyline_points": seg_poly_points,
+                "material_thickness_m": thickness_m,
+                "width_m": width_m,
+                "after_rolling_thickness_m": after_rolling_m,
+                "material_description": config.get('material_description', '')
+            }]
+
+        # Ensure absolute coordinates in all points while preserving existing fields
+        if segments_list:
+            for segment in segments_list:
+                updated_points = []
+                for p in segment.get("polyline_points", []):
+                    chainage = p["chainage_m"]
+                    rel_elev = p["relative_elevation_m"]
+                    abs_X, abs_Y, abs_Z = self.get_real_coordinates_from_chainage(chainage)
+                    if abs_X is None:
+                        abs_X, abs_Y, abs_Z = self.interpolate_xyz(chainage)
+                    abs_Z_total = abs_Z + rel_elev if abs_Z is not None else rel_elev
+
+                    # Preserve all existing fields and only update/add absolute_coordinates
+                    updated_p = p.copy()  # Copy original dict to keep all fields like thickness
+                    updated_p["absolute_coordinates"] = [round(abs_X, 3), round(abs_Y, 3), round(abs_Z_total, 3)]
+
+                    updated_points.append(updated_p)
+                segment["polyline_points"] = updated_points
+                # Update from/to coordinates
+                fX, fY, fZ = self.get_real_coordinates_from_chainage(segment["from_chainage_m"])
+                tX, tY, tZ = self.get_real_coordinates_from_chainage(segment["to_chainage_m"])
+                if fX is None: fX, fY, fZ = self.interpolate_xyz(segment["from_chainage_m"])
+                if tX is None: tX, tY, tZ = self.interpolate_xyz(segment["to_chainage_m"])
+                segment["from_coordinates"] = [round(fX, 3), round(fY, 3), round(fZ, 3)]
+                segment["to_coordinates"] = [round(tX, 3), round(tY, 3), round(tZ, 3)]
+
+            # Persist design curve-angle data for each segment so 3D material can follow curved sections.
+            for segment in segments_list:
+                seg_from = segment.get("from_chainage_m", from_m)
+                seg_to = segment.get("to_chainage_m", to_m)
+                curve_pts = self._get_curve_points_for_range(seg_from, seg_to)
+                if not curve_pts:
+                    continue
+
+                segment["curve_angle_points"] = curve_pts
+
+                for p in segment.get("polyline_points", []):
+                    ch = float(p.get("chainage_m", 0.0) or 0.0)
+                    nearest = min(curve_pts, key=lambda cp: abs(cp["chainage_m"] - ch))
+                    if abs(nearest["chainage_m"] - ch) <= 0.75:
+                        p["angle_deg"] = float(nearest.get("angle_deg", 0.0) or 0.0)
+                        p["inner_curve"] = bool(nearest.get("inner_curve", False))
+                        p["outer_curve"] = bool(nearest.get("outer_curve", False))
+
+        #  Calculate volume and heights for each segment 
+        total_volume = 0.0
+        # ===== VEDANT CHANGE main_app_embankment_digging_port START | 26-09-2026 =====
+        # Use the same surface-to-road polygon for saved material quantities.
+        is_below = bool(config.get('is_below_ground', mat_config.get('is_below_ground', False)))
+        road_profile_xs, road_profile_ys = self._get_single_layer_profile('road_surface')
+        surface_profile_xs, surface_profile_ys = self._get_single_layer_profile('surface')
+        envelope_road_width = float(getattr(self, 'baseline_widths', {}).get('road_surface', 0.0) or 0.0)
+        envelope_surface_width = float(getattr(self, 'baseline_widths', {}).get('surface', 0.0) or 0.0)
+        polygon_envelope_available = bool(
+            road_profile_xs and road_profile_ys and surface_profile_xs and surface_profile_ys and
+            envelope_road_width > 0.0 and envelope_surface_width > 0.0
+        )
+        # ===== VEDANT CHANGE main_app_embankment_digging_port END | 26-09-2026 =====
+        for segment in segments_list:
+            width_m = segment.get("width_m", 20.0)
+            if width_m <= 0.01:
+                segment["volume_m3"] = 0.0
+                segment["avg_height_m"] = 0.0
+                segment["max_height_m"] = 0.0
+                segment["min_height_m"] = 0.0
+                continue
+
+            points = segment.get("polyline_points", [])
+            if len(points) < 2:
+                segment["volume_m3"] = 0.0
+                continue
+
+            # Make sure points are sorted by chainage
+            points = sorted(points, key=lambda p: p["chainage_m"])
+
+            chainages = np.array([p["chainage_m"] for p in points])
+            # ===== VEDANT CHANGE main_app_embankment_digging_port START | 26-09-2026 =====
+            # Keep top elevations for polygon-width interpolation.
+            top_elevations = np.array([p.get("relative_elevation_m", 0.0) for p in points], dtype=float)
+            # ===== VEDANT CHANGE main_app_embankment_digging_port END | 26-09-2026 =====
+
+            #  Use positive thickness 
+            heights = np.array([p.get("thickness_positive_m", 0.0) for p in points])
+
+            if len(heights) == 0 or np.all(heights == 0):
+                segment["volume_m3"] = 0.0
+                segment["avg_height_m"] = 0.0
+                segment["max_height_m"] = 0.0
+                segment["min_height_m"] = 0.0
+                self.message_text.append("All heights are 0.0  volume 0 for segment")
+                continue
+
+            avg_height = float(np.mean(heights))
+            max_height = float(np.max(heights))
+            min_height = float(np.min(heights))
+
+            # ===== VEDANT CHANGE main_app_embankment_digging_port START | 26-09-2026 =====
+            # Integrate the actual trapezoidal material polygon, not a rectangular width.
+            volume = 0.0
+            top_widths = []
+            bottom_widths = []
+            polygon_areas = []
+            for i in range(len(chainages) - 1):
+                ds = chainages[i + 1] - chainages[i]
+                if ds <= 0:
+                    continue
+                h1 = heights[i]
+                h2 = heights[i + 1]
+                h_avg = (h1 + h2) / 2.0
+                w_top_i = width_m
+                w_bottom_i = width_m
+                if polygon_envelope_available and not is_below:
+                    mid_chainage = (chainages[i] + chainages[i + 1]) / 2.0
+                    z_road_mid = float(np.interp(mid_chainage, road_profile_xs, road_profile_ys))
+                    z_surface_mid = float(np.interp(mid_chainage, surface_profile_xs, surface_profile_ys))
+                    envelope_height = z_surface_mid - z_road_mid
+                    if abs(envelope_height) > 1e-6:
+                        top_elevation_mid = (top_elevations[i] + top_elevations[i + 1]) / 2.0
+                        bottom_elevation_mid = top_elevation_mid - h_avg
+                        top_fraction = max(0.0, min(1.0, (top_elevation_mid - z_road_mid) / envelope_height))
+                        bottom_fraction = max(0.0, min(1.0, (bottom_elevation_mid - z_road_mid) / envelope_height))
+                        w_top_i = envelope_road_width + top_fraction * (envelope_surface_width - envelope_road_width)
+                        w_bottom_i = envelope_road_width + bottom_fraction * (envelope_surface_width - envelope_road_width)
+
+                average_width_i = (w_top_i + w_bottom_i) / 2.0
+                top_widths.append(w_top_i)
+                bottom_widths.append(w_bottom_i)
+                polygon_areas.append(average_width_i * h_avg)
+                dV = average_width_i * h_avg * ds
+                volume += dV
+
+            segment["volume_m3"] = round(volume, 2)
+            segment["avg_height_m"] = round(avg_height, 3)
+            segment["max_height_m"] = round(max_height, 3)
+            segment["min_height_m"] = round(min_height, 3)
+
+            mean_top_width = float(np.mean(top_widths)) if top_widths else width_m
+            mean_bottom_width = float(np.mean(bottom_widths)) if bottom_widths else width_m
+            if polygon_envelope_available:
+                segment_mid_chainage = (float(chainages[0]) + float(chainages[-1])) / 2.0
+                edge_drop = abs(
+                    float(np.interp(segment_mid_chainage, road_profile_xs, road_profile_ys)) -
+                    float(np.interp(segment_mid_chainage, surface_profile_xs, surface_profile_ys))
+                )
+                edge_run = abs(envelope_surface_width - envelope_road_width) / 2.0
+                calculated_angle = 90.0 if edge_run <= 1e-6 else round(math.degrees(math.atan2(edge_drop, edge_run)), 1)
+                segment["calculated_angle_deg"] = calculated_angle
+                segment["left_angle_deg"] = calculated_angle
+                segment["right_angle_deg"] = calculated_angle
+            else:
+                calculated_angle = 90.0
+
+            segment["bom"] = {
+                "material_name": display_name,
+                "volume_m3": round(volume, 2),
+                "road_width_top_m": round(mean_top_width, 2),
+                "ground_width_bottom_m": round(mean_bottom_width, 2),
+                "avg_width_m": round((mean_top_width + mean_bottom_width) / 2.0, 2),
+                "length_m": round(float(chainages[-1] - chainages[0]), 2),
+                "avg_thickness_m": round(avg_height, 3),
+                "avg_polygon_area_m2": round(float(np.mean(polygon_areas)) if polygon_areas else 0.0, 3),
+                "calculation_method": "road_surface_to_surface_edge_polygon",
+                "angle_deg": calculated_angle,
+                "calculated_at": datetime.now().isoformat()
+            }
+            # ===== VEDANT CHANGE main_app_embankment_digging_port END | 26-09-2026 =====
+
+            total_volume += volume
+
+        # Extract rmh_id and ref_layer from config if available
+        rmh_id = config.get('rmh_id')
+        ref_layer = config.get('ref_layer')
+        
+        # If not in config (e.g. passed partial config), try to get from existing material config
+        if rmh_id is None:
+            rmh_id = mat_config.get('rmh_id')
+        if not ref_layer:
+            ref_layer = mat_config.get('ref_layer', 'None')
+
+        # ===== BUILD THE MATERIAL RECORD =====
+        is_below = config.get('is_below_ground', False)
+        
+        # Update RAM cache immediately so 3D drawing gets the correct property
+        self.material_configs[material_idx]['is_below_ground'] = is_below
+
+        material_data = {
+            "material_line_folder": folder_name,
+            "material_line_name": display_name,
+            "material_line_id": f"M{material_idx+1}",
+            "rmh_id": rmh_id,
+            "reference_baseline": ref_layer,
+            "is_below_ground": is_below,
+            "overall_from_chainage": {
+                "coordinates": [round(from_X, 3), round(from_Y, 3), round(from_Z, 3)],
+                "chainage_m": round(from_m, 3),
+                "chainage_str": from_chainage_str
+            },
+            "overall_to_chainage": {
+                "coordinates": [round(to_X, 3), round(to_Y, 3), round(to_Z, 3)],
+                "chainage_m": round(to_m, 3),
+                "chainage_str": to_chainage_str
+            },
+            "total_segments": len(segments_list) if segments_list else 0,
+            "segments": segments_list or [],
+            "created_at": datetime.now().isoformat(),
+            "worksheet": self.current_worksheet_name,
+            "construction_layer": os.path.basename(self.current_construction_layer_path),
+            "total_volume_m3": round(total_volume, 2)
+        }
+
+        try:
+            # ===== LOAD EXISTING MATERIALS FROM UNIFIED FILE =====
+            all_materials = []
+            existing_data = {}
+            if os.path.exists(unified_file_path):
+                try:
+                    with open(unified_file_path, 'r', encoding='utf-8') as f:
+                        existing_data = json.load(f)
+                    all_materials = existing_data.get('materials', [])
+                except Exception as e:
+                    print(f"Warning: Could not load existing materials: {e}")
+                    all_materials = []
+                    existing_data = {}
+            
+            # ===== REMOVE OLD ENTRY FOR THIS MATERIAL (if exists) =====
+            filtered_materials = []
+            for m in all_materials:
+                m_folder = m.get('material_line_folder', '')
+                m_name = m.get('material_line_name', '')
+                if m_folder.lower() != folder_name.lower() and m_name.lower() != folder_name.lower():
+                    filtered_materials.append(m)
+            all_materials = filtered_materials
+            
+            # ===== ADD NEW/UPDATED MATERIAL =====
+            all_materials.append(material_data)
+
+            # Keep material line config as a separate object in the same unified JSON.
+            material_lines_config = existing_data.get('material_lines_config') if isinstance(existing_data, dict) else None
+            material_lines_config_path = os.path.join(self.current_construction_layer_path, 'material_lines_config.txt')
+            if os.path.exists(material_lines_config_path):
+                try:
+                    with open(material_lines_config_path, 'r', encoding='utf-8') as f:
+                        material_lines_config = json.load(f)
+                except Exception as e:
+                    print(f"Warning: Could not load material_lines_config.txt: {e}")
+            
+            # ===== SAVE TO UNIFIED FILE =====
+            unified_data = {
+                "materials": all_materials,
+                "last_updated": datetime.now().isoformat(),
+                "updated_by": getattr(self, 'current_user', 'user'),
+                "construction_layer": os.path.basename(self.current_construction_layer_path),
+                "worksheet": self.current_worksheet_name
+            }
+            if material_lines_config is not None:
+                unified_data["material_lines_config"] = material_lines_config
+            
+            # Ensure directory exists
+            os.makedirs(self.current_construction_layer_path, exist_ok=True)
+            
+            with open(unified_file_path, 'w', encoding='utf-8') as f:
+                json.dump(unified_data, f, indent=4, ensure_ascii=False)
+            
+            self.message_text.append(f" Material '{display_name}' saved to material_construction_config.json")
+            
+        except Exception as e:
+            QMessageBox.critical(self, "Save Failed", f"Error saving to unified file:\n{str(e)}")
+            return
+
+
+# =====================================================================================================================================
+    def update_material_lines_config(self):
+        """Update embedded material-line metadata in material_construction_config.json."""
+        import json
+        from datetime import datetime  # Make sure datetime is imported at top or here
+
+        # ===== VEDANT CHANGE single_design_material_json START | 27-09-2026 =====
+        # Keep all material metadata and solids in one material JSON.
+        config_path = os.path.join(self.current_construction_layer_path, "material_construction_config.json")
+        # ===== VEDANT CHANGE single_design_material_json END | 27-09-2026 =====
+
+        data = {
+            "worksheet_name": self.current_worksheet_name,
+            "project_name": getattr(self, 'project_name', "Project_1"),
+            "created_by": getattr(self, 'current_user', "admin123"),
+            # FIXED: Correct way to get current datetime
+            "created_at": datetime.now().isoformat(timespec='microseconds'),
+            "material_line": [
+                {
+                    "name": conf.get('name', 'Unknown'),
+                    "material_type": conf.get('material_type', 'Unknown'),
+                    "rmh_id": conf.get('rmh_id'),
+                    "ref_layer": conf.get('ref_layer', 'None'),
+                    # ---------- Aniket added below fields for better 3D material handling ---------- 02-05-2026
+                    "road_surfacing": self._as_bool_flag(conf.get('road_surfacing', conf.get('road_resurfacing', False))),
+                    "dialog_segments": conf.get('dialog_segments', [])
+                } for conf in self.material_configs
+            ]
+        }
+
+        try:
+            # ===== VEDANT CHANGE single_design_material_json START | 27-09-2026 =====
+            # Preserve saved material segments while updating the embedded line list.
+            unified_material_data = {}
+            if os.path.exists(config_path):
+                with open(config_path, 'r', encoding='utf-8') as existing_file:
+                    unified_material_data = json.load(existing_file)
+            unified_material_data['material_lines_config'] = data
+            with open(config_path, 'w', encoding='utf-8') as file_handle:
+                json.dump(unified_material_data, file_handle, indent=4, ensure_ascii=False)
+            self.message_text.append("Updated material lines inside material_construction_config.json")
+            # ===== VEDANT CHANGE single_design_material_json END | 27-09-2026 =====
+        except Exception as e:
+            self.message_text.append(f"Failed to update material_construction_config.json: {str(e)}")
+
+# =====================================================================================================================================
+    def get_real_coordinates_from_chainage(self, chainage_m):
+        """
+        Return real-world (X, Y, Z) coordinates for a given chainage in meters.
+        This is the PRIMARY method used everywhere for accurate positioning.
+        """
+        if not hasattr(self, 'horizontal_alignment') or not self.horizontal_alignment:
+            return None, None, None
+        if not hasattr(self, 'vertical_profile') or not self.vertical_profile:
+            return None, None, None
+
+        try:
+            X, Y = self.horizontal_alignment.get_xy(chainage_m)  # Accurate horizontal position
+        except:
+            X, Y = None, None
+
+        try:
+            Z = self.vertical_profile.get_elevation(chainage_m)  # Accurate vertical elevation
+        except:
+            Z = None
+
+        return X, Y, Z
+
+# =====================================================================================================================================
+    def get_km_and_interval(self, chainage_m):
+        """Return km (int) and interval meters (float) from total chainage"""
+        if not hasattr(self, 'zero_start_km') or self.zero_start_km is None:
+            return 0, chainage_m
+
+        km = int(self.zero_start_km)
+        interval = chainage_m - (km * 1000)
+        return km, round(interval, 3)
+
+# ============================================================================================================================
+    def start_editing_line(self, ltype):
+        """Enter edit mode for a specific line type."""
+        if getattr(self, 'edit_mode_active', False):
+            self.cancel_editing()
+
+        self.is_edited = True
+
+        # Reset elevation angle for road_surface
+        if ltype == 'road_surface':
+            self.elevation_angle_active = False
+            if hasattr(self, 'elevation_angle_label') and self.elevation_angle_label:
+                try: self.elevation_angle_label.remove()
+                except: pass
+                self.elevation_angle_label = None
+
+        # Ensure artists exist (recreate from polylines if needed)
+        if not self.line_types[ltype]['artists'] and self.line_types[ltype]['polylines']:
+            color = self.line_types[ltype]['color']
+            for poly in self.line_types[ltype]['polylines']:
+                xs = [p[0] for p in poly]
+                ys = [p[1] for p in poly]
+                line, = self.ax.plot(xs, ys, color=color, linewidth=2.5)
+                self.line_types[ltype]['artists'].append(line)
+
+        # Store original polylines
+        import copy
+        if not hasattr(self, 'original_line_data'):
+            self.original_line_data = {}
+        self.original_line_data[ltype] = copy.deepcopy(self.line_types[ltype]['polylines'])
+
+        # Turn existing line(s) dotted
+        for artist in self.line_types[ltype]['artists']:
+            artist.set_linestyle('--')
+
+        print(f"Editing {ltype}: {len(self.line_types[ltype]['artists'])} artists turned dotted")
+
+        # Prepare for new drawing
+        self.editing_line_type = ltype
+        self.edit_mode_active = True
+        self.active_line_type = ltype
+        self.current_points = []
+        self.current_artist = None
+        if hasattr(self, 'redo_stack'): self.redo_stack.clear()
+        if hasattr(self, 'current_redo_points'): self.current_redo_points.clear()
+
+        if hasattr(self, 'save_button'): self.save_button.setVisible(True)
+        if hasattr(self, 'final_save_button'): self.final_save_button.setVisible(True)
+        if hasattr(self, 'threed_map_button'): self.threed_map_button.setVisible(True)
+
+        if hasattr(self, 'disable_other_checkboxes'):
+            self.disable_other_checkboxes(ltype)
+
+        self.message_text.append(f"Editing {ltype}  click points to draw new line. Use Save when done.")
+        self.canvas.draw_idle()
+
+    def cancel_editing(self):
+        """Cancel edit mode safely."""
+        if not getattr(self, 'edit_mode_active', False):
+            return
+            
+        ltype = self.editing_line_type
+        if ltype and ltype in getattr(self, 'original_line_data', {}):
+            import copy
+            self.line_types[ltype]['polylines'] = copy.deepcopy(self.original_line_data[ltype])
+            color = self.line_types[ltype]['color']
+            for artist in self.line_types[ltype]['artists']:
+                try: artist.remove()
+                except: pass
+            self.line_types[ltype]['artists'].clear()
+            for poly in self.line_types[ltype]['polylines']:
+                xs = [p[0] for p in poly]
+                ys = [p[1] for p in poly]
+                line, = self.ax.plot(xs, ys, color=color, linewidth=2.5)
+                self.line_types[ltype]['artists'].append(line)
+                
+        self.edit_mode_active = False
+        self.active_line_type = None
+        self.current_points = []
+        if getattr(self, 'current_artist', None):
+            try: self.current_artist.remove()
+            except: pass
+            self.current_artist = None
+            
+        self.message_text.append("Editing cancelled.")
+        self.canvas.draw_idle()
+
+    def exit_edit_mode(self, cancel=False):
+        """Exit edit mode safely, either by cancelling or preserving changes."""
+        if not getattr(self, 'edit_mode_active', False):
+            return
+            
+        if cancel:
+            self.cancel_editing()
+            return
+            
+        self.edit_mode_active = False
+        self.editing_line_type = None
+        self.active_line_type = None
+        self.current_points = []
+        if getattr(self, 'current_artist', None):
+            try: self.current_artist.remove()
+            except: pass
+            self.current_artist = None
+            
+        self.message_text.append("Editing finished. Use Save to persist changes.")
+        self.canvas.draw_idle()
+
+# ============================================================================================================================
+    # New/Updated unified handler (add to class)
+    def on_graph_click(self, event):
+        """Unified mouse click handler for all drawing modes"""
+        if event.inaxes != self.ax:
+            return
+
+        x, y = event.xdata, event.ydata
+        if x is None or y is None:
+            return
+
+        if not self.zero_line_set:
+            self.message_text.append("Set zero line first before drawing points.")
+            return
+
+        if not (0 <= x <= self.total_distance):
+            self.message_text.append(f"Click outside chainage range (0-{self.total_distance:.1f}m).")
+            return
+
+        # === SNAP TO NEAREST CHAINAGE INTERVAL ===
+        # Default to raw click
+        final_x, final_y = x, y
+        
+        # Only snap if zero line is set and we have a valid interval
+        if hasattr(self, 'zero_interval') and self.zero_interval > 0:
+            # Calculate snapped X
+            snapped_x = round(x / self.zero_interval) * self.zero_interval
+            
+            # Optional: Clamp to range (0 to total_distance)
+            if snapped_x < 0: snapped_x = 0
+            if snapped_x > self.total_distance: snapped_x = self.total_distance
+            
+            final_x = snapped_x
+            # Y remains unchanged (unless you want to snap Y too, but usually it's just chainage)
+            
+            # Show snapped feedback
+            # self.message_text.append(f"Snapped: {x:.2f} -> {final_x:.2f}")
+
+        if self.active_line_type == 'construction':
+            self.on_construction_click(event, override_x=final_x, override_y=final_y)
+        elif self.active_line_type == 'material' and self.active_material_index is not None:
+            self.on_material_draw_click(event, override_x=final_x, override_y=final_y) 
+        else:
+            self.message_text.append("No active drawing mode selected.")
+
+# =======================================================================================================================================
+    # Construction click handler
+    def on_construction_click(self, event, override_x=None, override_y=None):
+        """Handle click for new construction dots (existing logic - provided for reference)"""
+        # This mirrors your existing construction plotting (adapt if your exact code differs)
+        if not self.construction_mode_active:  # Or whatever guard you have
+            return
+        if override_x is not None and override_y is not None:
+            x, y = override_x, override_y
+        else:
+            x, y = event.xdata, event.ydata
+        if x is None or y is None:
+            return
+        next_num = getattr(self, 'construction_point_number', 1)  # Assuming you track this
+
+        # Create dot
+        dot_artist = self.ax.plot(x, y, 'o', color='red', markersize=6, picker=True)[0]
+        dot_artist.set_pickradius(10)
+        dot_artist.point_data = {
+            'type': 'construction_dot',
+            'point_number': next_num,
+            'x': x,
+            'y': y,
+            'config': {}
+        }
+
+        # Create label
+        label_text = f"P{next_num}"
+        label_y = y + 0.15
+        label_artist = self.ax.annotate(label_text, (x, label_y),
+                                        xytext=(0, 8), textcoords='offset points',
+                                        bbox=dict(boxstyle='round,pad=0.3', facecolor='red', alpha=0.7),
+                                        ha='center', fontsize=8, picker=True)
+        # Note: No set_pickradius for annotation
+        label_artist.point_data = dot_artist.point_data
+
+        # Store (assuming you have self.construction_dots = [] in init)
+        if not hasattr(self, 'construction_dots'):
+            self.construction_dots = []
+        self.construction_dots.append({
+            'x': x, 'y': y, 'config': {}, 'label': label_artist,
+            'point_number': next_num
+        })
+
+        # Update number
+        self.construction_point_number = next_num + 1
+
+        # Store in line_types
+        self.line_types['construction']['artists'].append(dot_artist)
+        self.line_types['construction']['polylines'].append([(x, y)])
+
+        self.canvas.draw_idle()
+        self.message_text.append(f"Construction dot P{next_num} placed at {x:.2f}m. Click to configure.")
+
+# =======================================================================================================================================================
+    # UPDATE toggle for construction (if exists, add similar activation)
+    def toggle_construction_line(self, state):  # Assuming this exists for construction checkbox
+        """Toggle construction mode like material"""
+        if state == Qt.Checked:
+            self.active_line_type = 'construction'
+            self.construction_mode_active = True
+            self.message_text.append("Construction mode activated for drawing.")
+            if not hasattr(self, 'construction_point_number'):
+                self.construction_point_number = 1
+        else:
+            self.active_line_type = None
+            self.construction_mode_active = False
+            self.message_text.append("Construction mode deactivated.")
+
+# ============================================================================================================================================================
+    # Define function for the load baseline from design layer:    
+    def _get_single_layer_profile(self, target_name):
+        import os
+        import json
+        selected_display_name = str(target_name).strip()
+        if not selected_display_name or selected_display_name.lower() in ("", "none"):
+            return None, None
+        if not hasattr(self, 'current_construction_layer_path') or not self.current_construction_layer_path:
+            return None, None
+        
+        worksheet_root = os.path.abspath(os.path.join(self.current_construction_layer_path, "..", ".."))
+        config_path = os.path.join(self.current_construction_layer_path, "Construction_Layer_config.txt")
+        ref_layer_2d = None
+        if os.path.exists(config_path):
+            try:
+                with open(config_path, 'r', encoding='utf-8') as f:
+                    ref_layer_2d = json.load(f).get("reference_layer_2d")
+            except: pass
+
+        if ref_layer_2d:
+            unified_file_path = os.path.join(worksheet_root, "designs", ref_layer_2d, 'design_construction_config.json')
+        else:
+            unified_file_path = os.path.join(worksheet_root, 'design_construction_config.json')
+        
+        if not os.path.exists(unified_file_path):
+            return None, None
+
+        try:
+            with open(unified_file_path, 'r', encoding='utf-8') as f:
+                full_data = json.load(f)
+            design_data = full_data.get('design', {})
+            baseline_mapping = {
+                'surface': 'surface_baseline',
+                'construction': 'construction_baseline',
+                'road surface': 'road_surface_baseline'
+            }
+            baseline_key = baseline_mapping.get(selected_display_name.lower(), selected_display_name.lower() + '_baseline')
+            baseline_data = design_data.get(baseline_key, {})
+            
+            if not baseline_data:
+                mat_cfg_path = os.path.join(self.current_construction_layer_path, 'material_construction_config.json')
+                if os.path.exists(mat_cfg_path):
+                    try:
+                        with open(mat_cfg_path, 'r', encoding='utf-8') as f:
+                            mat_full_data = json.load(f)
+                        for mat in mat_full_data.get('materials', []):
+                            mat_candidates = [self._normalize_material_key(mat.get(k)) for k in ('name', 'material_line_folder', 'material_line_name') if mat.get(k)]
+                            if self._normalize_material_key(selected_display_name) in mat_candidates:
+                                all_points = []
+                                for seg in mat.get("segments", []):
+                                    all_points.extend(seg.get("polyline_points", []))
+                                if all_points:
+                                    all_points.sort(key=lambda p: p.get("chainage_m", 0))
+                                    unique_xs = []
+                                    unique_ys = []
+                                    seen_x = set()
+                                    for p in all_points:
+                                        x_val = p.get("chainage_m", 0)
+                                        if x_val not in seen_x:
+                                            seen_x.add(x_val)
+                                            unique_xs.append(x_val)
+                                            unique_ys.append(p.get("relative_elevation_m", 0.0))
+                                    return unique_xs, unique_ys
+                    except: pass
+                return None, None
+            
+            polylines = baseline_data.get("polylines", [])
+            all_points = []
+            for poly in polylines:
+                all_points.extend(poly.get("points", []))
+            if not all_points:
+                return None, None
+            all_points.sort(key=lambda p: p.get("chainage_m", 0))
+            unique_xs = []
+            unique_ys = []
+            seen_x = set()
+            for p in all_points:
+                x_val = p.get("chainage_m", 0)
+                if x_val not in seen_x:
+                    seen_x.add(x_val)
+                    unique_xs.append(x_val)
+                    unique_ys.append(p.get("relative_elevation_m", 0.0))
+            return unique_xs, unique_ys
+        except Exception as e:
+            return None, None
+
+    def _get_design_unified_file_path(self):
+        """Return design_construction_config.json path for referenced 2D design layer."""
+        if not hasattr(self, 'current_construction_layer_path') or not self.current_construction_layer_path:
+            return None
+
+        import os
+        import json
+
+        worksheet_root = os.path.abspath(os.path.join(self.current_construction_layer_path, "..", ".."))
+        config_path = os.path.join(self.current_construction_layer_path, "Construction_Layer_config.txt")
+
+        ref_layer_2d = None
+        if os.path.exists(config_path):
+            try:
+                with open(config_path, 'r', encoding='utf-8') as f:
+                    ref_layer_2d = json.load(f).get("reference_layer_2d")
+            except Exception:
+                ref_layer_2d = None
+
+        if ref_layer_2d:
+            return os.path.join(worksheet_root, "designs", ref_layer_2d, 'design_construction_config.json')
+        return os.path.join(worksheet_root, 'design_construction_config.json')
+
+    def _load_design_curve_angle_points(self):
+        """Read all saved curve-angle points from design_construction_config.json."""
+        import os
+        import json
+
+        unified_file_path = self._get_design_unified_file_path()
+        if not unified_file_path or not os.path.exists(unified_file_path):
+            return []
+
+        try:
+            with open(unified_file_path, 'r', encoding='utf-8') as f:
+                full_data = json.load(f)
+            design_data = full_data.get('design', {})
+        except Exception:
+            return []
+
+        baseline_keys = ['surface_baseline', 'construction_baseline', 'road_surface_baseline']
+        out = {}
+
+        for bkey in baseline_keys:
+            bdata = design_data.get(bkey) or {}
+            for poly in bdata.get('polylines', []) or []:
+                for pt in poly.get('points', []) or []:
+                    if 'angle_deg' not in pt:
+                        continue
+                    ch = float(pt.get('chainage_m', 0.0) or 0.0)
+                    ch_key = round(ch, 3)
+                    out[ch_key] = {
+                        'chainage_m': ch_key,
+                        'angle_deg': float(pt.get('angle_deg', 0.0) or 0.0),
+                        'inner_curve': bool(pt.get('inner_curve', False)),
+                        'outer_curve': bool(pt.get('outer_curve', False)),
+                        'source_baseline': bkey
+                    }
+
+        return [out[k] for k in sorted(out.keys())]
+
+    def _get_curve_points_for_range(self, from_m, to_m, tolerance=0.25):
+        """Return curve-angle points inside a chainage range."""
+        try:
+            a = float(from_m)
+            b = float(to_m)
+        except Exception:
+            return []
+
+        lo, hi = (a, b) if a <= b else (b, a)
+        points = self._load_design_curve_angle_points()
+        return [p for p in points if (lo - tolerance) <= p['chainage_m'] <= (hi + tolerance)]
+
+    def _build_curved_path_from_segments(self, material_config, from_ch, to_ch):
+        """
+        Build curved reference path from material segment data.
+        Fallback when unified design file is not available.
+        Extracts absolute coordinates from polyline_points in segments.
+        """
+        import numpy as np
+
+        segments = material_config.get('segments', [])
+        if not segments:
+            return None
+
+        all_points = []
+        for seg in segments:
+            seg_from = seg.get('from_chainage_m')
+            seg_to = seg.get('to_chainage_m')
+
+            # Skip segments outside requested range
+            if seg_to is not None and seg_from is not None:
+                if seg_to < from_ch or seg_from > to_ch:
+                    continue
+
+            # Extract polyline points with absolute coordinates
+            polyline_pts = seg.get('polyline_points', [])
+            for pt in polyline_pts:
+                ch = pt.get('chainage_m')
+                abs_coords = pt.get('absolute_coordinates')
+                if ch is not None and abs_coords and len(abs_coords) == 3:
+                    all_points.append({
+                        'chainage': float(ch),
+                        'x': float(abs_coords[0]),
+                        'y': float(abs_coords[1]),
+                        'z': float(abs_coords[2])
+                    })
+
+        if len(all_points) < 2:
+            return None
+
+        # Sort by chainage
+        all_points_sorted = sorted(all_points, key=lambda p: p['chainage'])
+
+        # Convert to arrays
+        chs = np.array([p['chainage'] for p in all_points_sorted])
+        xs = np.array([p['x'] for p in all_points_sorted])
+        ys = np.array([p['y'] for p in all_points_sorted])
+        zs = np.array([p['z'] for p in all_points_sorted])
+
+        return {
+            'chainage': chs,
+            'x': xs,
+            'y': ys,
+            'z': zs,
+        }
+
+    def _load_reference_absolute_path(self, material_config):
+        """Load absolute XYZ path for selected reference baseline from design config."""
+        import os
+        import json
+        import numpy as np
+
+        ref_layer = material_config.get('ref_layer') or material_config.get('reference_baseline') or material_config.get('reference_layer') or 'Construction'
+        if isinstance(ref_layer, list):
+            ref_layer = ref_layer[0] if ref_layer else 'Construction'
+
+        baseline_mapping = {
+            'surface': 'surface_baseline',
+            'construction': 'construction_baseline',
+            'road surface': 'road_surface_baseline'
+        }
+        bkey = baseline_mapping.get(str(ref_layer).strip().lower(), str(ref_layer).strip().lower() + '_baseline')
+
+        unified_file_path = self._get_design_unified_file_path()
+        if not unified_file_path or not os.path.exists(unified_file_path):
+            return None
+
+        try:
+            with open(unified_file_path, 'r', encoding='utf-8') as f:
+                full_data = json.load(f)
+
+            baseline_data = (full_data.get('design') or {}).get(bkey) or {}
+            all_points = []
+            for poly in baseline_data.get('polylines', []) or []:
+                all_points.extend(poly.get('points', []) or [])
+
+            chs, xs, ys, zs = [], [], [], []
+            for pt in all_points:
+                ch = pt.get('chainage_m')
+                abs_xyz = pt.get('absolute_coordinates')
+                if ch is None or not isinstance(abs_xyz, list) or len(abs_xyz) != 3:
+                    continue
+                chs.append(float(ch))
+                xs.append(float(abs_xyz[0]))
+                ys.append(float(abs_xyz[1]))
+                zs.append(float(abs_xyz[2]))
+
+            if len(chs) < 2:
+                return None
+
+            sort_idx = np.argsort(chs)
+            return {
+                'chainage': np.array(chs, dtype=float)[sort_idx],
+                'x': np.array(xs, dtype=float)[sort_idx],
+                'y': np.array(ys, dtype=float)[sort_idx],
+                'z': np.array(zs, dtype=float)[sort_idx],
+            }
+        except Exception:
+            return None
+
+    def _load_baseline_from_design_layer(self, material_config):
+        import numpy as np
+        
+        def parse_chainage(ch_str):
+            ch_str = str(ch_str).strip()
+            val = None
+            if '+' in ch_str:
+                parts = ch_str.split('+')
+                if len(parts) == 2:
+                    try: val = int(parts[0]) * 1000 + float(parts[1])
+                    except: pass
+            if val is None:
+                try: val = float(ch_str)
+                except: return None
+            
+            # Convert to relative chainage if it's absolute
+            start_abs_m = (getattr(self, 'zero_start_km', 0) or 0) * 1000 + (getattr(self, 'zero_start_chainage', 0.0) or 0.0)
+            if start_abs_m > 0 and val >= start_abs_m - 1000:
+                val = val - start_abs_m
+            return val
+            
+        segments = material_config.get('dialog_segments', material_config.get('segments', []))
+        
+        # Only do hybrid stitching if multiple segments exist
+        if segments and len(segments) > 0:
+            profiles = {}
+            min_ch = float('inf')
+            max_ch = float('-inf')
+            valid_segments = []
+             
+            for seg in segments:
+                # ===== VEDANT CHANGE child_material_reference_load START | 27-09-2026 =====
+                # Child segments inherit their material-level parent reference when the segment omits it.
+                ref_layer = seg.get('ref_layer') or material_config.get('ref_layer') or material_config.get('reference_baseline') or 'Construction'
+                if isinstance(ref_layer, list) and ref_layer:
+                    ref_layer = ref_layer[0]
+                # ===== VEDANT CHANGE child_material_reference_load END | 27-09-2026 =====
+                from_m = parse_chainage(seg.get('from_chainage') if seg.get('from_chainage') is not None else seg.get('from_chainage_m'))
+                to_m = parse_chainage(seg.get('to_chainage') if seg.get('to_chainage') is not None else seg.get('to_chainage_m'))
+                if from_m is not None and to_m is not None:
+                    valid_segments.append({'ref': ref_layer, 'from': from_m, 'to': to_m})
+                    min_ch = min(min_ch, from_m)
+                    max_ch = max(max_ch, to_m)
+                    if ref_layer not in profiles:
+                        px, py = self._get_single_layer_profile(ref_layer)
+                        if px and py:
+                            profiles[ref_layer] = (px, py)
+            
+            if valid_segments and min_ch < max_ch and len(profiles) > 0:
+                # Create a dense sampled baseline across the whole material range
+                num_pts = max(100, int((max_ch - min_ch) * 10))
+                stitched_xs = np.linspace(min_ch, max_ch, num=num_pts)
+                stitched_ys = []
+                for x in stitched_xs:
+                    # Find which segment this x belongs to
+                    active_ref = 'Construction'
+                    for seg in valid_segments:
+                        if seg['from'] - 0.001 <= x <= seg['to'] + 0.001:
+                            active_ref = seg['ref']
+                            break
+                    
+                    if active_ref in profiles:
+                        px, py = profiles[active_ref]
+                        y = np.interp(x, px, py, left=py[0], right=py[-1])
+                    else:
+                        px, py = list(profiles.values())[0]
+                        y = np.interp(x, px, py, left=py[0], right=py[-1])
+                    stitched_ys.append(y)
+                
+                self.message_text.append(f" Hybrid reference baseline loaded for multiple segments ({len(stitched_xs)} pts)")
+                return list(stitched_xs), list(stitched_ys)
+
+        # Fallback to single layer parsing
+        ref_layer = material_config.get('ref_layer') or material_config.get('reference_baseline') or material_config.get('reference_layer') or 'Construction'
+        if isinstance(ref_layer, list): ref_layer = ref_layer[0] if ref_layer else 'Construction'
+        xs, ys = self._get_single_layer_profile(ref_layer)
+        if xs and ys:
+            self.message_text.append(f" Reference baseline '{ref_layer}' loaded ({len(xs)} points)")
+            return xs, ys
+
+        # ===== VEDANT CHANGE child_material_reference_load START | 27-09-2026 =====
+        # Keep loading usable when an old parent material reference cannot be resolved.
+        if str(ref_layer).lower() != 'construction':
+            construction_xs, construction_ys = self._get_single_layer_profile('Construction')
+            if construction_xs and construction_ys:
+                self.message_text.append(f" Reference '{ref_layer}' not found, falling back to 'Construction'")
+                return construction_xs, construction_ys
+        # ===== VEDANT CHANGE child_material_reference_load END | 27-09-2026 =====
+
+        self.message_text.append("No valid reference baseline found.")
+        return None, None
+
+# ======================================================================================================================================
+# Method to load and draw saved material filling, labels, and 3D
+    def load_and_draw_material_filling(self, material_index):
+        """
+        Called when a material line is activated  redraws saved filling from UNIFIED file.
+        Loads from material_construction_config.json (not separate files).
+        """
+        import json
+        import os
+
+        material_config = self.material_configs[material_index] if material_index < len(self.material_configs) else {}
+        material_item = self.material_items[material_index] if material_index < len(self.material_items) else {}
+        folder_name = (
+            material_config.get('folder_name')
+            or material_config.get('material_line_id')
+            or material_item.get('folder')
+            or material_item.get('name')
+        )
+        if not folder_name:
+            self.message_text.append("Material folder name missing.")
+            return
+
+        # ===== VEDANT CHANGE main_app_material_json_actor_load START | 27-09-2026 =====
+        # Resolve the unified material JSON from the construction root or material folder.
+        unified_data = {}
+        layer_path = getattr(self, 'current_construction_layer_path', None)
+        candidate_paths = []
+        if layer_path:
+            candidate_paths.append(os.path.join(layer_path, 'material_construction_config.json'))
+            candidate_paths.append(os.path.join(layer_path, folder_name, 'material_construction_config.json'))
+        material_path = material_config.get('path') if isinstance(material_config, dict) else None
+        if material_path:
+            candidate_paths.append(os.path.join(material_path, 'material_construction_config.json'))
+            candidate_paths.append(os.path.join(material_path, '..', 'material_construction_config.json'))
+
+        unified_file_path = None
+        for candidate_path in candidate_paths:
+            normalized_path = os.path.normpath(candidate_path)
+            if os.path.exists(normalized_path):
+                unified_file_path = normalized_path
+                break
+
+        if unified_file_path:
+            try:
+                with open(unified_file_path, 'r', encoding='utf-8') as file_handle:
+                    unified_data = json.load(file_handle)
+            except Exception as error:
+                self.message_text.append(f"Error loading material config: {str(error)}")
+
+        all_materials = unified_data.get('materials', [])
+        if isinstance(all_materials, dict):
+            all_materials = list(all_materials.values())
+        data = self._find_material_record(
+            all_materials,
+            self._material_match_candidates(material_config, material_item, folder_name)
+        )
+
+        if data is None and material_config.get('dialog_segments'):
+            data = {
+                'material_line_folder': folder_name,
+                'material_line_name': material_config.get('name', folder_name),
+                'reference_baseline': material_config.get('ref_layer'),
+                'is_below_ground': material_config.get('is_below_ground', False),
+                'segments': material_config.get('dialog_segments', [])
+            }
+        # ===== VEDANT CHANGE main_app_material_json_actor_load END | 27-09-2026 =====
+        
+        if data is None:
+            self.message_text.append(f"Material '{folder_name}' not found in config file.")
+            return
+
+        # ===== VEDANT CHANGE main_app_material_json_actor_load START | 27-09-2026 =====
+        # Keep the loaded JSON record attached to its UI item and drawing configuration.
+        if isinstance(material_item, dict):
+            material_item['data'] = data
+        # ===== VEDANT CHANGE main_app_material_json_actor_load END | 27-09-2026 =====
+
+        if material_index < len(self.material_configs) and isinstance(self.material_configs[material_index], dict):
+            self.material_configs[material_index].update({
+                'folder_name': data.get('material_line_folder', folder_name),
+                'name': data.get('material_line_name', folder_name),
+                'material_line_id': data.get('material_line_id', self.material_configs[material_index].get('material_line_id')),
+            })
+        if material_index < len(self.material_items) and isinstance(self.material_items[material_index], dict):
+            self.material_items[material_index].update({
+                'folder': data.get('material_line_folder', folder_name),
+                'name': data.get('material_line_name', folder_name),
+                'data': data,
+            })
+
+        # Clear existing polyline artists
+        if material_index in self.material_polylines_artists:
+            for artist in self.material_polylines_artists[material_index]:
+                try:
+                    artist.remove()
+                except:
+                    pass
+            self.material_polylines_artists[material_index] = []
+
+        # Clear existing fill patches so reload can rebuild them with the current config
+        if material_index in self.material_fill_patches:
+            for patch_dict in self.material_fill_patches[material_index]:
+                try:
+                    if 'bg' in patch_dict:
+                        patch_dict['bg'].remove()
+                    if 'hatch' in patch_dict:
+                        patch_dict['hatch'].remove()
+                except Exception:
+                    pass
+            self.material_fill_patches[material_index] = []
+
+        # Clear existing 3D actors
+        if hasattr(self, 'material_3d_actors') and material_index in self.material_3d_actors:
+            for actor in self.material_3d_actors[material_index]:
+                try:
+                    self.renderer.RemoveActor(actor)
+                except:
+                    pass
+            self.material_3d_actors[material_index] = []
+
+        material_config_for_draw = dict(self.material_configs[material_index]) if material_index < len(self.material_configs) else {}
+        if not material_config_for_draw.get('ref_layer'):
+            material_config_for_draw['ref_layer'] = material_config_for_draw.get('reference_baseline') or material_config_for_draw.get('reference_layer') or 'construction'
+
+
+        for seg in data.get("segments", []):
+            pts = seg.get("polyline_points", [])
+            if len(pts) < 2:
+                continue
+            xs = [p["chainage_m"] for p in pts]
+            ys = [p["relative_elevation_m"] for p in pts]
+            permanent_line = self.ax.plot(
+                xs, ys,
+                color='orange',
+                linewidth=3,
+                linestyle='-',
+                marker='o',
+                markersize=6,
+                markerfacecolor='orange',
+                markeredgecolor='darkred',
+                alpha=0.9
+            )[0]
+            self.material_polylines_artists.setdefault(material_index, []).append(permanent_line)
+
+        # from_m = data["overall_from_chainage"]["chainage_m"]
+        # to_m   = data["overall_to_chainage"]["chainage_m"]
+
+        # # Use values from first segment (or 0 if none)
+        # width_m = 0.0
+        # if "segments" in data and data["segments"]:
+        #     width_m = data["segments"][0].get("width_m", 0.0)
+            
+        # # Synchronize memory state with loaded config
+        # self.material_configs[material_index]['is_below_ground'] = data.get('is_below_ground', False)
+
+        # # Redraw everything
+        # self.draw_material_filling(
+        #     from_chainage_m=from_m,
+        #     to_chainage_m=to_m,
+        #     thickness_m=0.0,  # not used for height anymore
+        #     material_index=material_index,
+        #     material_config=self.material_configs[material_index],
+        #     color='#FF9800',
+        #     alpha=0.6,
+        #     width_m=width_m
+        # )
+
+        # # Re-create segment labels
+        # if material_index not in self.material_segment_labels:
+        #     self.material_segment_labels[material_index] = []
+
+        # for label in self.material_segment_labels.get(material_index, []):
+        #     label.remove()
+        # self.material_segment_labels[material_index] = []
+
+        # if "segments" in data and data["segments"]:
+        #     for seg in data["segments"]:
+        #         seg_num = seg["segment_number"]
+        #         from_seg = seg["from_chainage_m"]
+        #         to_seg   = seg["to_chainage_m"]
+        #         mid_x = (from_seg + to_seg) / 2
+
+        #         # Approximate label Y from polyline points
+        #         pts = seg.get("polyline_points", [])
+        #         ys = [p["relative_elevation_m"] for p in pts]
+        #         mid_y = (max(ys) + 0.25) if ys else 0.25
+
+        #         label_text = f"M{material_index+1}-{seg_num}"
+        #         if seg.get("material_thickness_m", 0) > 0:
+        #             label_text += f" ({seg['material_thickness_m']*1000:.0f}mm)"
+
+        #         annot = self.ax.annotate(
+        #             label_text, (mid_x, mid_y),
+        #             xytext=(0, 12), textcoords='offset points',
+        #             ha='center', va='bottom',
+        #             fontsize=9, fontweight='bold', color='white',
+        #             bbox=dict(boxstyle='round,pad=0.4',
+        #                     facecolor='lightgreen',
+        #                     alpha=0.9, edgecolor='green'),
+        #             picker=10
+        #         )
+        #         annot.point_data = {
+        #             'type': 'material_segment_label',
+        #             'material_index': material_index,
+        #             'segment_number': seg_num,
+        #             'from_chainage_m': from_seg,
+        #             'to_chainage_m': to_seg,
+        #             'config': seg
+        #         }
+        #         self.material_segment_labels[material_index].append(annot)
+
+        # self.canvas.draw_idle()
+
+# ============================= Adinath Kalbande ======================================
+        # DRAW MATERIAL SEGMENT-WISE (FIX)
+        for seg in data.get("segments", []):
+
+            from_seg = seg["from_chainage_m"]
+            to_seg   = seg["to_chainage_m"]
+
+            thickness_m = seg.get("material_thickness_m", 0.0)
+            width_m     = seg.get("width_m", 0.0)
+
+            # ===== VEDANT CHANGE main_app_material_embankment START | 26-09-2026 =====
+            # Restore each segment with its own saved side angles.
+            segment_draw_config = dict(material_config_for_draw)
+            segment_draw_config.update({
+                'left_angle_deg': seg.get('left_angle_deg', seg.get('calculated_angle_deg')),
+                'right_angle_deg': seg.get('right_angle_deg', seg.get('calculated_angle_deg')),
+                'calculated_angle_deg': seg.get('calculated_angle_deg'),
+                'is_below_ground': data.get('is_below_ground', False)
+            })
+            # ===== VEDANT CHANGE main_app_material_embankment END | 26-09-2026 =====
+
+            print("Drawing segment:", from_seg, "→", to_seg)
+
+            self.draw_material_filling(
+                from_chainage_m=from_seg,
+                to_chainage_m=to_seg,
+                thickness_m=thickness_m,
+                material_index=material_index,
+                material_config=segment_draw_config,
+                color='#FF9800',
+                alpha=0.6,
+                width_m=width_m
+            ) 
+            
+        # Re-create segment labels
+        if material_index not in self.material_segment_labels:
+            self.material_segment_labels[material_index] = []
+
+        for label in self.material_segment_labels.get(material_index, []):
+            label.remove()
+        self.material_segment_labels[material_index] = []
+
+        if "segments" in data and data["segments"]:
+            for seg in data["segments"]:
+                seg_num = seg["segment_number"]
+                from_seg = seg["from_chainage_m"]
+                to_seg   = seg["to_chainage_m"]
+                mid_x = (from_seg + to_seg) / 2
+
+                # Approximate label Y from polyline points
+                pts = seg.get("polyline_points", [])
+                ys = [p["relative_elevation_m"] for p in pts]
+                mid_y = (max(ys) + 0.25) if ys else 0.25
+
+                label_text = f"M{material_index+1}-{seg_num}"
+                if seg.get("material_thickness_m", 0) > 0:
+                    label_text += f" ({seg['material_thickness_m']*1000:.0f}mm)"
+
+                annot = self.ax.annotate(
+                    label_text, (mid_x, mid_y),
+                    xytext=(0, 12), textcoords='offset points',
+                    ha='center', va='bottom',
+                    fontsize=9, fontweight='bold', color='white',
+                    bbox=dict(boxstyle='round,pad=0.4',
+                            facecolor='lightgreen',
+                            alpha=0.9, edgecolor='green'),
+                    picker=10
+                )
+                annot.point_data = {
+                    'type': 'material_segment_label',
+                    'material_index': material_index,
+                    'segment_number': seg_num,
+                    'from_chainage_m': from_seg,
+                    'to_chainage_m': to_seg,
+                    'config': seg
+                }
+                self.material_segment_labels[material_index].append(annot)
+
+        self.canvas.draw_idle()
+        # ===== VEDANT CHANGE hide_material_inside_drainage START | 12-10-2026 =====
+        # Hide any material filling that falls inside active drainage systems (open/closed)
+        if hasattr(self, '_apply_drainage_pit_clipping_to_assets') and getattr(self, '_drainage_pit_clip_boxes', None):
+            self._apply_drainage_pit_clipping_to_assets()
+        # ===== VEDANT CHANGE hide_material_inside_drainage END | 12-10-2026 =====
+
+# =======================================================================================================================================
+# NEW: Method to create 3D virtual top surface for material
+    def create_3d_material_surface(self, material_index, xs, ys, width):
+        """Create a 3D polygon surface (virtual plane) for the material top with given width, centered on the alignment."""
+        import vtk
+        import numpy as np
+
+        if not hasattr(self, 'start_point') or not hasattr(self, 'end_point') or not hasattr(self, 'total_distance'):
+            self.message_text.append("Cannot create 3D surface: zero line not set.")
+            return
+
+        start = np.array(self.start_point)
+        end = np.array(self.end_point)
+        dir_vec = (end - start) / self.total_distance
+        dir_xy_norm = dir_vec[0:2] / np.linalg.norm(dir_vec[0:2])
+        perp_xy = np.array([-dir_xy_norm[1], dir_xy_norm[0]])
+        perp = np.array([perp_xy[0], perp_xy[1], 0.0])
+
+        num_points = len(xs)
+        left_points = []
+        right_points = []
+
+        for i in range(num_points):
+            chainage = xs[i]
+            t = chainage / self.total_distance
+            center_base = start + t * (end - start)
+            abs_z = center_base[2] + ys[i]  # Absolute Z = zero line Z + relative elevation
+            center = np.array([center_base[0], center_base[1], abs_z])
+            left = center + perp * (width / 2)
+            right = center - perp * (width / 2)
+            left_points.append(left)
+            right_points.append(right)
+
+        # Create VTK points
+        vtk_points = vtk.vtkPoints()
+        point_id = 0
+        left_ids = []
+        right_ids = []
+        for pt in left_points:
+            vtk_points.InsertNextPoint(pt)
+            left_ids.append(point_id)
+            point_id += 1
+        for pt in right_points:
+            vtk_points.InsertNextPoint(pt)
+            right_ids.append(point_id)
+            point_id += 1
+
+        # Create quad strips
+        polys = vtk.vtkCellArray()
+        for i in range(num_points - 1):
+            quad = vtk.vtkQuad()
+            quad.GetPointIds().SetId(0, left_ids[i])
+            quad.GetPointIds().SetId(1, left_ids[i+1])
+            quad.GetPointIds().SetId(2, right_ids[i+1])
+            quad.GetPointIds().SetId(3, right_ids[i])
+            polys.InsertNextCell(quad)
+
+        # PolyData
+        polydata = vtk.vtkPolyData()
+        polydata.SetPoints(vtk_points)
+        polydata.SetPolys(polys)
+
+        # Mapper and Actor
+        mapper = vtk.vtkPolyDataMapper()
+        mapper.SetInputData(polydata)
+
+        actor = vtk.vtkActor()
+        actor.SetMapper(mapper)
+        color = self.plane_colors.get('material', (1.0, 1.0, 0.0, 0.4))
+        actor.GetProperty().SetColor(color[0], color[1], color[2])
+        actor.GetProperty().SetOpacity(color[3])
+
+        # Add to renderer
+        self.renderer.AddActor(actor)
+        self.vtkWidget.GetRenderWindow().Render()
+
+        # Store for cleanup
+        if material_index not in self.material_3d_actors:
+            self.material_3d_actors[material_index] = []
+        self.material_3d_actors[material_index].append(actor)
+
+# ==============================================================================================================================================
+    # NEW HELPER: Load a design baseline by display name (e.g., "Construction")
+    def _load_design_baseline(self, design_name):
+        import json
+        import os
+        if not hasattr(self, 'current_construction_layer_path') or not self.current_construction_layer_path:
+            self.message_text.append("Current construction layer path not set.")
+            return [], []
+        config_path = os.path.join(self.current_construction_layer_path, "Construction_Layer_config.txt")
+        if not os.path.exists(config_path):
+            self.message_text.append(f"Construction_Layer_config.txt not found: {config_path}")
+            return [], []
+        try:
+            with open(config_path, 'r', encoding='utf-8') as f:
+                config = json.load(f)
+        except Exception as e:
+            self.message_text.append(f"Failed to read Construction_Layer_config: {str(e)}")
+            return [], []
+        reference_layer_2d = config.get("reference_layer_2d") or config.get("design_layer_name")
+        if not reference_layer_2d:
+            self.message_text.append("reference_layer_2d not defined in config.")
+            return [], []
+        selected_baselines = config.get("base_lines_reference", [])
+        if not selected_baselines:
+            self.message_text.append("No baselines listed in base_lines_reference.")
+            return [], []
+        # Build absolute path to the design layer
+        worksheet_root = os.path.abspath(os.path.join(self.current_construction_layer_path, "..", ".."))
+        designs_folder = os.path.join(worksheet_root, "designs")
+        design_layer_path = os.path.join(designs_folder, reference_layer_2d)
+        if not os.path.exists(design_layer_path):
+            self.message_text.append(f"Design layer folder not found: {design_layer_path}")
+            return [], []
+        # Find the filename that matches the display name (case-insensitive)
+        target_filename = None
+        for baseline_file in selected_baselines:
+            display_name = os.path.basename(baseline_file).replace("_baseline.json", "")
+            if display_name.lower() == design_name.lower():
+                target_filename = baseline_file
+                break
+        if not target_filename:
+            self.message_text.append(f"Baseline '{design_name}' not found in selected baselines.")
+            return [], []
+        baseline_path = os.path.join(design_layer_path, target_filename)
+        if not os.path.exists(baseline_path):
+            self.message_text.append(f"Baseline file missing: {baseline_path}")
+            return [], []
+        try:
+            with open(baseline_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            # Extract points  supports both new and old baseline formats
+            all_points = []
+            if "polylines" in data and data["polylines"]:
+                for poly in data["polylines"]:
+                    if "points" in poly:
+                        all_points.extend(poly["points"])
+            elif "points" in data:
+                all_points = data["points"]
+            if len(all_points) < 2:
+                self.message_text.append(f"Baseline has insufficient points ({len(all_points)}).")
+                return [], []
+            xs = [pt.get("chainage_m", pt[0] if isinstance(pt, list) else 0) for pt in all_points]
+            ys = [pt.get("relative_elevation_m", pt[1] if isinstance(pt, list) else 0) for pt in all_points]
+            self.message_text.append(
+                f"Design baseline loaded: '{design_name}' ({len(xs)} points)"
+            )
+            return xs, ys
+        except Exception as e:
+            self.message_text.append(f"Error reading baseline JSON: {str(e)}")
+            return [], []
+
+# ==============================================================================================================================================
+    # NEW HELPER: Load a previous material's top as baseline (from its JSON)
+    def _load_material_top_as_baseline(self, mat_name):
+        import json
+        import os
+        import numpy as np
+        mat_filename = mat_name.lower().strip() + ".json"
+        json_path = os.path.join(self.current_construction_layer_path, mat_filename)
+        if not os.path.exists(json_path):
+            # Try removing 'm' prefix if present
+            if mat_name.lower().startswith("m"):
+                mat_filename = mat_name.lower()[1:] + ".json"  # e.g., "1.json"
+                json_path = os.path.join(self.current_construction_layer_path, mat_filename)
+            if not os.path.exists(json_path):
+                self.message_text.append(f"Material JSON for {mat_name} not found.")
+                return [], []
+        try:
+            with open(json_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+        except Exception as e:
+            self.message_text.append(f"Error loading material JSON for {mat_name}: {str(e)}")
+            return [], []
+        all_xs = []
+        all_ys = []
+        for seg in data.get("segments", []):
+            for p in seg.get("polyline_points", []):
+                all_xs.append(p["chainage_m"])
+                all_ys.append(p["relative_elevation_m"])
+        if not all_xs:
+            self.message_text.append(f"No points found in material JSON for {mat_name}.")
+            return [], []
+        # Sort
+        sorted_idx = np.argsort(all_xs)
+        xs = np.array(all_xs)[sorted_idx]
+        ys = np.array(all_ys)[sorted_idx]
+        self.message_text.append(
+            f"Material top loaded as baseline: '{mat_name}' ({len(xs)} points)"
+        )
+        return xs.tolist(), ys.tolist()
+
+# ===============================================================================================================================
+#     def _get_curved_reference_path(self, ref_layer='construction'):
+#         """100% FIXED VERSION - Constructs precise curves by evaluating horizontal geometry"""
+#         import numpy as np
+#
+#         self.message_text.append(f"Building curved path for reference: {ref_layer}")
+#
+#         # === STEP 1: Load baseline exactly the way the rest of the code does ===
+#         try:
+#             # This returns (xs, ys) - the same as in draw_material_filling
+#             ref_xs, ref_ys = self._load_baseline_from_design_layer({'ref_layer': ref_layer})
+#             if not ref_xs or len(ref_xs) < 2:
+#                 self.message_text.append(f"  Could not load {ref_layer} baseline  straight fallback")
+#                 return self._straight_fallback()
+#             self.message_text.append(f" {ref_layer} baseline loaded successfully ({len(ref_xs)} points)")
+#         except:
+#             self.message_text.append(f"  Failed to load {ref_layer}  straight fallback")
+#             return self._straight_fallback()
+#
+#         # === STEP 2: Build curved 3D path ===
+#         curve_lookup = {}
+#         for item in self.curve_labels:
+#             ch = float(item['chainage'])
+#             cfg = item['config']
+#             curve_lookup[ch] = {
+#                 'angle': float(cfg['angle']),
+#                 'left_turn': bool(cfg.get('inner_curve', True))
+#             }
+#
+#         start_pt = np.array(self.zero_start_point, dtype=float)
+#         current_pos = start_pt.copy()
+#         current_dir = np.array(self.zero_end_point) - start_pt
+#         if np.linalg.norm(current_dir) > 0:
+#             current_dir /= np.linalg.norm(current_dir)
+#
+#         all_ch, all_x, all_y, all_z = [], [], [], []
+#         sample_step = 0.5
+#
+#         # Dense sampling + curve rotation
+#         applied_curves = set()
+#         for ch in np.arange(0.0, self.total_distance + sample_step, sample_step):
+#             # Apply curve rotation at exact chainage
+#             for c_ch in sorted(curve_lookup.keys()):
+#                 if c_ch not in applied_curves and abs(ch - c_ch) <= sample_step:
+#                     applied_curves.add(c_ch)
+#                     cfg = curve_lookup[c_ch]
+#                     angle_rad = np.deg2rad(cfg['angle'])
+#                     if not cfg['left_turn']:
+#                         angle_rad = -angle_rad
+#                     rot = np.array([[np.cos(angle_rad), -np.sin(angle_rad), 0],
+#                                     [np.sin(angle_rad),  np.cos(angle_rad), 0],
+#                                     [0, 0, 1]])
+#                     current_dir = rot @ current_dir
+#                     norm = np.linalg.norm(current_dir)
+#                     if norm > 0:
+#                         current_dir /= norm
+#
+#             # Advance position
+#             if len(all_ch) > 0:
+#                 current_pos += current_dir * sample_step
+#
+#             # Get Z from the loaded baseline
+#             rel_z = np.interp(ch, ref_xs, ref_ys, left=ref_ys[0], right=ref_ys[-1])
+#             abs_z = (getattr(self, 'zero_start_z', self.zero_start_point[2])) + rel_z
+#
+#             all_ch.append(ch)
+#             all_x.append(current_pos[0])
+#             all_y.append(current_pos[1])
+#             all_z.append(abs_z)
+#
+#         self.message_text.append(f" Curved path built with {len(all_ch)} points (follows Construction + curves)")
+#         return {
+#             'chainage': np.array(all_ch),
+#             'x': np.array(all_x),
+#             'y': np.array(all_y),
+#             'z': np.array(all_z)
+#         }
+#
+#     def _straight_fallback(self):
+#         """Only used if loading completely fails"""
+#         import numpy as np
+#         chs = np.linspace(0, self.total_distance, 300)
+#         xs = np.zeros_like(chs, dtype=float)
+#         ys = np.zeros_like(chs, dtype=float)
+#         zs = np.full_like(chs, self.zero_start_point[2])
+#         for i, ch in enumerate(chs):
+#             X, Y, Z = self.get_real_coordinates_from_chainage(ch)
+#             if X is None:
+#                 X, Y, Z = self.interpolate_xyz(ch)
+#             xs[i], ys[i], zs[i] = X, Y, Z
+#         return {'chainage': chs, 'x': xs, 'y': ys, 'z': zs}
+
+
+    def _get_curved_reference_path(self, ref_layer='construction'):
+        """FINAL PERFECT VERSION - Exactly matches Deck Slab / Road Surface curve logic"""
+        import numpy as np
+
+        self.message_text.append(f" Building curved path for: {ref_layer}")
+
+        # Robust baseline loading (works in both Design and Construction mode)
+        try:
+            ref_xs, ref_ys = self._load_baseline_from_design_layer({'ref_layer': ref_layer})
+            if not ref_xs or len(ref_xs) < 2:
+                self.message_text.append(f"  {ref_layer} has too few points  straight fallback")
+                return self._straight_fallback()
+            self.message_text.append(f" {ref_layer} baseline loaded ({len(ref_xs)} points)")
+        except Exception as e:
+            self.message_text.append(f"  Failed to load {ref_layer}: {e}")
+            return self._straight_fallback()
+
+        # Curve lookup
+        curve_lookup = {}
+        for item in self.curve_labels:
+            ch = float(item['chainage'])
+            cfg = item['config']
+            curve_lookup[ch] = {
+                'angle': float(cfg['angle']),
+                'left_turn': bool(cfg.get('inner_curve', True))
+            }
+
+        # === GLOBAL CURVED PATH GENERATION (This is what makes green planes curve) ===
+        start_pt = np.array(self.zero_start_point, dtype=float)
+        current_pos = start_pt.copy()
+        current_dir = np.array(self.zero_end_point) - start_pt
+        if np.linalg.norm(current_dir) > 0:
+            current_dir /= np.linalg.norm(current_dir)
+
+        all_ch, all_x, all_y, all_z = [], [], [], []
+        sample_step = 0.5
+        applied_curves = set()
+
+        for ch in np.arange(0.0, self.total_distance + sample_step, sample_step):
+            # === APPLY CURVE ROTATION WHEN WE REACH CURVE CHAINAGE ===
+            for c_ch in sorted(curve_lookup.keys()):
+                if c_ch not in applied_curves and abs(ch - c_ch) <= sample_step:
+                    applied_curves.add(c_ch)
+                    cfg = curve_lookup[c_ch]
+                    angle_rad = np.deg2rad(cfg['angle'])
+                    if not cfg['left_turn']:
+                        angle_rad = -angle_rad
+                    rot = np.array([[np.cos(angle_rad), -np.sin(angle_rad), 0],
+                                    [np.sin(angle_rad),  np.cos(angle_rad), 0],
+                                    [0, 0, 1]])
+                    current_dir = rot @ current_dir
+                    norm = np.linalg.norm(current_dir)
+                    if norm > 0:
+                        current_dir /= norm
+                    self.message_text.append(f"ðŸ”„ Applied {cfg['angle']}° curve at {ch:.1f}m")
+
+            # Advance position
+            if len(all_ch) > 0:
+                current_pos += current_dir * sample_step
+
+            # Get elevation from reference baseline
+            rel_z = np.interp(ch, ref_xs, ref_ys, left=ref_ys[0], right=ref_ys[-1])
+            abs_z = (getattr(self, 'zero_start_z', self.zero_start_point[2])) + rel_z
+
+            all_ch.append(ch)
+            all_x.append(current_pos[0])
+            all_y.append(current_pos[1])
+            all_z.append(abs_z)
+
+        self.message_text.append(f" SUCCESS: Curved path created with {len(all_ch)} points")
+        return {
+            'chainage': np.array(all_ch),
+            'x': np.array(all_x),
+            'y': np.array(all_y),
+            'z': np.array(all_z)
+        }
+
+    def _straight_fallback(self):
+        """Simple straight fallback"""
+        import numpy as np
+        chs = np.linspace(0, self.total_distance, 300)
+        xs = np.zeros_like(chs, dtype=float)
+        ys = np.zeros_like(chs, dtype=float)
+        zs = np.full_like(chs, self.zero_start_point[2])
+        for i, ch in enumerate(chs):
+            X, Y, Z = self.get_real_coordinates_from_chainage(ch)
+            if X is None:
+                X, Y, Z = self.interpolate_xyz(ch)
+            xs[i], ys[i], zs[i] = X, Y, Z
+        return {'chainage': chs, 'x': xs, 'y': ys, 'z': zs}
+# ===================================================================================================================================
+    # ===== VEDANT CHANGE restore_hex_to_rgb START | 16-10-2026 =====
+    # Restore _hex_to_rgb method used by material filling and provide _simple_hex_to_rgb alias
+    def _hex_to_rgb(self, hex_color):
+        """Convert hex color to RGB (0.0-1.0)"""
+        hex_color = hex_color.lstrip('#')
+        return tuple(int(hex_color[i:i+2], 16) / 255.0 for i in (0, 2, 4))
+
+    def _simple_hex_to_rgb(self, hex_color):
+        return self._hex_to_rgb(hex_color)
+    # ===== VEDANT CHANGE restore_hex_to_rgb END | 16-10-2026 =====
+
+    @staticmethod
+    def _normalize_material_key(value):
+        return str(value).strip().lower() if value is not None else ""
+
+    def _material_match_candidates(self, material_config=None, material_item=None, fallback_name=None):
+        candidates = []
+
+        def add(value):
+            normalized = self._normalize_material_key(value)
+            if normalized and normalized not in candidates:
+                candidates.append(normalized)
+
+        if material_item:
+            add(material_item.get('folder'))
+            add(material_item.get('name'))
+            add(material_item.get('label'))
+            item_data = material_item.get('data', {}) if isinstance(material_item.get('data', {}), dict) else {}
+            add(item_data.get('folder_name'))
+            add(item_data.get('name'))
+
+        if isinstance(material_config, dict):
+            # ===== VEDANT CHANGE child_material_actor_identity START | 27-09-2026 =====
+            # Match the material itself only; its parent reference must not select the parent actor data.
+            for key in (
+                'folder_name',
+                'name',
+                'material_line_name',
+                'material_line_folder',
+                'material_line_id',
+                'material_line',
+            ):
+                add(material_config.get(key))
+            # ===== VEDANT CHANGE child_material_actor_identity END | 27-09-2026 =====
+
+        add(fallback_name)
+        return candidates
+
+    def _find_material_record(self, materials, candidates):
+        if not isinstance(materials, list):
+            return None
+
+        candidate_set = {self._normalize_material_key(candidate) for candidate in candidates if self._normalize_material_key(candidate)}
+        if not candidate_set:
+            return None
+
+        for material in materials:
+            if not isinstance(material, dict):
+                continue
+            material_values = [
+                self._normalize_material_key(material.get('material_line_folder')),
+                self._normalize_material_key(material.get('material_line_name')),
+                self._normalize_material_key(material.get('material_line_id')),
+                self._normalize_material_key(material.get('folder_name')),
+                self._normalize_material_key(material.get('name')),
+            ]
+            if any(value in candidate_set for value in material_values if value):
+                return material
+
+        return None
+
+# ==============================================================================================================================================
+    def draw_material_filling(self, from_chainage_m, to_chainage_m, thickness_m,
+                            material_index, material_config, color='#FF9800', alpha=0.6, width_m=0.0,
+                            hatch_pattern=None, base_elevation=0.0):
+        """2D hatching stays straight | 3D prism EXACTLY follows the baseline XY footprint"""
+        import math
+        import numpy as np
+        import vtk
+
+        # ==== Aniket added 02-05-2026: Check if material is below ground - if yes, use Grey color
+        # ========== Check if Road Surfacing is enabled - if yes, use grey color ==========
+        # Aniket added 02-05-2026: Material color changes to grey when road_surfacing is true
+        road_surfacing_enabled = self._as_bool_flag(material_config.get('road_surfacing', False))
+        if road_surfacing_enabled:
+            color = '#808080'  # Grey color when road_surfacing is true
+        # =========================================================================================
+
+        # ========== Auto-select hatching pattern based on material index ==========
+        # Aniket added 02-05-2026: Each material gets unique pattern (x, o, \, *, /)
+        pattern_idx = material_index % len(self.material_hatch_patterns)
+        hatch_pattern = self.material_hatch_patterns[pattern_idx]
+        # ==========================================================================
+
+        # ==================== 2D HATCHING (Straight - Correct) ====================
+        mat_xs, mat_ys = self._get_material_line_points_for_segment(material_index, from_chainage_m, to_chainage_m)
+        if len(mat_xs) < 2:
+            self.message_text.append("Not enough points for material filling")
+            return
+
+        if (mat_xs[-1] - mat_xs[0]) > 0.5:
+            num = int(np.ceil((mat_xs[-1] - mat_xs[0]) / 0.5)) + 1
+            x_dense = np.linspace(mat_xs[0], mat_xs[-1], num)
+            top_y_dense = np.interp(x_dense, mat_xs, mat_ys)
+        else:
+            x_dense = np.array(mat_xs)
+            top_y_dense = np.array(mat_ys)
+
+        # Aniket added 05-05-2026: 1000% Accuracy Step-Aware Hatching
+        # Prevents "spilling" at vertical drops by picking the correct side of the step
+        #
+        # FIX (Bug 3): Previously called _load_baseline_from_design_layer(material_config)
+        # which for M2/M3/M4/M5 contains 'dialog_segments' from material_lines_config.txt.
+        # Those dialog_segments have their own from_chainage/to_chainage (e.g. 101+000 to
+        # 101+560) which are completely different from where the user actually drew M2
+        # (e.g. 260-420m). The stitching logic inside _load_baseline_from_design_layer
+        # builds a baseline only over that old chainage range, so when draw_material_filling
+        # calls np.interp at the drawn chainages (260-420), it extrapolates to the edge
+        # value — meaning the polygon bottom is a flat line at the wrong elevation.
+        # This causes the hatched fill to appear ABOVE the drawn M2 line (or in the wrong
+        # place) instead of between the M2 line and the construction baseline.
+        #
+        # Fixed: Now passing full material_config so hybrid dialog_segments are respected.
+        # Chainage parsing in _load_baseline_from_design_layer handles absolute/relative conversion.
+        ref_xs_all, ref_ys_all = self._load_baseline_from_design_layer(material_config)
+        if not ref_xs_all or len(ref_xs_all) < 2:
+            self.message_text.append("ERROR: Reference baseline missing")
+            return
+
+        # 1. Capture exact boundary elevations by looking SLIGHTLY inside the segment
+        y_start_ref = np.interp(from_chainage_m + 0.001, ref_xs_all, ref_ys_all)
+        y_end_ref = np.interp(to_chainage_m - 0.001, ref_xs_all, ref_ys_all)
+        
+        # 2. Capture raw baseline details strictly inside the range (for slopes/curves)
+        ref_pts_in_range = [(x, y) for x, y in zip(ref_xs_all, ref_ys_all) 
+                            if from_chainage_m + 0.001 < x < to_chainage_m - 0.001]
+        ref_pts_in_range.sort()
+
+        # 3. Build the Polygon Loop (Top: Inclined, Bottom: Correct side of Step)
+        poly_points = []
+        for x, y in zip(x_dense, top_y_dense):
+            poly_points.append((x, y)) # Top boundary
+            
+        poly_points.append((to_chainage_m, y_end_ref)) # End boundary corner
+        for x, y in reversed(ref_pts_in_range):
+            poly_points.append((x, y)) # Intermediate baseline points
+        poly_points.append((from_chainage_m, y_start_ref)) # Start boundary corner
+
+        # Use Polygon patch for 100% boundary accuracy
+        from matplotlib.patches import Polygon
+        bg = self.ax.add_patch(Polygon(poly_points, facecolor=color, alpha=0.35, zorder=2))
+        hatch = self.ax.add_patch(Polygon(poly_points, facecolor='none', hatch=hatch_pattern or 'x', edgecolor='black', linewidth=0.8, zorder=3))
+        
+        # Consistent bottom_y_dense for 3D prism interpolation
+        bottom_y_dense = np.interp(x_dense, ref_xs_all, ref_ys_all)
+
+        self.material_fill_patches.setdefault(material_index, []).append({'bg': bg, 'hatch': hatch})
+        self.canvas.draw_idle()
+
+            # ==================== 3D PRISM - EXACTLY FOLLOWS BASELINE FOOTPRINT ====================
+        if not hasattr(self, 'renderer'):
+            return
+
+        try:
+            # Get the curved reference path (same as green baseline)
+            ref_layer_name = material_config.get('ref_layer', 'construction')
+            ref_path = self._get_curved_reference_path(ref_layer=ref_layer_name)
+
+            # Try to get road_surface path to compute dynamic trapezoid widths
+            try:
+                road_path = self._get_curved_reference_path(ref_layer='road_surface')
+            except Exception:
+                road_path = None
+
+            # ===== VEDANT CHANGE main_app_embankment_digging_port START | 26-09-2026 =====
+            # Use the actual surface edge as the outer embankment boundary.
+            try:
+                surface_path = self._get_curved_reference_path(ref_layer='surface')
+            except Exception:
+                surface_path = None
+            # ===== VEDANT CHANGE main_app_embankment_digging_port END | 26-09-2026 =====
+
+            try:
+                cons_path = self._get_curved_reference_path(ref_layer='construction')
+            except Exception:
+                cons_path = None
+
+            # Build center points + use the SAME left/right as the baseline plane
+            center_points_3d = []
+            for ch in x_dense:
+                xr = float(np.interp(ch, ref_path['chainage'], ref_path['x']))
+                yr = float(np.interp(ch, ref_path['chainage'], ref_path['y']))
+                zr = float(np.interp(ch, ref_path['chainage'], ref_path['z']))
+                center_points_3d.append([xr, yr, zr])
+
+            center_points_3d = np.array(center_points_3d)
+
+            # Use the baseline's own perpendicular logic to get exact left/right edges
+            normals_3d = []
+            last_perp = None
+            for i in range(len(center_points_3d)):
+                if i == 0:
+                    dir_vec = center_points_3d[i+1] - center_points_3d[i]
+                elif i == len(center_points_3d)-1:
+                    dir_vec = center_points_3d[i] - center_points_3d[i-1]
+                else:
+                    dir_vec = center_points_3d[i+1] - center_points_3d[i-1]
+                dir_xy = dir_vec[:2]
+                len_dir = np.linalg.norm(dir_xy)
+                if len_dir < 1e-6:
+                    if last_perp is not None:
+                        perp = np.array([last_perp[0], last_perp[1], 0.0])
+                    else:
+                        perp = np.array([0.0, 1.0, 0.0])
+                else:
+                    dir_n = dir_xy / len_dir
+                    perp_xy = np.array([-dir_n[1], dir_n[0]])
+                    perp = np.array([perp_xy[0], perp_xy[1], 0.0])
+                    if last_perp is not None and np.dot(perp_xy, last_perp[:2]) < 0:
+                        perp = -perp
+                normals_3d.append(perp)
+                last_perp = perp[:2]
+            normals_3d = np.array(normals_3d)
+
+            # Calculate dynamic trapezoid widths
+            try:
+                w_cons = float(getattr(self, 'baseline_widths', {}).get('construction', 28.0))
+            except:
+                w_cons = 28.0
+            
+            try:
+                w_road = float(getattr(self, 'baseline_widths', {}).get('road_surface', 20.0))
+            except:
+                w_road = 20.0
+
+            # ===== VEDANT CHANGE resolve_surface_width_embankment START | 16-10-2026 =====
+            # Resolve surface width from baseline_widths, material_config, or construction baseline
+            try:
+                w_surface = float(getattr(self, 'baseline_widths', {}).get('surface', 0.0) or 0.0)
+            except Exception:
+                w_surface = 0.0
+            if w_surface <= 0.0:
+                w_surface = float(material_config.get('surface_width_m', 0.0) or 0.0)
+            if w_surface <= 0.0:
+                drain_emb = getattr(self, 'drainage_side_embankment', {}) or {}
+                if isinstance(drain_emb, dict):
+                    w_surface = float(drain_emb.get('surface_width_m', 0.0) or 0.0)
+            if w_surface <= 0.0:
+                w_surface = float(getattr(self, 'baseline_widths', {}).get('construction', 28.0) or 28.0)
+            if w_surface <= w_road:
+                w_surface = max(w_road + 6.0, 28.0)
+            # ===== VEDANT CHANGE resolve_surface_width_embankment END | 16-10-2026 =====
+            
+            is_below_ground = material_config.get('is_below_ground', False)
+
+            # Check if parent is below ground
+            ref_layer_name = material_config.get('ref_layer', 'construction')
+            if isinstance(ref_layer_name, list) and len(ref_layer_name) > 0:
+                ref_layer_name = ref_layer_name[0]
+            parent_is_below_ground = False
+            if ref_layer_name and str(ref_layer_name).lower() != 'construction':
+                for mc in getattr(self, 'material_configs', []):
+                    name_check = str(mc.get('name', mc.get('folder_name', ''))).lower()
+                    if str(ref_layer_name).lower() == name_check:
+                        parent_is_below_ground = mc.get('is_below_ground', False)
+                        break
+
+            zero_z = getattr(self, 'zero_start_z', getattr(self, 'zero_start_point', [0,0,0])[2])
+
+            # ===== VEDANT CHANGE referenced_layer_width_embankment START | 27-09-2026 =====
+            # Resolve the selected baseline or parent-material width for the embankment connection edge.
+            reference_width_m = None
+            reference_key = str(ref_layer_name or 'construction').strip().lower().replace(' ', '_')
+            saved_reference_width = getattr(self, 'baseline_widths', {}).get(reference_key)
+            if saved_reference_width is not None and float(saved_reference_width) > 0:
+                reference_width_m = float(saved_reference_width)
+            else:
+                segment_mid = (float(from_chainage_m) + float(to_chainage_m)) / 2.0
+                for reference_config in getattr(self, 'material_configs', []):
+                    reference_names = {
+                        str(reference_config.get('name', '')).strip().lower(),
+                        str(reference_config.get('folder_name', '')).strip().lower(),
+                        str(reference_config.get('material_line_name', '')).strip().lower(),
+                        str(reference_config.get('material_line_id', '')).strip().lower(),
+                    }
+                    if str(ref_layer_name).strip().lower() not in reference_names:
+                        continue
+                    for reference_segment in reference_config.get('dialog_segments', []):
+                        reference_from = float(reference_segment.get('from_chainage_m', segment_mid) or segment_mid)
+                        reference_to = float(reference_segment.get('to_chainage_m', segment_mid) or segment_mid)
+                        if min(reference_from, reference_to) <= segment_mid <= max(reference_from, reference_to):
+                            segment_width = float(reference_segment.get('width_m', 0.0) or 0.0)
+                            if segment_width > 0:
+                                reference_width_m = segment_width
+                                break
+                    if reference_width_m is None:
+                        for reference_segment in reference_config.get('dialog_segments', []):
+                            segment_width = float(reference_segment.get('width_m', 0.0) or 0.0)
+                            if segment_width > 0:
+                                reference_width_m = segment_width
+                                break
+                    if reference_width_m is None:
+                        config_width = float(reference_config.get('width_m', 0.0) or 0.0)
+                        if config_width > 0:
+                            reference_width_m = config_width
+                    break
+
+            if reference_width_m is None:
+                for reference_item in getattr(self, 'material_items', []):
+                    item_data = reference_item.get('data', {}) if isinstance(reference_item, dict) else {}
+                    item_names = {
+                        str(reference_item.get('name', '')).strip().lower(),
+                        str(reference_item.get('folder', '')).strip().lower(),
+                        str(item_data.get('material_line_name', '')).strip().lower(),
+                        str(item_data.get('material_line_folder', '')).strip().lower(),
+                    }
+                    if str(ref_layer_name).strip().lower() not in item_names:
+                        continue
+                    for reference_segment in item_data.get('segments', []):
+                        segment_width = float(reference_segment.get('width_m', 0.0) or 0.0)
+                        if segment_width > 0:
+                            reference_width_m = segment_width
+                            break
+                    break
+            reference_half_width = max(reference_width_m / 2.0, 0.1) if reference_width_m else None
+            # ===== VEDANT CHANGE referenced_layer_width_embankment END | 27-09-2026 =====
+
+            # ===== VEDANT CHANGE fill_material_under_and_outside_drainage START | 31-10-2026 12:12 =====
+            # Initialize drainage excavation parameters (width, depth, slope, base width) for material filling
+            drain_params = self._get_drainage_excavation_params()
+            excav_left = float(drain_params.get('left_w', 0.0))
+            excav_right = float(drain_params.get('right_w', 0.0))
+            drain_depth_left = float(drain_params.get('left_depth', 0.0) or self._get_drainage_depth())
+            drain_depth_right = float(drain_params.get('right_depth', 0.0) or self._get_drainage_depth())
+            slope_left = float(drain_params.get('left_slope', 0.0))
+            slope_right = float(drain_params.get('right_slope', 0.0))
+            base_w_left = float(drain_params.get('left_base_w', 1.2))
+            base_w_right = float(drain_params.get('right_base_w', 1.2))
+            if excav_left <= 0.0 and excav_right <= 0.0:
+                drain_side, drainage_top_w = self._get_drainage_side_and_top_width()
+                if not drainage_top_w:
+                    drain_side = material_config.get('drainage_excavation_side')
+                    drainage_top_w = float(material_config.get('drainage_excavation_width_m', 0.0) or 0.0)
+                excav_left = drainage_top_w if (drain_side and 'left' in str(drain_side).lower()) else 0.0
+                excav_right = drainage_top_w if (drain_side and 'right' in str(drain_side).lower()) else 0.0
+            # ===== VEDANT CHANGE fill_material_under_and_outside_drainage END | 31-10-2026 12:12 =====
+
+            pts_3d = vtk.vtkPoints()
+            for i in range(len(center_points_3d)):
+                c = center_points_3d[i]
+                
+                # Elevations (Absolute Z)
+                top_z = zero_z + top_y_dense[i]
+                bot_z = zero_z + bottom_y_dense[i]
+                
+                # Fetch Absolute Reference Zs to interpolate width correctly globally
+                if cons_path is not None and len(cons_path['chainage']) > 0:
+                    z_abs_cons = float(np.interp(x_dense[i], cons_path['chainage'], cons_path['z']))
+                else:
+                    z_abs_cons = c[2] # Fallback if construction is missing
+
+                z_road = z_abs_cons + 0.1 # Fallback dummy if no road_surface
+                if road_path is not None and len(road_path['chainage']) > 0:
+                    z_road = float(np.interp(x_dense[i], road_path['chainage'], road_path['z']))
+
+                # ===== VEDANT CHANGE proper_material_embankment START | 27-09-2026 =====
+                # Keep every material polygon between its reference layer and the Road Surface.
+                if top_z > z_road:
+                    top_z = z_road
+                if bot_z > z_road:
+                    bot_z = z_road
+                if top_z < bot_z:
+                    bot_z = top_z
+                # ===== VEDANT CHANGE proper_material_embankment END | 27-09-2026 =====
+
+                # ===== VEDANT CHANGE main_app_embankment_digging_port START | 26-09-2026 =====
+                # Interpolate each material edge between the road edge and surface edge.
+                if surface_path is not None and len(surface_path['chainage']) > 0:
+                    z_surface = float(np.interp(x_dense[i], surface_path['chainage'], surface_path['z']))
+                else:
+                    z_surface = z_abs_cons
+
+                envelope_drop = z_surface - z_road
+                envelope_available = w_road > 0.0 and w_surface > 0.0 and abs(envelope_drop) > 1e-6
+                if envelope_available and not is_below_ground:
+                    top_fraction = max(0.0, min(1.0, (top_z - z_road) / envelope_drop))
+                    bottom_fraction = max(0.0, min(1.0, (bot_z - z_road) / envelope_drop))
+                    w_top = w_road + top_fraction * (w_surface - w_road)
+                    w_bot = w_road + bottom_fraction * (w_surface - w_road)
+                # ===== VEDANT CHANGE main_app_embankment_digging_port END | 26-09-2026 =====
+
+                # Aniket added 05-05-2026: Refined 3D Width logic (1000% Accuracy)
+                # Respect width_m if provided, otherwise follow design taper
+                # ===== VEDANT CHANGE main_app_embankment_digging_port START | 26-09-2026 =====
+                # Keep the existing fallback only when the surface-to-road envelope is unavailable.
+                if envelope_available and not is_below_ground:
+                    pass
+                elif width_m > 0:
+                # ===== VEDANT CHANGE main_app_embankment_digging_port END | 26-09-2026 =====
+                    w_bot = width_m
+                    w_top = width_m
+                elif is_below_ground:
+                    # Default below-ground width matches construction width
+                    w_bot = w_cons
+                    w_top = w_cons
+                else:
+                    # Standard above-ground tapering logic
+                    height_diff = z_road - bot_z
+                    if abs(height_diff) > 0.001:
+                        if parent_is_below_ground:
+                            w_bot_global = w_cons
+                        else:
+                            w_bot_global = w_cons + (w_road - w_cons) * ((bot_z - z_abs_cons) / (z_road - z_abs_cons)) if abs(z_road - z_abs_cons) > 0.001 else w_cons
+                        
+                        w_bot = w_bot_global
+                        w_top = w_bot + (w_road - w_bot) * ((top_z - bot_z) / height_diff)
+                    else:
+                        w_top = w_road
+                        w_bot = w_cons
+
+                # Apply Fallbacks
+                if w_top < 0: w_top = 0.1
+                if w_bot < 0: w_bot = 0.1
+
+                # ===== VEDANT CHANGE main_app_material_embankment START | 26-09-2026 =====
+                # Apply edited angles per side while keeping both toes inside the reference envelope.
+                left_top_distance = w_top / 2.0
+                right_top_distance = w_top / 2.0
+                left_bottom_distance = w_bot / 2.0
+                right_bottom_distance = w_bot / 2.0
+                if envelope_available and not is_below_ground:
+                    # ===== VEDANT CHANGE referenced_layer_width_embankment START | 27-09-2026 =====
+                    # Join the material bottom to its selected reference-layer width before applying edited angles.
+                    if reference_half_width is not None:
+                        outer_reference_limit = max(w_road, w_surface) / 2.0
+                        left_bottom_distance = min(reference_half_width, outer_reference_limit)
+                        right_bottom_distance = min(reference_half_width, outer_reference_limit)
+                    # ===== VEDANT CHANGE referenced_layer_width_embankment END | 27-09-2026 =====
+                    calculated_angle = material_config.get('calculated_angle_deg')
+                    left_angle = material_config.get('left_angle_deg', calculated_angle)
+                    right_angle = material_config.get('right_angle_deg', calculated_angle)
+                    try:
+                        calculated_angle = float(calculated_angle) if calculated_angle is not None else None
+                        left_angle = float(left_angle) if left_angle is not None else calculated_angle
+                        right_angle = float(right_angle) if right_angle is not None else calculated_angle
+                    except Exception:
+                        left_angle = calculated_angle
+                        right_angle = calculated_angle
+                    layer_drop = max(top_z - bot_z, 0.0)
+                    outer_limit = max(w_road, w_surface) / 2.0
+                    if left_angle is not None and (calculated_angle is None or abs(left_angle - calculated_angle) > 0.05):
+                        left_run = 0.0 if left_angle >= 89.999 else layer_drop / max(math.tan(math.radians(max(left_angle, 0.1))), 1e-9)
+                        left_bottom_distance = min(left_top_distance + left_run, outer_limit)
+                    if right_angle is not None and (calculated_angle is None or abs(right_angle - calculated_angle) > 0.05):
+                        right_run = 0.0 if right_angle >= 89.999 else layer_drop / max(math.tan(math.radians(max(right_angle, 0.1))), 1e-9)
+                        right_bottom_distance = min(right_top_distance + right_run, outer_limit)
+
+                # ===== VEDANT CHANGE fill_material_under_and_outside_drainage START | 31-10-2026 12:12 =====
+                # For below-ground layers, fill across full formation width without cutting off at road edge
+                # ===== VEDANT CHANGE no_material_on_chute_drain START | 31-10-2026 16:10 =====
+                # On drainage side, terminate carriageway strictly at road edge so it never covers drainage excavation or chute flumes
+                if is_below_ground:
+                    polygon_half_width = max(float(width_m) / 2.0, 0.1) if width_m > 0 else max(w_cons / 2.0, 0.1)
+                    left_top_distance = (w_road / 2.0) if excav_left > 0.0 else polygon_half_width
+                    left_bottom_distance = (w_road / 2.0) if excav_left > 0.0 else polygon_half_width
+                    right_top_distance = (w_road / 2.0) if excav_right > 0.0 else polygon_half_width
+                    right_bottom_distance = (w_road / 2.0) if excav_right > 0.0 else polygon_half_width
+                # ===== VEDANT CHANGE no_material_on_chute_drain END | 31-10-2026 16:10 =====
+                # ===== VEDANT CHANGE fill_material_under_and_outside_drainage END | 31-10-2026 12:12 =====
+                else:
+                    # ===== VEDANT CHANGE live_surface_road_edge_angle START | 27-09-2026 =====
+                    # Recalculate the above-ground slope from the current Surface and Road Surface outer edges.
+                    live_edge_run = abs(w_surface - w_road) / 2.0 if envelope_available else 0.0
+                    live_edge_drop = abs(z_surface - z_road) if envelope_available else 0.0
+                    live_edge_angle = 90.0 if live_edge_run <= 1e-6 else math.degrees(math.atan2(live_edge_drop, live_edge_run))
+                    saved_calculated_angle = material_config.get('calculated_angle_deg')
+                    try:
+                        saved_calculated_angle = float(saved_calculated_angle) if saved_calculated_angle is not None else None
+                    except Exception:
+                        saved_calculated_angle = None
+                    # ===== VEDANT CHANGE live_surface_road_edge_angle END | 27-09-2026 =====
+                    left_angle_value = material_config.get('left_angle_deg') or material_config.get('manual_angle_deg') or material_config.get('calculated_angle_deg')
+                    right_angle_value = material_config.get('right_angle_deg') or material_config.get('manual_angle_deg') or material_config.get('calculated_angle_deg')
+                    try:
+                        left_angle_value = max(1.0, min(90.0, float(left_angle_value)))
+                    except Exception:
+                        left_angle_value = live_edge_angle if envelope_available else 24.0
+                    try:
+                        right_angle_value = max(1.0, min(90.0, float(right_angle_value)))
+                    except Exception:
+                        right_angle_value = left_angle_value
+
+                    # ===== VEDANT CHANGE excavation_top_to_surface_embankment_angle START | 31-10-2026 12:50 =====
+                    # Preserve user-edited sides; otherwise use freshly calculated outer-edge angle from excavation top last edge to surface last edge
+                    if envelope_available:
+                        if excav_left > 0.0:
+                            left_edge_run = max(0.01, (w_surface / 2.0) - ((w_road / 2.0) + excav_left))
+                            left_angle_calc = 90.0 if left_edge_run <= 1e-6 else math.degrees(math.atan2(live_edge_drop, left_edge_run))
+                        else:
+                            left_angle_calc = live_edge_angle
+
+                        if excav_right > 0.0:
+                            right_edge_run = max(0.01, (w_surface / 2.0) - ((w_road / 2.0) + excav_right))
+                            right_angle_calc = 90.0 if right_edge_run <= 1e-6 else math.degrees(math.atan2(live_edge_drop, right_edge_run))
+                        else:
+                            right_angle_calc = live_edge_angle
+
+                        if saved_calculated_angle is None or abs(left_angle_value - saved_calculated_angle) <= 0.05:
+                            left_angle_value = left_angle_calc
+                        if saved_calculated_angle is None or abs(right_angle_value - saved_calculated_angle) <= 0.05:
+                            right_angle_value = right_angle_calc
+                    # ===== VEDANT CHANGE excavation_top_to_surface_embankment_angle END | 31-10-2026 12:50 =====
+
+                    # ===== VEDANT CHANGE embankment_slope_creation_fix START | 17-10-2026 =====
+                    # Compute single embankment slope from road surface last edge to surface last edge
+                    total_drop = max(0.001, abs(z_road - z_surface))
+                    drop_top = max(0.0, z_road - top_z)
+                    drop_bot = max(0.0, z_road - bot_z)
+
+                    # Non-drainage side: one single angle from w_road / 2 to w_surface / 2
+                    run_normal = max(0.01, abs(w_surface - w_road) / 2.0)
+                    tan_normal = max(total_drop / run_normal, 1e-4)
+
+                    # ===== VEDANT CHANGE fill_material_under_and_outside_drainage START | 31-10-2026 12:12 =====
+                    # ===== VEDANT CHANGE no_material_inside_drainage_excavation START | 31-10-2026 15:45 =====
+                    # Carriageway material terminates strictly at road edge so trench interior stays 100% empty
+                    if excav_left > 0.0:
+                        left_top_distance = w_road / 2.0
+                        left_bottom_distance = w_road / 2.0
+                    else:
+                        left_top_distance = min(w_road / 2.0 + drop_top / tan_normal, w_surface / 2.0)
+                        left_bottom_distance = min(w_road / 2.0 + drop_bot / tan_normal, w_surface / 2.0)
+
+                    # Right side
+                    if excav_right > 0.0:
+                        right_top_distance = w_road / 2.0
+                        right_bottom_distance = w_road / 2.0
+                    else:
+                        right_top_distance = min(w_road / 2.0 + drop_top / tan_normal, w_surface / 2.0)
+                        right_bottom_distance = min(w_road / 2.0 + drop_bot / tan_normal, w_surface / 2.0)
+                    # ===== VEDANT CHANGE no_material_inside_drainage_excavation END | 31-10-2026 15:45 =====
+                    # ===== VEDANT CHANGE fill_material_under_and_outside_drainage END | 31-10-2026 12:12 =====
+
+                n_left_bottom = normals_3d[i] * left_bottom_distance
+                n_right_bottom = normals_3d[i] * right_bottom_distance
+                n_left_top = normals_3d[i] * left_top_distance
+                n_right_top = normals_3d[i] * right_top_distance
+
+                pts_3d.InsertNextPoint(c[0] + n_left_top[0], c[1] + n_left_top[1], top_z)   # left top
+                pts_3d.InsertNextPoint(c[0] - n_right_top[0], c[1] - n_right_top[1], top_z)   # right top
+                pts_3d.InsertNextPoint(c[0] + n_left_bottom[0], c[1] + n_left_bottom[1], bot_z)   # left bottom
+                pts_3d.InsertNextPoint(c[0] - n_right_bottom[0], c[1] - n_right_bottom[1], bot_z)   # right bottom
+
+            # Build cells
+            cells = vtk.vtkCellArray()
+            n = len(x_dense)
+            for i in range(n - 1):
+                b = i * 4
+                for qid in [[b, b+1, b+5, b+4], [b+2, b+6, b+7, b+3],
+                            [b, b+4, b+6, b+2], [b+1, b+3, b+7, b+5]]:
+                    q = vtk.vtkQuad()
+                    for idx, pid in enumerate(qid):
+                        q.GetPointIds().SetId(idx, pid)
+                    cells.InsertNextCell(q)
+
+            # Caps
+            q = vtk.vtkQuad()
+            for idx, pid in enumerate([0, 2, 3, 1]): q.GetPointIds().SetId(idx, pid)
+            cells.InsertNextCell(q)
+            q = vtk.vtkQuad()
+            last = (n-1)*4
+            for idx, pid in enumerate([last, last+1, last+3, last+2]): q.GetPointIds().SetId(idx, pid)
+            cells.InsertNextCell(q)
+
+            poly_data = vtk.vtkPolyData()
+            poly_data.SetPoints(pts_3d)
+            poly_data.SetPolys(cells)
+
+            # ===== VEDANT CHANGE embankment_slope_creation_fix START | 17-10-2026 =====
+            # Smooth lighting and normal calculation for clean embankment surface
+            mat_append = vtk.vtkAppendPolyData()
+            mat_append.AddInputData(poly_data)
+
+            # ===== VEDANT CHANGE fill_material_under_and_outside_drainage START | 31-10-2026 12:12 =====
+            # Fill material properly under drainage trench bed and on outer slope without entering excavation trench
+            max_outer_limit = w_surface / 2.0
+            if is_below_ground:
+                polygon_half_width = max(float(width_m) / 2.0, 0.1) if width_m > 0 else max(w_cons / 2.0, 0.1)
+                max_outer_limit = min(max_outer_limit, polygon_half_width)
+
+            active_drain_sides = []
+            if excav_right > 0.0:
+                active_drain_sides.append(('right', excav_right, drain_depth_right))
+            if excav_left > 0.0:
+                active_drain_sides.append(('left', excav_left, drain_depth_left))
+
+            for side_name, side_excav_w, side_drain_d in active_drain_sides:
+                side_slope = slope_left if side_name == 'left' else slope_right
+                side_base_w = base_w_left if side_name == 'left' else base_w_right
+                d_road_edge = w_road / 2.0
+                # ===== VEDANT CHANGE keep_material_strictly_outside_drainage_and_merge_rebars START | 31-10-2026 15:24 =====
+                # Define exact trench boundaries: trench spans from d_road_edge to d_excav_top_last
+                d_in_bed = min(max_outer_limit, d_road_edge + side_slope * side_drain_d)
+                d_excav_top_last = min(max_outer_limit, d_road_edge + side_excav_w)
+                d_out_bed = min(max_outer_limit, d_excav_top_last - side_slope * side_drain_d) if side_slope > 0 else min(max_outer_limit, d_excav_top_last)
+                has_outer_slope = (d_excav_top_last < max_outer_limit - 0.05)
+                # ===== VEDANT CHANGE keep_material_strictly_outside_drainage_and_merge_rebars END | 31-10-2026 15:24 =====
+
+                out_pts = vtk.vtkPoints()
+                out_cells = vtk.vtkCellArray()
+                under_pts = vtk.vtkPoints()
+                under_cells = vtk.vtkCellArray()
+                has_under_filling = False
+                has_outer_filling = False
+                sign = 1.0 if side_name == 'left' else -1.0
+
+                chute_intervals = [it for it in self._get_chute_drain_intervals() if it[2] == side_name]
+                if chute_intervals:
+                    side_ch_set = set(np.round(x_dense, 4))
+                    for s_a, s_b, _ in chute_intervals:
+                        if x_dense[0] < s_a < x_dense[-1]:
+                            side_ch_set.add(round(s_a, 4))
+                        if x_dense[0] < s_b < x_dense[-1]:
+                            side_ch_set.add(round(s_b, 4))
+                    x_dense_side = np.array(sorted(list(side_ch_set)))
+                else:
+                    x_dense_side = x_dense
+
+                under_thickness = []
+                out_widths = []
+                for i in range(len(x_dense_side)):
+                    ch_i = x_dense_side[i]
+                    c = np.array([
+                        float(np.interp(ch_i, x_dense, center_points_3d[:, 0])),
+                        float(np.interp(ch_i, x_dense, center_points_3d[:, 1])),
+                        float(np.interp(ch_i, x_dense, center_points_3d[:, 2]))
+                    ])
+                    top_z = zero_z + float(np.interp(ch_i, x_dense, top_y_dense))
+                    bot_z = zero_z + float(np.interp(ch_i, x_dense, bottom_y_dense))
+                    norm = np.array([
+                        float(np.interp(ch_i, x_dense, normals_3d[:, 0])),
+                        float(np.interp(ch_i, x_dense, normals_3d[:, 1])),
+                        0.0
+                    ])
+                    len_norm = np.linalg.norm(norm[:2])
+                    if len_norm > 1e-6:
+                        norm = norm / len_norm
+
+                    z_rd = float(np.interp(ch_i, road_path['chainage'], road_path['z'])) if road_path and len(road_path['chainage']) > 0 else c[2]
+                    z_sf = float(np.interp(ch_i, surface_path['chainage'], surface_path['z'])) if surface_path and len(surface_path['chainage']) > 0 else z_rd
+                    tot_d = max(0.001, abs(z_rd - z_sf))
+                    # ===== VEDANT CHANGE fix_material_filling_undefined_dtp_and_prevent_camera_sideframe_jump START | 31-10-2026 14:15 =====
+                    # Define vertical drops from road surface to layer top and bottom for embankment slope
+                    d_tp = max(0.0, z_rd - top_z)
+                    d_bt = max(0.0, z_rd - bot_z)
+                    under_thickness.append(0.0)
+                    if has_outer_slope:
+                        d_excav_top_last = min(max_outer_limit, d_road_edge + side_excav_w)
+                        run_emb = max(0.01, max_outer_limit - d_excav_top_last)
+                        drop_emb = max(0.001, tot_d)
+                        tan_emb = max(drop_emb / run_emb, 1e-4)
+
+                        d_emb_top = min(max_outer_limit, d_excav_top_last + d_tp / tan_emb)
+                        d_emb_bot = min(max_outer_limit, d_excav_top_last + d_bt / tan_emb)
+
+                        d_outer_wall_top = d_excav_top_last
+                        d_outer_wall_bot = d_excav_top_last
+
+                        out_w_top = max(0.0, d_emb_top - d_outer_wall_top)
+                        out_w_bot = max(0.0, d_emb_bot - d_outer_wall_bot)
+                        # VEDANT CHANGE no_extra_fill_inside_excavation START | 06-11-2026 12:26 d_emb_top/bot could be <= d_outer_wall causing fill polygon to fold inward into trench – guard prevents extra material showing inside excavation (Image1 red circles)
+                        if out_w_top <= 0.01 and out_w_bot <= 0.01:
+                            # No outward fill width – insert dummy coincident points to keep index alignment, mark as zero
+                            out_widths.append(0.0)
+                            out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_outer_wall_top, c[1] + sign * norm[1] * d_outer_wall_top, top_z)
+                            out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_outer_wall_top, c[1] + sign * norm[1] * d_outer_wall_top, top_z)
+                            out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_outer_wall_bot, c[1] + sign * norm[1] * d_outer_wall_bot, bot_z)
+                            out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_outer_wall_bot, c[1] + sign * norm[1] * d_outer_wall_bot, bot_z)
+                        else:
+                        # VEDANT CHANGE no_extra_fill_inside_excavation END | 06-11-2026 12:26
+                            out_widths.append(max(out_w_top, out_w_bot))
+                            if (out_w_top > 0.02 or out_w_bot > 0.02) and (top_z - bot_z > 0.005):
+                                has_outer_filling = True
+
+                            out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_outer_wall_top, c[1] + sign * norm[1] * d_outer_wall_top, top_z)  # 0: inner top
+                            out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_emb_top,        c[1] + sign * norm[1] * d_emb_top,        top_z)  # 1: outer top (sloped embankment)
+                            out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_outer_wall_bot, c[1] + sign * norm[1] * d_outer_wall_bot, bot_z)  # 2: inner bot
+                            out_pts.InsertNextPoint(c[0] + sign * norm[0] * d_emb_bot,        c[1] + sign * norm[1] * d_emb_bot,        bot_z)  # 3: outer bot (sloped embankment)
+                    # ===== VEDANT CHANGE excavation_top_to_surface_embankment_angle END | 31-10-2026 12:50 =====
+
+                n_out = len(x_dense_side)
+
+                # Connect outer slope cells
+                if has_outer_slope and has_outer_filling and out_pts.GetNumberOfPoints() > 0:
+                    out_run_active = False
+                    for i in range(n_out - 1):
+                        ch_mid = (x_dense_side[i] + x_dense_side[i+1]) / 2.0
+                        # ===== VEDANT CHANGE no_material_on_chute_drain START | 31-10-2026 16:10 =====
+                        # Exclude any quad segment overlapping chute corridor to keep chute drain 100% clean
+                        is_chute = any(not (x_dense_side[i+1] <= s_a or x_dense_side[i] >= s_b) for s_a, s_b, _ in chute_intervals)
+                        # ===== VEDANT CHANGE no_material_on_chute_drain END | 31-10-2026 16:10 =====
+                        has_w = (out_widths[i] > 0.02 or out_widths[i+1] > 0.02)
+
+                        if is_chute or not has_w:
+                            if out_run_active:
+                                q = vtk.vtkQuad()
+                                b = i * 4
+                                for idx, pid in enumerate([b+0, b+1, b+3, b+2]):
+                                    q.GetPointIds().SetId(idx, pid)
+                                out_cells.InsertNextCell(q)
+                                out_run_active = False
+                            continue
+
+                        if not out_run_active:
+                            q = vtk.vtkQuad()
+                            b = i * 4
+                            for idx, pid in enumerate([b+0, b+2, b+3, b+1]):
+                                q.GetPointIds().SetId(idx, pid)
+                            out_cells.InsertNextCell(q)
+                            out_run_active = True
+
+                        b = i * 4
+                        for qid in [[b, b+1, b+5, b+4], [b+2, b+6, b+7, b+3],
+                                    [b, b+4, b+6, b+2], [b+1, b+3, b+7, b+5]]:
+                            q = vtk.vtkQuad()
+                            for idx, pid in enumerate(qid):
+                                q.GetPointIds().SetId(idx, pid)
+                            out_cells.InsertNextCell(q)
+
+                    if out_run_active:
+                        q = vtk.vtkQuad()
+                        last = (n_out - 1) * 4
+                        for idx, pid in enumerate([last, last+1, last+3, last+2]):
+                            q.GetPointIds().SetId(idx, pid)
+                        out_cells.InsertNextCell(q)
+
+                    out_pd = vtk.vtkPolyData()
+                    out_pd.SetPoints(out_pts)
+                    out_pd.SetPolys(out_cells)
+                    mat_append.AddInputData(out_pd)
+
+                # Connect under-trench cells (solid filling below excavation trench bed)
+                if has_under_filling and under_pts.GetNumberOfPoints() > 0:
+                    under_run_active = False
+                    for i in range(n_out - 1):
+                        ch_mid = (x_dense_side[i] + x_dense_side[i+1]) / 2.0
+                        is_chute = any(s_a <= ch_mid <= s_b for s_a, s_b, _ in chute_intervals)
+                        has_thick = (under_thickness[i] > 0.005 or under_thickness[i+1] > 0.005)
+                        if is_chute or not has_thick:
+                            if under_run_active:
+                                uq = vtk.vtkQuad()
+                                b = i * 4
+                                for idx, pid in enumerate([b+0, b+1, b+3, b+2]):
+                                    uq.GetPointIds().SetId(idx, pid)
+                                under_cells.InsertNextCell(uq)
+                                under_run_active = False
+                            continue
+                        if not under_run_active:
+                            uq = vtk.vtkQuad()
+                            b = i * 4
+                            for idx, pid in enumerate([b+0, b+2, b+3, b+1]):
+                                uq.GetPointIds().SetId(idx, pid)
+                            under_cells.InsertNextCell(uq)
+                            under_run_active = True
+                        b = i * 4
+                        for qid in [[b, b+1, b+5, b+4], [b+2, b+6, b+7, b+3],
+                                    [b, b+4, b+6, b+2], [b+1, b+3, b+7, b+5]]:
+                            q = vtk.vtkQuad()
+                            for idx, pid in enumerate(qid):
+                                q.GetPointIds().SetId(idx, pid)
+                            under_cells.InsertNextCell(q)
+                    if under_run_active:
+                        uqlast = vtk.vtkQuad()
+                        last = (n_out - 1) * 4
+                        for idx, pid in enumerate([last, last+1, last+3, last+2]):
+                            uqlast.GetPointIds().SetId(idx, pid)
+                        under_cells.InsertNextCell(uqlast)
+                    under_pd = vtk.vtkPolyData()
+                    under_pd.SetPoints(under_pts)
+                    under_pd.SetPolys(under_cells)
+                    mat_append.AddInputData(under_pd)
+            # ===== VEDANT CHANGE fill_material_under_and_outside_drainage END | 31-10-2026 12:12 =====
+
+            mat_append.Update()
+
+            normals = vtk.vtkPolyDataNormals()
+            normals.SetInputConnection(mat_append.GetOutputPort())
+            normals.ComputePointNormalsOn()
+            normals.SetAutoOrientNormals(True)
+            normals.SetConsistency(True)
+            normals.SplittingOff()
+            normals.Update()
+
+            mapper = vtk.vtkPolyDataMapper()
+            mapper.SetInputConnection(normals.GetOutputPort())
+            actor = vtk.vtkActor()
+            actor.SetMapper(mapper)
+            rgb = self._hex_to_rgb(color)
+            actor.GetProperty().SetColor(*rgb)
+            actor.GetProperty().SetOpacity(alpha)
+            actor.GetProperty().BackfaceCullingOff()
+            actor.GetProperty().SetAmbient(0.35)
+            actor.GetProperty().SetDiffuse(0.85)
+            # ===== VEDANT CHANGE embankment_slope_drainage_fix END | 17-10-2026 =====
+
+            self.renderer.AddActor(actor)
+            # ===== VEDANT CHANGE no_material_filling_inside_drainage END | 16-10-2026 =====
+            self.material_3d_actors.setdefault(material_index, []).append(actor)
+            self.vtk_widget.GetRenderWindow().Render()
+
+            self.message_text.append(" 3D Material Prism now EXACTLY follows baseline footprint (no offset)")
+
+        except Exception as e:
+            self.message_text.append(f"3D Material Error: {str(e)}")
+            import traceback
+            traceback.print_exc()
+
+# ==================================================================================================================================================================
+    # Define function for the load baseline and recreate curves:    
+    def load_baseline_and_recreate_curves(self, json_path, ltype):
+        """
+        Loads a single baseline JSON file (e.g., surface_baseline.json).
+        - Restores polylines into self.line_types
+        - Restores width
+        - Recreates self.curve_labels from points that have angle_deg
+        - Recreates yellow curve labels on 2D graph
+        This ensures that when user opens old worksheet, curved road appears correctly in 3D.
+        """
+        if not os.path.exists(json_path):
+            return False
+
+        try:
+            with open(json_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+        except Exception as e:
+            self.message_text.append(f"Error reading {os.path.basename(json_path)}: {str(e)}")
+            return False
+
+        # === Restore width ===
+        width = data.get("width_meters", 0.0)
+        if width > 0:
+            self.baseline_widths[ltype] = width
+
+        # === Restore polylines (for 2D drawing and 3D mapping) ===
+        polylines_2d = []
+        for poly in data.get("polylines", []):
+            poly_2d = []
+            for pt in poly.get("points", []):
+                chainage = pt.get("chainage_m", 0.0)
+                rel_elev = pt.get("relative_elevation_m", 0.0)
+                poly_2d.append((chainage, rel_elev))
+            if len(poly_2d) >= 2:
+                polylines_2d.append(poly_2d)
+        self.line_types[ltype]['polylines'] = polylines_2d
+
+        # === RECREATE CURVE LABELS FROM POINT-EMBEDDED ANGLES ===
+        #self.clear_curve_labels()  # Clear any previous
+        recreated_count = 0
+        for poly in data.get("polylines", []):
+            for pt in poly.get("points", []):
+                if "angle_deg" in pt:
+                    chainage = pt["chainage_m"]
+                    config = {
+                        'angle': pt["angle_deg"],
+                        'inner_curve': pt.get("inner_curve", False),
+                        'outer_curve': pt.get("outer_curve", False)
+                    }
+                    # Add to curve_labels list
+                    self.curve_labels.append({
+                        'chainage': chainage,
+                        'config': config
+                    })
+                    # Recreate yellow label on 2D graph
+                    self.add_curve_label_at_x(chainage, config)
+                    recreated_count += 1
+
+        if recreated_count > 0:
+            self.message_text.append(f"Recreated {recreated_count} curve label(s) from saved angles in {os.path.basename(json_path)}")
+        else:
+            self.message_text.append(f"Loaded straight baseline: {os.path.basename(json_path)}")
+
+        # ===== RESTORE ELEVATION ANGLE LABELS FOR ROAD SURFACE =====
+        if ltype == 'road_surface' and "elevation_angles" in data:
+            elev_angle_count = 0
+            for elev_entry in data["elevation_angles"]:
+                start_chainage_m = elev_entry.get("start_chainage_m", 0.0)
+                start_chainage_str = elev_entry.get("start_chainage_str", "")
+                angle = elev_entry.get("elevation_angle", 0.0)
+                is_upward = elev_entry.get("upward", True)
+                direction = "upward" if is_upward else "downward"
+                
+                # If start_chainage_str is empty or incomplete, find it from polyline points
+                if not start_chainage_str or '+' not in start_chainage_str or len(start_chainage_str) < 5:
+                    for poly in data.get("polylines", []):
+                        for pt in poly.get("points", []):
+                            if abs(pt.get("chainage_m", 0) - start_chainage_m) < 1.0:
+                                pt_chainage_str = pt.get("chainage_str", "")
+                                if pt_chainage_str and '+' in pt_chainage_str:
+                                    start_chainage_str = pt_chainage_str
+                                    break
+                        if start_chainage_str and '+' in start_chainage_str:
+                            break
+                
+                # Create label on graph at the start chainage position
+                self.add_elevation_angle_label_at_x(start_chainage_m, angle, direction, start_chainage_str)
+                elev_angle_count += 1
+            
+            if elev_angle_count > 0:
+                self.message_text.append(f"Recreated {elev_angle_count} elevation angle label(s) from {os.path.basename(json_path)}")
+
+
+        # Optional: redraw on graph
+        self.redraw_baseline_on_graph(ltype)
+
+        return True
+
+
+
+#                                   ==================== Utility Functions ======================
+
+# =======================================================================================================================================
+# Define function to add sphere marker:
+    """ This function are used to add sphere shape points on point cloud to visualize the plotted points. """
+    def add_sphere_marker(self, point, label=None, radius = 0.07, color="Red"):
+        """Add a sphere marker at the specified position with optional label"""
+        sphere = vtkSphereSource()
+        sphere.SetRadius(radius)
+        sphere.SetCenter(point[0], point[1], point[2])
+
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputConnection(sphere.GetOutputPort())
+
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        actor.GetProperty().SetColor(self.colors.GetColor3d(color))  # Use specified color
+        actor.point_index = len(self.measurement_points) - 1  # Store reference
+
+        self.renderer.AddActor(actor)
+        self.measurement_actors.append(actor)
+
+        # Add label if provided
+        if label:
+            text = vtk.vtkVectorText()
+            text.SetText(label)
+
+            text_mapper = vtk.vtkPolyDataMapper()
+            text_mapper.SetInputConnection(text.GetOutputPort())
+
+            text_actor = vtk.vtkFollower()
+            text_actor.SetMapper(text_mapper)
+            text_actor.SetScale(0.1, 0.1, 0.1)
+            text_actor.AddPosition(point[0] + 0.15, point[1] + 0.15, point[2])
+            text_actor.GetProperty().SetColor(self.colors.GetColor3d("Green"))
+
+            self.renderer.AddActor(text_actor)
+            text_actor.SetCamera(self.renderer.GetActiveCamera())
+            self.measurement_actors.append(text_actor)
+
+        self.vtk_widget.GetRenderWindow().Render()
+        return actor  
+    
+# =======================================================================================================================================
+# Define function for connect two points:
+    def add_line_between_points(self, p1, p2, color, label=None, show_label=True):
+        line = vtkLineSource()
+        line.SetPoint1(p1[0], p1[1], p1[2])
+        line.SetPoint2(p2[0], p2[1], p2[2])
+        
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputConnection(line.GetOutputPort())
+        
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        actor.GetProperty().SetColor(self.colors.GetColor3d(color))
+        actor.GetProperty().SetLineWidth(2)
+        
+        self.renderer.AddActor(actor)
+        self.measurement_actors.append(actor)
+        
+        if show_label:
+            # Calculate distance for label if not provided
+            if label is None:
+                distance_meters = sqrt(sum((p1 - p2) ** 2))
+                units_suffix, conversion_factor = self.get_current_units()
+                distance = distance_meters * conversion_factor
+                label = f"{distance:.2f} "
+            
+            # Calculate midpoint for label position
+            midpoint = [(p1[0] + p2[0])/2, 
+                        (p1[1] + p2[1])/2, 
+                        (p1[2] + p2[2])/2]
+            
+            # Calculate direction vector
+            direction = np.array([p2[0]-p1[0], p2[1]-p1[1], p2[2]-p1[2]])
+            direction_norm = np.linalg.norm(direction)
+            
+            # Only add perpendicular offset if direction is not zero
+            if direction_norm > 1e-10:  # Small threshold to avoid division by zero
+                direction = direction / direction_norm
+                perpendicular = np.cross(direction, [0, 0, 1])  # Cross with Z-axis for perpendicular vector
+                perpendicular_norm = np.linalg.norm(perpendicular)
+                
+                if perpendicular_norm > 1e-10:  # Check if perpendicular vector is valid
+                    perpendicular = perpendicular / perpendicular_norm
+                    label_pos = midpoint + perpendicular * 0.5  # Small offset
+                else:
+                    # Fallback if line is vertical
+                    label_pos = midpoint + np.array([0, 1, 0]) * 0.5
+            else:
+                # Points are identical or very close
+                label_pos = midpoint
+            
+            text = vtk.vtkVectorText()
+            text.SetText(label)
+            
+            text_mapper = vtk.vtkPolyDataMapper() 
+            text_mapper.SetInputConnection(text.GetOutputPort())
+            
+            text_actor = vtk.vtkFollower()
+            text_actor.SetMapper(text_mapper)
+            text_actor.SetScale(0.5, 0.5, 0.5)  # Increased size to 0.5
+            text_actor.AddPosition(label_pos[0], label_pos[1], label_pos[2])
+            text_actor.GetProperty().SetColor(self.colors.GetColor3d("Blue"))  # Blue color
+            
+            self.renderer.AddActor(text_actor)
+            text_actor.SetCamera(self.renderer.GetActiveCamera())
+            self.measurement_actors.append(text_actor)
+            
+            self.vtk_widget.GetRenderWindow().Render()
+            return actor
+        
+# =======================================================================================================================================
+# Define function add angle label on point cloud data point:
+    def add_angle_label(self, a, b, c, label, offset=0.8):
+        """Add a label showing the angle between points a-b-c at position b"""
+        # Calculate position slightly away from point b
+        direction = (a - b) + (c - b)
+        direction = direction / np.linalg.norm(direction)
+        position = b + direction * offset
+        
+        text = vtk.vtkVectorText()
+        text.SetText(label)
+        
+        text_mapper = vtk.vtkPolyDataMapper()
+        text_mapper.SetInputConnection(text.GetOutputPort())
+        
+        text_actor = vtk.vtkFollower()
+        text_actor.SetMapper(text_mapper)
+        text_actor.SetScale(0.1, 0.1, 0.1)
+        text_actor.AddPosition(position[0], position[1], position[2])
+        text_actor.GetProperty().SetColor(self.colors.GetColor3d("White"))
+        
+        self.renderer.AddActor(text_actor)
+        text_actor.SetCamera(self.renderer.GetActiveCamera())
+        self.measurement_actors.append(text_actor)
+        
+        self.vtk_widget.GetRenderWindow().Render()
+        
+# =======================================================================================================================================
+# Define a fucntion for the add text label on point cloud data
+    def add_text_label(self, position, text, color="Blue", scale=0.5, z_offset=0.0):
+        """Add a text label at specified position"""
+        try:
+            pos = [position[0], position[1], position[2] + z_offset]
+            # If text contains non-ASCII (like °), use BillboardTextActor3D
+            if any(ord(c) > 127 for c in text):
+                text_actor = vtk.vtkBillboardTextActor3D()
+                text_actor.SetInput(text)
+                text_actor.SetPosition(pos)
+                text_actor.GetTextProperty().SetColor(self.colors.GetColor3d(color))
+                text_actor.GetTextProperty().SetFontSize(int(scale * 80))
+                # text_actor.GetTextProperty().BoldOn()
+
+                self.renderer.AddActor(text_actor)
+                self.measurement_actors.append(text_actor)
+
+            else:
+                # Default ASCII rendering using VectorText
+                text_source = vtk.vtkVectorText()
+                text_source.SetText(text)
+
+                text_mapper = vtk.vtkPolyDataMapper()
+                text_mapper.SetInputConnection(text_source.GetOutputPort())
+
+                text_actor = vtk.vtkFollower()
+                text_actor.SetMapper(text_mapper)
+                text_actor.SetScale(scale, scale, scale)
+                text_actor.AddPosition(position[0], position[1], position[2])
+                text_actor.GetProperty().SetColor(self.colors.GetColor3d(color))
+                text_actor.SetCamera(self.renderer.GetActiveCamera())
+
+                self.renderer.AddActor(text_actor)
+                self.measurement_actors.append(text_actor)
+
+            # Render update
+            self.vtk_widget.GetRenderWindow().Render()
+
+        except Exception as e:
+            print(f"Error adding text label: {e}")
+     
+# =======================================================================================================================================
+    def changeEvent(self, event):
+        super(PointCloudViewer, self).changeEvent(event)
+        if event.type() == QEvent.WindowStateChange:
+            state = self.windowState()
+            if state == Qt.WindowMaximized:
+                if self.point_cloud and self.renderer:
+                    self.renderer.ResetCamera()
+                    if self.vtk_widget:
+                        self.vtk_widget.GetRenderWindow().Render()
+            elif state == Qt.WindowMinimized:
+                pass # No specific action needed for minimize
+
+# =======================================================================================================================================
+    # def resizeEvent(self, event):
+    #     super(PointCloudViewer, self).resizeEvent(event)
+    #     if self.vtk_widget:
+    #         self.vtk_widget.GetRenderWindow().Render()
+
+
+    def resizeEvent(self, event):
+        """Handle window resize to adjust menu panel position"""
+        super(PointCloudViewer, self).resizeEvent(event)
+        
+        # If menu is visible, reposition it correctly below the top toolbar
+        if hasattr(self, 'menu_panel') and self.menu_panel.isVisible():
+            content_rect = self.content_widget.geometry()
+            panel_width  = self.menu_panel.width()
+            top_y        = self._menu_panel_top_y()
+            panel_height = content_rect.height() - top_y
+
+            # Position menu at right edge of content widget, below toolbar
+            self.menu_panel.setGeometry(
+                content_rect.right() - panel_width,
+                top_y,
+                panel_width,
+                panel_height
+            )
+            
+        if hasattr(self, 'play_simulation_btn') and self.play_simulation_btn.isVisible():
+            self._update_floating_button_position()
+            
+        if self.vtk_widget:
+            self.vtk_widget.GetRenderWindow().Render()
+
+    def _update_floating_button_position(self):
+        if hasattr(self, 'play_simulation_btn') and hasattr(self, 'content_widget'):
+            btn_w = self.play_simulation_btn.width()
+            btn_h = self.play_simulation_btn.height()
+            
+            # Position it at the bottom right corner of the window
+            cw = self.centralWidget()
+            if cw:
+                cw_rect = cw.geometry()
+                x_pos = cw_rect.width() - btn_w - 30 # 30px offset from the right
+                y_pos = cw_rect.height() - btn_h - 30 # 30px offset from the bottom
+                self.play_simulation_btn.move(x_pos, y_pos)
+                self.play_simulation_btn.raise_() # Bring to front
+
+#                                   =============================================================
+#                                                  *****Measurement Starts*****
+#                                   =============================================================
+
+
+# =======================================================================================================================================
+# LOAD POINT CLOUD
+    def load_point_cloud(self):
+        file_dialog = QFileDialog()
+        file_path, _ = file_dialog.getOpenFileName(
+            self, "Open Point Cloud File", "",
+            "Point Cloud Files (*.ply *.pcd *.xyz);;All Files (*)")
+        if not file_path:
+            return
+        try:
+            # --- Store the loaded file path and name for later use ---
+            self.loaded_file_path = file_path
+            self.loaded_file_name = os.path.splitext(os.path.basename(file_path))[0]
+            # Show progress bar with file name
+            self.show_progress_bar(file_path)
+            self.update_progress(10, "Starting file loading...")
+            # Read the file directly without intermediate processing steps
+            if file_path.endswith('.ply') or file_path.endswith('.pcd'):
+                self.update_progress(30, "Loading point cloud data...")
+                self.point_cloud = o3d.io.read_point_cloud(file_path)
+  
+            elif file_path.endswith('.xyz'):
+                self.update_progress(30, "Loading XYZ data...")
+                # For XYZ files, use numpy's faster loading 17-99 by dedant
+                data = np.loadtxt(file_path, usecols=(0, 1, 2)) # Only load XYZ columns
+                self.point_cloud = o3d.geometry.PointCloud()
+                self.point_cloud.points = o3d.utility.Vector3dVector(data[:, :3])
+            if not self.point_cloud.has_points():
+                raise ValueError("No points found in the file.")
+            self.original_point_cloud = o3d.geometry.PointCloud(self.point_cloud)
+            # Skip color processing if not needed for faster loading
+            if self.point_cloud.has_colors():
+                self.update_progress(70, "Processing colors...")
+            else:
+                self.update_progress(70, "Preparing visualization...")
+            # Directly convert to VTK format without intermediate steps
+            self.update_progress(90, "Creating visualization...")
+            self.display_point_cloud()
+            # self.start_button.setEnabled(True)
+            # Final update before hiding
+            self.update_progress(100, "Loading complete!")
+            QTimer.singleShot(100, self.hide_progress_bar)
+        except Exception as e:
+            self.hide_progress_bar()
+
+# =======================================================================================================================================
+    def load_point_cloud_from_path(self, file_path: str):
+        """
+        Load a point cloud from a given file path without showing QFileDialog.
+        Used for auto-loading point clouds linked to a project after creating a new worksheet.
+        Reuses the same logic as load_point_cloud() for consistency.
+        """
+        if not file_path or not os.path.exists(file_path):
+            self.message_text.append(f"Point cloud file not found or invalid: {file_path}")
+            return False
+
+        try:
+            # Store the loaded file path and name
+            self.loaded_file_path = file_path
+            self.loaded_file_name = os.path.splitext(os.path.basename(file_path))[0]
+
+            # Show progress bar with file info
+            self.show_progress_bar(file_path)
+            self.update_progress(10, "Starting file loading...")
+
+            # Read the file
+            if file_path.lower().endswith(('.ply', '.pcd')):
+                self.update_progress(30, "Loading point cloud data...")
+                self.point_cloud = o3d.io.read_point_cloud(file_path)
+
+            elif file_path.lower().endswith('.xyz'):
+                self.update_progress(30, "Loading XYZ data...")
+                data = np.loadtxt(file_path, usecols=(0, 1, 2))
+                self.point_cloud = o3d.geometry.PointCloud()
+                self.point_cloud.points = o3d.utility.Vector3dVector(data[:, :3])
+
+            else:
+                raise ValueError(f"Unsupported file format: {os.path.splitext(file_path)[1]}")
+
+            if not self.point_cloud.has_points():
+                raise ValueError("No points found in the file.")#16-09
+            self.original_point_cloud = o3d.geometry.PointCloud(self.point_cloud)
+
+            if self.point_cloud.has_colors():
+                self.update_progress(70, "Processing colors...")
+            else:
+                self.update_progress(70, "Preparing visualization...")
+
+            self.update_progress(90, "Creating visualization...")
+            self.display_point_cloud()
+
+            # After displaying the point cloud, try to auto-focus on design surface baseline
+            try:
+                from json_manager import DesignConstructionManager
+
+                def _find_design_master_folders_for_current_ws():
+                    folders = []
+                    try:
+                        if hasattr(self, 'current_worksheet_name') and self.current_worksheet_name:
+                            ws_root = os.path.join(self.WORKSHEETS_BASE_DIR, self.current_worksheet_name)
+                            designs_root = os.path.join(ws_root, 'designs')
+                            if os.path.exists(designs_root):
+                                for name in os.listdir(designs_root):
+                                    folder = os.path.join(designs_root, name)
+                                    if os.path.isdir(folder) and os.path.exists(os.path.join(folder, DesignConstructionManager.MASTER_FILENAME)):
+                                        folders.append(folder)
+                                # if found at least one, return
+                                if folders:
+                                    return folders
+                    except Exception:
+                        pass
+                    # fallback: scan all worksheets under WORKSHEETS_BASE_DIR
+                    try:
+                        for ws in os.listdir(self.WORKSHEETS_BASE_DIR):
+                            designs_root = os.path.join(self.WORKSHEETS_BASE_DIR, ws, 'designs')
+                            if os.path.exists(designs_root):
+                                for name in os.listdir(designs_root):
+                                    folder = os.path.join(designs_root, name)
+                                    if os.path.isdir(folder) and os.path.exists(os.path.join(folder, DesignConstructionManager.MASTER_FILENAME)):
+                                        folders.append(folder)
+                    except Exception:
+                        pass
+                    return folders
+
+                def _extract_surface_world_endpoints(master_data):
+                    try:
+                        design = master_data.get('design', {})
+                        surface = design.get('surface_baseline') if isinstance(design, dict) else None
+                        if not surface:
+                            return None
+                        # prefer zero_line_config endpoints if present
+                        zl = design.get('zero_line_config')
+                        if zl and zl.get('point1') and zl.get('point2'):
+                            p1 = zl['point1'].get('coordinates')
+                            p2 = zl['point2'].get('coordinates')
+                            if p1 and p2:
+                                return (np.array(p1, dtype=float), np.array(p2, dtype=float))
+
+                        # else, try to use first polyline's first and last world_coordinates
+                        for poly in surface.get('polylines', []):
+                            pts = poly.get('points', [])
+                            if not pts:
+                                continue
+                            first = pts[0].get('world_coordinates') if isinstance(pts[0], dict) else None
+                            last = pts[-1].get('world_coordinates') if isinstance(pts[-1], dict) else None
+                            if first and last:
+                                return (np.array(first, dtype=float), np.array(last, dtype=float))
+                        return None
+                    except Exception:
+                        return None
+
+                folders = _find_design_master_folders_for_current_ws()
+                focused = False
+                for folder in folders:
+                    master = DesignConstructionManager.load_master(folder)
+                    endpoints = _extract_surface_world_endpoints(master)
+                    if endpoints:
+                        p_start, p_end = endpoints
+                        # compute bbox from these endpoints and small width padding using width_meters if available
+                        try:
+                            surface = master.get('design', {}).get('surface_baseline', {})
+                            width = float(surface.get('width_meters', 0.0) or 0.0)
+                        except Exception:
+                            width = 0.0
+
+                        # smaller padding keeps the design segment larger in view
+                        padding = max(5.0, width * 0.8)
+                        min_pt = np.minimum(p_start, p_end) - padding
+                        max_pt = np.maximum(p_start, p_end) + padding
+
+                        # also expand bbox by a small fraction of overall cloud bounds to ensure visibility
+                        try:
+                            pts = np.asarray(self.point_cloud.points)
+                            if pts.size:
+                                cloud_min = pts.min(axis=0)
+                                cloud_max = pts.max(axis=0)
+                                diag = np.linalg.norm(cloud_max - cloud_min)
+                                expand = max(0.01 * diag, 2.0)
+                                min_pt = min_pt - expand
+                                max_pt = max_pt + expand
+                        except Exception:
+                            pass
+
+                        # Focus camera to this bbox
+                        try:
+                            self._focus_camera_to_bbox(min_pt, max_pt)
+                            focused = True
+                            break
+                        except Exception as e:
+                            print(f"Failed to focus camera to bbox: {e}")
+                if not focused:
+                    # nothing found, keep default view
+                    pass
+            except Exception as e:
+                print(f"Design focus skipped: {e}")
+            self.update_progress(100, "Loading complete!")
+            QTimer.singleShot(500, self.hide_progress_bar)
+
+            self.message_text.append(f"Successfully loaded point cloud: {os.path.basename(file_path)}")
+            return True
+
+        except Exception as e:
+            self.hide_progress_bar()
+            self.message_text.append(f"Failed to load point cloud '{os.path.basename(file_path)}': {str(e)}")
+            QMessageBox.warning(self, "Load Failed", f"Could not load point cloud:\n{file_path}\n\nError: {str(e)}")
+            return False
+
+# =======================================================================================================================================
+    def display_point_cloud(self, reset_camera=True):
+        if not self.point_cloud:
+            return
+
+        # Store previous actor properties if they exist
+        old_point_size = 2
+        if self.point_cloud_actor:
+            old_point_size = self.point_cloud_actor.GetProperty().GetPointSize()
+            self.renderer.RemoveActor(self.point_cloud_actor)
+        self.update_progress(92, "Converting to VTK format...")
+        # Convert Open3D point cloud to VTK format
+        points = np.asarray(self.point_cloud.points)
+        # Create VTK points
+        vtk_points = vtk.vtkPoints()
+        
+        # Aniket change the code 16-06-2026
+        total_points = len(points)
+        update_interval = max(1000, total_points // 100)
+        for i, point in enumerate(points):
+            vtk_points.InsertNextPoint(point[0], point[1], point[2])
+            # Update progress dynamically to avoid UI bottleneck
+            if i % update_interval == 0:
+                progress = 92 + int(6 * (i / total_points))
+                self.update_progress(min(progress, 98), f"Processing points: {i}/{total_points}")
+        # Create VTK polydata
+        polydata = vtk.vtkPolyData()
+        polydata.SetPoints(vtk_points)
+        # Create vertex cells
+        vertices = vtk.vtkCellArray()
+        for i in range(points.shape[0]):
+            vertices.InsertNextCell(1)
+            vertices.InsertCellPoint(i)
+        polydata.SetVerts(vertices)
+        # Add color information if available
+        if self.point_cloud.has_colors():
+            self.update_progress(95, "Processing colors...")
+            colors = np.asarray(self.point_cloud.colors) * 255 # Convert from 0-1 to 0-255
+            vtk_colors = vtk.vtkUnsignedCharArray()
+            vtk_colors.SetNumberOfComponents(3)
+            vtk_colors.SetName("Colors")
+            for color in colors:
+                vtk_colors.InsertNextTuple3(color[0], color[1], color[2])
+            polydata.GetPointData().SetScalars(vtk_colors)
+        # Create mapper and actor
+        self.update_progress(97, "Creating visualization...")
+        mapper = vtk.vtkPolyDataMapper()
+        mapper.SetInputData(polydata)
+        self.point_cloud_actor = vtk.vtkActor()
+        self.point_cloud_actor.SetMapper(mapper)
+        self.point_cloud_actor.GetProperty().SetPointSize(old_point_size)
+        # Disable lighting to show "original" colors without shading interference
+        self.point_cloud_actor.GetProperty().LightingOff()
+        
+        # Only set color if no vertex colors are present
+        if not self.point_cloud.has_colors():
+            # Keep as Light Gray if no colors exist, but allow existing colors to show
+            self.point_cloud_actor.GetProperty().SetColor(0.7, 0.7, 0.7)
+            
+        self.renderer.AddActor(self.point_cloud_actor)
+        if reset_camera:
+            self.renderer.ResetCamera()
+        self.update_progress(99, "Finalizing...")
+        self.vtk_widget.GetRenderWindow().Render()
+        self.update_progress(100, "Ready!")
+
+# =======================================================================================================================================
+# Define the function for the update the mesurement metrics as per the selected metrics::
+    def update_measurement_metrics(self):
+        """Update all measurements when the units change"""
+        if not hasattr(self, 'measurement_points') or not self.measurement_points:
+            return
+        
+        # Get the current units suffix
+        units_suffix = self.get_units_suffix()
+        
+        # Update all measurement labels
+        for actor in self.measurement_actors:
+            if isinstance(actor, vtk.vtkFollower):
+                try:
+                    text_source = actor.GetMapper().GetInputConnection(0, 0).GetProducer()
+                    if isinstance(text_source, vtk.vtkVectorText):
+                        text = text_source.GetText()
+                        if text and any(x in text for x in ['m', 'ft', 'cm', 'mm']):
+                            # This is a measurement label - update it
+                            if '=' in text:  # Angle label
+                                continue  # Don't modify angle labels
+                            
+                            # Extract the numeric value
+                            try:
+                                value_str = text.split('=')[-1].strip().rstrip('m').rstrip('cm').rstrip('mm')
+                                value_meters = float(value_str)
+                                converted_value = self.convert_to_current_units(value_meters)
+                                new_text = f"{converted_value:.2f}{units_suffix}"
+                                text_source.SetText(new_text)
+                            except:
+                                continue
+                except:
+                    continue
+        
+        self.vtk_widget.GetRenderWindow().Render()
+
+# =======================================================================================================================================
+    def get_current_units(self):
+        """Get the current units and conversion factor from meters"""
+        current_units = self.metrics_combo.currentText()
+        
+        if current_units == "Meter":
+            return "m", 1.0
+        elif current_units == "Centimeter":
+            return "cm", 100.0
+        elif current_units == "Millimeter":
+            return "mm", 1000.0
+        return "m", 1.0
+    
+# =======================================================================================================================================
+# Convert the metrics from meter to cm and mm::
+    def convert_to_current_units(self, value_in_meters):
+        """Convert a value in meters to the currently selected units"""
+        current_units = self.metrics_combo.currentText()
+        
+        if current_units == "Meter":
+            return value_in_meters
+        elif current_units == "Centimeter":
+            return value_in_meters * 100
+        elif current_units == "Millimeter":
+            return value_in_meters * 1000
+        return value_in_meters
+
+# =======================================================================================================================================
+# Define the function for the get curent metrics of measurement
+    def get_units_suffix(self):
+        """Get the suffix for the current units"""
+        current_units = self.metrics_combo.currentText()
+        
+        if current_units == "Meter":
+            return "m"
+        elif current_units == "Centimeter":
+            return "cm"
+        elif current_units == "Millimeter":
+            return "mm"
+        return "" 
+         
+# =======================================================================================================================================
+    def get_line_angle(self):
+        """Get angle for straight line from user input"""
+        angle, ok = QInputDialog.getDouble(
+            self, 
+            "Line Angle", 
+            "Enter angle for straight line (degrees):", 
+            value=0.0, min=0.0, max=359.9, decimals=1
+        )
+        
+        if ok:
+            return angle
+        return None
+
+# =======================================================================================================================================
+# Define function for update measurement:
+    def update_measurement_widget(self):
+        if not self.measurement_widget:
+            return
+        
+        # Clear all lines in the widget
+        self.measurement_widget.lines = []
+        
+        # Redraw lines based on remaining points
+        if self.current_measurement == 'polygon' and len(self.measurement_points) >= 2:
+            points = self.measurement_widget.points[:len(self.measurement_points)]
+            for i in range(len(points)-1):
+                self.measurement_widget.add_line((points[i], points[i+1]))
+            self.measurement_widget.update()
+
+#========================================================================================================================================
+# Define the funtion for the Get Measurement Data:   
+    def get_current_measurement_data(self):
+        """Get the current measurement data from the output list"""
+        output_text = []
+        for i in range(self.output_list.count()):
+            output_text.append(self.output_list.item(i).text())
+        
+        return {
+            "list_name": f"Measurement-{self.current_measurement_index + 1}",
+            "measurement_type": self.current_measurement if hasattr(self, 'current_measurement') else "Unknown",
+            "output_text": output_text,
+            "timestamp": datetime.now().isoformat()
+        }
+
+# =======================================================================================================================================
+    def rotate_up(self, degrees=15):
+        """Rotate the view upward"""
+        camera = self.renderer.GetActiveCamera()
+        camera.Elevation(-degrees)  # Negative for upward rotation
+        camera.OrthogonalizeViewUp()
+        self.vtk_widget.GetRenderWindow().Render()
+
+    def rotate_down(self, degrees=15):
+        """Rotate the view downward"""
+        camera = self.renderer.GetActiveCamera()
+        camera.Elevation(degrees)  # Positive for downward rotation
+        camera.OrthogonalizeViewUp()
+        self.vtk_widget.GetRenderWindow().Render()
+
+    def rotate_left(self, degrees=15):
+        """Rotate the view to the left"""
+        camera = self.renderer.GetActiveCamera()
+        camera.Azimuth(-degrees)  # Negative for left rotation
+        camera.OrthogonalizeViewUp()
+        self.vtk_widget.GetRenderWindow().Render()
+
+    def rotate_right(self, degrees=15):
+        """Rotate the view to the right"""
+        camera = self.renderer.GetActiveCamera()
+        camera.Azimuth(degrees)  # Positive for right rotation
+        camera.OrthogonalizeViewUp()
+        self.vtk_widget.GetRenderWindow().Render()
+            
+# =======================================================================================================================================
+# Define function for Key press handler for Space bar freeze/unfreeze
+    def on_key_press(self, obj, event=None):
+        """
+        Handle key press events - works with both VTK and matplotlib
+        For matplotlib events, obj will be the event, event will be None
+        For VTK events, obj will be the interactor, event will be the event
+        """
+        key = obj.GetKeySym()
+        if getattr(self, '_robot_mode_active', False):
+            if key == 'Left':
+                self._turn_deck_robot_relative(30.0)
+                return
+            elif key == 'Right':
+                self._turn_deck_robot_relative(-30.0)
+                return
+            elif key == 'Up':
+                self._set_deck_robot_facing_mode('front')
+                return
+            elif key == 'Down':
+                self._set_deck_robot_facing_mode('back')
+                return
+
+        # Rotation controls (when not in robot mode)
+        if key == 'Up':
+            self.rotate_up(15)
+            return
+        elif key == 'Down':
+            self.rotate_down(15)
+            return
+        elif key == 'Right':
+            self.rotate_left(15)
+            return
+        elif key == 'Left':
+            self.rotate_right(15)
+            return
+        # Existing key handling
+        if key == 'space': # Space bar for freeze/unfreeze
+            self.freeze_view = not self.freeze_view
+            interactor = self.vtk_widget.GetRenderWindow().GetInteractor()
+            if self.freeze_view:
+                interactor.SetInteractorStyle(None) # Disable interaction
+                # self.output_list.addItem("View frozen - press Space to unfreeze")
+            else:
+                # Re-enable default interaction
+                style = vtkInteractorStyleTrackballCamera()
+                interactor.SetInteractorStyle(style)
+                # self.output_list.addItem("View unfrozen")
+            self.vtk_widget.GetRenderWindow().Render()
+
+        if key == 'escape' and self.active_line_type and self.current_points:
+            self.finish_current_polyline()
+            self.message_text.append(f"{self.active_line_type.replace('_', ' ').title()} completed with Escape key")
+
+# =======================================================================================================================================
+# Define function for start measurement:
+    def start_measurement(self):
+        self.measurement_active = True
+        self.measurement_group.setEnabled(True)
+        self.action_group.setEnabled(True)  # This line activates the Action section
+        
+        # Enable all checkboxes in Action section
+        self.measurement_check.setEnabled(True)
+        self.filling_check.setEnabled(True)
+        self.cutting_check.setEnabled(True)
+        self.extraction_check.setEnabled(True)
+        self.railway_measurement_check.setEnabled(True)
+        
+        self.start_button.setEnabled(False)
+        
+        # Set the title background color to green
+        self.measurement_group.setStyleSheet("""
+            QGroupBox {                    
+                border: 1px solid gray;
+                border-radius: 5px;
+                margin: 0.2em;
+                margin-top: 0.5em;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 3px;
+                background-color: #4CAF50;  /* Green color background of "start measurement" section after successfully point cloud file loaded */
+                color: white;  /* White text for better contrast */
+            }
+        """)
+        
+        # Also set the Action section title to green to show it's active
+        self.action_group.setStyleSheet("""
+            QGroupBox {
+                border: 1px solid gray;
+                border-radius: 5px;
+                margin-top: 0.5em;
+                padding-left: 7px;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 3px;
+                background-color: #4CAF50;
+                color: white;
+            }
+        """)
+        
+        # Reset any previous measurements
+        self.reset_action()
+
+    # ===== VEDANT CHANGE drainage_object_mouse_click_highlight_border START | 14-10-2026 =====
+    def select_drainage_component(self, picked_actor):
+        """Highlight and display details for a selected drainage component actor in 3D viewer with proper border highlight."""
+        try:
+            # # // VEDANT CHANGE prevent_point_cloud_removal_on_click START | 06-11-2026 10:30 Ignore clicks on point cloud terrain to prevent modification or removal
+            if picked_actor and (picked_actor == getattr(self, 'point_cloud_actor', None) or (hasattr(self, 'point_cloud_actors') and picked_actor in self.point_cloud_actors)):
+                return
+            # # // VEDANT CHANGE prevent_point_cloud_removal_on_click END | 06-11-2026 10:30
+            # ===== VEDANT CHANGE drainage_mouth_restriction_and_remove_object START | 03-11-2026 16:28 =====
+            # Open Assets Library to add new object if user clicks an interactive red dot replacement slot
+            # ===== VEDANT CHANGE asset_quick_config_dialog_and_series_shift START | 04-11-2026 10:48 =====
+            # Open Assets Library targeting specific red dot slot context
+            if picked_actor and getattr(picked_actor, '_is_asset_library_slot', False):
+                if hasattr(self, 'statusBar') and self.statusBar():
+                    self.statusBar().showMessage("🔴 Red dot selected: Opening Assets Library to add new object...", 4000)
+                if hasattr(self, 'open_assets_library'):
+                    self.open_assets_library(target_slot=picked_actor)
+                return
+            # ===== VEDANT CHANGE asset_quick_config_dialog_and_series_shift END | 04-11-2026 10:48 =====
+            # ===== VEDANT CHANGE drainage_mouth_restriction_and_remove_object END | 03-11-2026 16:28 =====
+            # ===== VEDANT CHANGE select_all_line_connected_only_and_deselect_on_click START | 30-10-2026 12:15 =====
+            # Restore all multi-selected line actors before new selection or on deselection
+            if hasattr(self, '_multi_selected_drainage_actors') and self._multi_selected_drainage_actors:
+                for act in self._multi_selected_drainage_actors:
+                    if act and hasattr(act, 'GetProperty'):
+                        try:
+                            p_info = (getattr(self, '_multi_selected_drainage_props', {}) or {}).get(act)
+                            if p_info:
+                                p = act.GetProperty()
+                                p.SetColor(*p_info['color'])
+                                p.SetAmbient(p_info['ambient'])
+                                p.SetDiffuse(p_info['diffuse'])
+                        except Exception:
+                            pass
+                self._multi_selected_drainage_actors = []
+                self._multi_selected_drainage_props = {}
+            # ===== VEDANT CHANGE select_all_line_connected_only_and_deselect_on_click END | 30-10-2026 12:15 =====
+
+            # 1. Restore previously selected actor's properties if any
+            if hasattr(self, '_selected_drainage_actor') and self._selected_drainage_actor is not None:
+                prev_act = self._selected_drainage_actor
+                prev_props = getattr(self, '_prev_drainage_actor_props', {})
+                if prev_act and hasattr(prev_act, 'GetProperty'):
+                    try:
+                        prop = prev_act.GetProperty()
+                        prop.SetEdgeVisibility(prev_props.get('edge_vis', 0))
+                        prop.SetEdgeColor(*prev_props.get('edge_color', (0.0, 0.0, 0.0)))
+                        prop.SetLineWidth(prev_props.get('line_width', 1.0))
+                        if 'ambient' in prev_props:
+                            prop.SetAmbient(prev_props['ambient'])
+                        if 'diffuse' in prev_props:
+                            prop.SetDiffuse(prev_props['diffuse'])
+                    except Exception:
+                        pass
+
+            # ===== VEDANT CHANGE pipebar_selection_and_visibility START | 16-10-2026 =====
+            # Stop any ongoing continuous rebar flow animation timer and reset rebar/pipebar visibility and concrete
+            if hasattr(self, '_rebar_flow_timer') and self._rebar_flow_timer:
+                try:
+                    self._rebar_flow_timer.stop()
+                except Exception:
+                    pass
+            if hasattr(self, '_rebar_reveal_timer') and self._rebar_reveal_timer:
+                try:
+                    self._rebar_reveal_timer.stop()
+                except Exception:
+                    pass
+            if hasattr(self, '_selected_single_rebar') and self._selected_single_rebar:
+                try:
+                    if hasattr(self._selected_single_rebar, 'GetProperty'):
+                        f_col = getattr(self._selected_single_rebar, '_rebar_functional_color', (0.85, 0.52, 0.18))
+                        sb_p = self._selected_single_rebar.GetProperty()
+                        sb_p.SetColor(*f_col)
+                        sb_p.SetAmbient(0.50)
+                        sb_p.SetDiffuse(0.80)
+                        sb_p.SetSpecular(0.90)
+                        sb_p.SetSpecularPower(40.0)
+                except Exception:
+                    pass
+                self._selected_single_rebar = None
+
+            if hasattr(self, '_flowing_rebar_actors') and self._flowing_rebar_actors:
+                for rb_act in self._flowing_rebar_actors:
+                    try:
+                        rb_act.SetVisibility(False)
+                        if hasattr(rb_act, 'GetProperty'):
+                            rb_p = rb_act.GetProperty()
+                            f_col = getattr(rb_act, '_rebar_functional_color', (0.85, 0.52, 0.18))
+                            rb_p.SetColor(*f_col)
+                            rb_p.SetAmbient(0.50)
+                            rb_p.SetDiffuse(0.80)
+                            rb_p.SetSpecular(0.90)
+                            rb_p.SetSpecularPower(40.0)
+                    except Exception:
+                        pass
+                self._flowing_rebar_actors = []
+            if hasattr(self, '_glowing_rebar_actors') and self._glowing_rebar_actors:
+                for rb_act in self._glowing_rebar_actors:
+                    try:
+                        rb_act.SetVisibility(False)
+                        if hasattr(rb_act, 'GetProperty'):
+                            rb_p = rb_act.GetProperty()
+                            f_col = getattr(rb_act, '_rebar_functional_color', (0.85, 0.52, 0.18))
+                            rb_p.SetColor(*f_col)
+                            rb_p.SetAmbient(0.50)
+                            rb_p.SetDiffuse(0.80)
+                            rb_p.SetSpecular(0.90)
+                            rb_p.SetSpecularPower(40.0)
+                    except Exception:
+                        pass
+                self._glowing_rebar_actors = []
+            if hasattr(self, '_glowing_concrete_actor') and self._glowing_concrete_actor is not None:
+                try:
+                    if hasattr(self._glowing_concrete_actor, 'GetProperty'):
+                        orig_op = getattr(self._glowing_concrete_actor, '_original_opacity', 1.0)
+                        self._glowing_concrete_actor.GetProperty().SetOpacity(orig_op)
+                        self._glowing_concrete_actor.GetProperty().SetEdgeVisibility(0)
+                except Exception:
+                    pass
+                self._glowing_concrete_actor = None
+            # ===== VEDANT CHANGE pipebar_selection_and_visibility END | 16-10-2026 =====
+
+            # 2. Remove previous selection bounding box outline & edge actors if any
+            if hasattr(self, '_drainage_selection_outline_actor') and self._drainage_selection_outline_actor is not None:
+                try:
+                    self.renderer.RemoveActor(self._drainage_selection_outline_actor)
+                except Exception:
+                    pass
+                self._drainage_selection_outline_actor = None
+
+            if hasattr(self, '_drainage_selection_edges_actor') and self._drainage_selection_edges_actor is not None:
+                try:
+                    self.renderer.RemoveActor(self._drainage_selection_edges_actor)
+                except Exception:
+                    pass
+                self._drainage_selection_edges_actor = None
+
+            if not picked_actor or not hasattr(picked_actor, 'GetProperty'):
+                self._selected_drainage_actor = None
+                if hasattr(self, '_drainage_hud_card') and self._drainage_hud_card is not None:
+                    try:
+                        self._drainage_hud_card.hide()
+                    except Exception:
+                        pass
+                if hasattr(self, 'vtk_widget') and self.vtk_widget:
+                    self.vtk_widget.GetRenderWindow().Render()
+                return
+
+            # 3. Save current actor properties before highlighting
+            prop = picked_actor.GetProperty()
+            self._prev_drainage_actor_props = {
+                'edge_vis': prop.GetEdgeVisibility(),
+                'edge_color': prop.GetEdgeColor(),
+                'line_width': prop.GetLineWidth(),
+                'ambient': prop.GetAmbient(),
+                'diffuse': prop.GetDiffuse(),
+            }
+
+            # ===== VEDANT CHANGE individual_component_selection_highlight START | 14-10-2026 =====
+            # 4. Highlight the picked actor: Vibrant orange / gold highlight border directly on the selected object
+            hl_color = (1.0, 0.55, 0.0)  # Bright safety orange / golden amber
+            prop.SetAmbient(min(1.0, max(prop.GetAmbient() + 0.35, 0.70)))
+            prop.SetEdgeVisibility(1)
+            prop.SetEdgeColor(*hl_color)
+            prop.SetLineWidth(2.5)
+
+            # 5. Create outer physical boundary / feature contour edges strictly on the selected component geometry (no extra outer bounding box)
+            mapper = picked_actor.GetMapper()
+            if mapper:
+                polydata = mapper.GetInput()
+                if polydata and polydata.GetNumberOfPoints() > 0:
+                    try:
+                        fe = vtk.vtkFeatureEdges()
+                        fe.SetInputData(polydata)
+                        fe.BoundaryEdgesOn()
+                        fe.FeatureEdgesOn()
+                        fe.SetFeatureAngle(30.0)
+                        fe.ManifoldEdgesOff()
+                        fe.NonManifoldEdgesOff()
+                        fe.Update()
+
+                        fe_mapper = vtk.vtkPolyDataMapper()
+                        fe_mapper.SetInputConnection(fe.GetOutputPort())
+
+                        fe_actor = vtk.vtkActor()
+                        fe_actor.SetMapper(fe_mapper)
+                        fe_actor.GetProperty().SetColor(*hl_color)
+                        fe_actor.GetProperty().SetLineWidth(4.0)
+                        fe_actor.GetProperty().SetAmbient(1.0)
+                        fe_actor.PickableOff()
+                        fe_actor.SetPosition(picked_actor.GetPosition())
+                        fe_actor.SetOrientation(picked_actor.GetOrientation())
+                        fe_actor.SetScale(picked_actor.GetScale())
+                        self.renderer.AddActor(fe_actor)
+                        self._drainage_selection_edges_actor = fe_actor
+                    except Exception:
+                        pass
+            # ===== VEDANT CHANGE individual_component_selection_highlight END | 14-10-2026 =====
+
+            # ===== VEDANT CHANGE continuous_rebar_flow_animation START | 03-11-2026 15:15 =====
+            # When user clicks on the concrete drainage object with active rebar cage, make concrete semi-transparent
+            # and continuously flow inside rebar meshing until user clicks outside
+            if getattr(picked_actor, '_is_drainage_concrete', False) or hasattr(picked_actor, '_associated_rebar_actors') or getattr(picked_actor, '_is_drainage_pipe', False):
+                assoc_rebars = getattr(picked_actor, '_associated_rebar_actors', None)
+                if assoc_rebars is None:
+                    assoc_rebars = getattr(self, '_drainage_rebar_actors', [])
+                if assoc_rebars:
+                    # Save original opacity before setting to semi-transparent 0.25 to reveal rebar inside
+                    if not hasattr(picked_actor, '_original_opacity'):
+                        picked_actor._original_opacity = prop.GetOpacity()
+                    prop.SetOpacity(0.25)
+                    prop.SetEdgeVisibility(1)
+                    prop.SetEdgeColor(0.4, 0.4, 0.4)
+                    prop.SetLineWidth(1.2)
+
+                    self._flowing_rebar_actors = list(assoc_rebars)
+                    self._glowing_concrete_actor = picked_actor
+                    self._rebar_originally_visible = False
+
+                    # Make all bars visible immediately inside the translucent concrete in their functional RGB colors
+                    for rb in assoc_rebars:
+                        try:
+                            rb.SetVisibility(True)
+                            if hasattr(rb, 'GetProperty'):
+                                bp = rb.GetProperty()
+                                f_col = getattr(rb, '_rebar_functional_color', (0.88, 0.22, 0.22))
+                                bp.SetColor(*f_col)
+                                bp.SetAmbient(0.50)
+                                bp.SetDiffuse(0.80)
+                                bp.SetSpecular(0.90)
+                                bp.SetSpecularPower(40.0)
+                        except Exception:
+                            pass
+
+                    # Stop any previous flow timer
+                    if hasattr(self, '_rebar_flow_timer') and self._rebar_flow_timer:
+                        try:
+                            self._rebar_flow_timer.stop()
+                        except Exception:
+                            pass
+
+                    self._rebar_flow_step = 0
+                    n_rebars = len(assoc_rebars)
+                    from PyQt5.QtCore import QTimer
+
+                    def _flow_rebar_step():
+                        if not hasattr(self, '_rebar_flow_step') or not hasattr(self, '_flowing_rebar_actors') or not self._flowing_rebar_actors:
+                            return
+                        curr_active = self._rebar_flow_step % n_rebars
+                        # Flow wave spans a traveling window of 4 bars
+                        pulse_window = 4
+                        for idx_b, b_act in enumerate(assoc_rebars):
+                            try:
+                                if hasattr(b_act, 'GetProperty'):
+                                    bp = b_act.GetProperty()
+                                    dist = (idx_b - curr_active) % n_rebars
+                                    f_col = getattr(b_act, '_rebar_functional_color', (0.88, 0.22, 0.22))
+                                    if dist < pulse_window:
+                                        # Glowing neon gold / electric energy illumination
+                                        glow_t = 1.0 - (dist / pulse_window) * 0.35
+                                        bp.SetColor(1.0, 0.90 * glow_t + 0.10, 0.10)
+                                        bp.SetAmbient(1.0)
+                                        bp.SetDiffuse(0.80)
+                                        bp.SetSpecular(1.0)
+                                        bp.SetSpecularPower(60.0)
+                                    else:
+                                        # Settle into its true functional RGB color (Red, Green, Orange, Blue, Yellow)
+                                        bp.SetColor(*f_col)
+                                        bp.SetAmbient(0.50)
+                                        bp.SetDiffuse(0.80)
+                                        bp.SetSpecular(0.90)
+                                        bp.SetSpecularPower(40.0)
+                            except Exception:
+                                pass
+
+                        self._rebar_flow_step = (self._rebar_flow_step + 1) % n_rebars
+                        if hasattr(self, 'vtk_widget') and self.vtk_widget:
+                            self.vtk_widget.GetRenderWindow().Render()
+                        elif hasattr(self, 'render_window') and self.render_window:
+                            self.render_window.Render()
+
+                    self._rebar_flow_timer = QTimer(self)
+                    self._rebar_flow_timer.timeout.connect(_flow_rebar_step)
+                    # VEDANT CHANGE drainage_static_rebar_selection START | 06-11-2026 16:09 Stop continuous bar color cycling while retaining visible bars and stable selection highlight
+                    self._rebar_flow_timer.stop()
+                    # VEDANT CHANGE drainage_static_rebar_selection END | 06-11-2026 16:09
+
+            # If user clicked an individual rebar, stop flow and highlight this specific rebar
+            elif getattr(picked_actor, '_is_drainage_rebar', False):
+                if hasattr(self, '_rebar_flow_timer') and self._rebar_flow_timer:
+                    try:
+                        self._rebar_flow_timer.stop()
+                    except Exception:
+                        pass
+                self._selected_single_rebar = picked_actor
+                prop.SetColor(0.0, 0.95, 1.0)  # Glowing electric cyan highlight
+                prop.SetAmbient(1.0)
+                prop.SetDiffuse(0.80)
+                prop.SetSpecular(1.0)
+                prop.SetSpecularPower(60.0)
+            # ===== VEDANT CHANGE continuous_rebar_flow_animation END | 16-10-2026 =====
+
+            self._selected_drainage_actor = picked_actor
+
+            # ===== VEDANT CHANGE all_assets_treat_like_object START | 19-10-2026 =====
+            # Intelligently resolve component title, details, and emoji for all road assets (street pole, side wall, divider, plant)
+            comp_name = getattr(picked_actor, '_drainage_component_name', None)
+            comp_details = getattr(picked_actor, '_drainage_component_details', '')
+            if not comp_name:
+                if hasattr(self, 'pole_actors') and picked_actor in self.pole_actors:
+                    comp_name = "Street Light Column Pole"
+                    comp_details = "Highway illumination column infrastructure"
+                elif hasattr(self, 'road_asset_actors') and picked_actor in self.road_asset_actors:
+                    if hasattr(picked_actor, 'divider_actor_key'):
+                        comp_name = "Road Median Divider"
+                        comp_details = "Central reserve separation barrier"
+                    elif hasattr(picked_actor, 'side_wall_actor_key'):
+                        comp_name = "Road Side Barrier Wall"
+                        comp_details = "Highway perimeter safety barrier"
+                    else:
+                        comp_name = "Road Infrastructure Asset"
+                        comp_details = "Roadway physical asset object"
+                elif getattr(picked_actor, 'component_type', '') == 'plantation':
+                    p_data = getattr(picked_actor, 'asset_data', {})
+                    p_type = p_data.get('plant_type', 'Road Plantation')
+                    comp_name = f"Road Plantation ({p_type})"
+                    comp_details = "Environmental median greenery & landscaping"
+                elif getattr(picked_actor, '_is_drainage_actor', False) or getattr(picked_actor, '_is_drainage_component', False):
+                    # ===== VEDANT CHANGE drainage_smart_component_fallback START | 02-11-2026 10:40 =====
+                    # Intelligently resolve actual drainage component type from actor attributes, bounds, and data
+                    d_data = getattr(picked_actor, '_drainage_data', {}) or getattr(self, '_last_drainage_data', {})
+                    is_pipe = getattr(picked_actor, '_is_drainage_pipe', False)
+                    is_rebar = getattr(picked_actor, '_is_drainage_rebar', False)
+                    b = picked_actor.GetBounds() if hasattr(picked_actor, 'GetBounds') else (0, 0, 0, 0, 0, 0)
+                    dx = abs(b[1] - b[0])
+                    dy = abs(b[3] - b[2])
+                    dz = abs(b[5] - b[4])
+
+                    if is_pipe:
+                        comp_name = "Drainage Conduit Pipe"
+                        p_mat = str(d_data.get('pipe_material') or (d_data.get('pipeline_material_config') or {}).get('material') or 'RCC NP3').upper()
+                        p_dia = float(d_data.get('pipe_diameter_mm') or (d_data.get('pipeline_material_config') or {}).get('diameter_mm') or 600.0)
+                        comp_details = f"Conduit Pipe (Material: {p_mat}, Diameter: {p_dia:.0f}mm, Span: {max(dx, dy):.2f}m)"
+                    elif is_rebar:
+                        comp_name = "RCC Drainage Reinforcement"
+                        rc = d_data.get('rebar_cage') or (d_data.get('rcc') or {}).get('rebar_cage') or {}
+                        s_grd = rc.get('steel_grade', 'Fe500D TMT')
+                        m_dia = rc.get('main_bar_dia_mm', 12.0)
+                        comp_details = f"Rebar Cage ({s_grd}, Main: Ø{m_dia:.0f}mm, Cover: {rc.get('clear_cover_mm', 40):.0f}mm)"
+                    elif dz < 0.25 and max(dx, dy) > 1.0:
+                        comp_name = "Drainage Foundation PCC Bedding"
+                        comp_details = f"Plain Cement Concrete foundation bedding base (Thickness: {dz*1000:.0f}mm, Span: {max(dx, dy):.2f}m)"
+                    else:
+                        comp_name = "Drainage Network Structural Component"
+                        comp_details = f"Civil drainage infrastructure (Span: {max(dx, dy):.2f}m, Height: {dz:.2f}m)"
+                    # ===== VEDANT CHANGE drainage_smart_component_fallback END | 02-11-2026 10:40 =====
+                else:
+                    comp_name = "Roadway Component"
+
+            # Determine dynamic badge emoji matching asset category
+            comp_lower = comp_name.lower()
+            if getattr(picked_actor, '_is_drainage_rebar', False):
+                badge_emoji = "🔩"
+            elif any(k in comp_lower for k in ["pole", "light", "cantilever", "signal", "lamp"]):
+                badge_emoji = "💡"
+            elif any(k in comp_lower for k in ["side wall", "wall", "barrier", "parapet"]):
+                badge_emoji = "🧱"
+            elif any(k in comp_lower for k in ["divider", "median"]):
+                badge_emoji = "🛣️"
+            elif any(k in comp_lower for k in ["plant", "tree", "bush", "flower", "foliage"]):
+                badge_emoji = "🌴"
+            elif any(k in comp_lower for k in ["footpath", "walk"]):
+                badge_emoji = "🚶"
+            else:
+                badge_emoji = "🎯"
+
+            # 6. Floating Clash of Clans Style HUD Card over 3D Viewer
+            parent_w = getattr(self, 'vtk_container', None) or getattr(self, 'vtk_widget', None)
+            if parent_w:
+                if not hasattr(self, '_drainage_hud_card') or self._drainage_hud_card is None:
+                    self._drainage_hud_card = QFrame(parent_w)
+                    self._drainage_hud_card.setObjectName("DrainageHUDCard")
+                    self._drainage_hud_card.setStyleSheet("""
+                        QFrame#DrainageHUDCard {
+                            background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                stop:0 rgba(15, 23, 42, 0.95), stop:1 rgba(30, 41, 59, 0.95));
+                            border: 2px solid #00e5ff;
+                            border-radius: 12px;
+                        }
+                        QLabel {
+                            background: transparent;
+                        }
+                        QPushButton#HUDCloseBtn {
+                            background-color: rgba(239, 68, 68, 0.25);
+                            color: #fca5a5;
+                            border: 1px solid #ef4444;
+                            border-radius: 11px;
+                            font-weight: bold;
+                            font-size: 12px;
+                            min-width: 22px;
+                            max-width: 22px;
+                            min-height: 22px;
+                            max-height: 22px;
+                        }
+                        QPushButton#HUDCloseBtn:hover {
+                            background-color: #ef4444;
+                            color: #ffffff;
+                        }
+                        /* ===== VEDANT CHANGE hud_card_action_buttons START | 27-10-2026 ===== */
+                        /* 4 dialog-box style action buttons (Edit Value, Remove, Add Angle, Info) */
+                        QPushButton.HUDActionCardBtn {
+                            background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                stop:0 rgba(30, 41, 59, 0.92), stop:1 rgba(15, 23, 42, 0.92));
+                            color: #f1f5f9;
+                            border: 1.5px solid #0284c7;
+                            border-radius: 7px;
+                            padding: 5px 12px;
+                            font-size: 11px;
+                            font-weight: bold;
+                            min-height: 24px;
+                        }
+                        QPushButton.HUDActionCardBtn:hover {
+                            background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                stop:0 rgba(14, 165, 233, 0.35), stop:1 rgba(15, 23, 42, 0.95));
+                            border: 1.5px solid #38bdf8;
+                            color: #ffffff;
+                        }
+                        QPushButton.HUDActionCardBtn:pressed {
+                            background-color: rgba(14, 165, 233, 0.55);
+                        }
+                        QPushButton#HUDBtnRemove {
+                            border-color: rgba(239, 68, 68, 0.7);
+                            color: #fca5a5;
+                        }
+                        QPushButton#HUDBtnRemove:hover {
+                            border-color: #ef4444;
+                            background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                stop:0 rgba(239, 68, 68, 0.35), stop:1 rgba(15, 23, 42, 0.95));
+                            color: #ffffff;
+                        }
+                        QPushButton#HUDBtnAngle {
+                            border-color: rgba(245, 158, 11, 0.7);
+                            color: #fde68a;
+                        }
+                        QPushButton#HUDBtnAngle:hover {
+                            border-color: #f59e0b;
+                            background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                stop:0 rgba(245, 158, 11, 0.35), stop:1 rgba(15, 23, 42, 0.95));
+                            color: #ffffff;
+                        }
+                        QPushButton#HUDBtnInfo {
+                            border-color: rgba(168, 85, 247, 0.7);
+                            color: #e9d5ff;
+                        }
+                        QPushButton#HUDBtnInfo:hover {
+                            border-color: #a855f7;
+                            background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                stop:0 rgba(168, 85, 247, 0.35), stop:1 rgba(15, 23, 42, 0.95));
+                            color: #ffffff;
+                        }
+                        /* ===== VEDANT CHANGE shoulder_dims_toe_pipe_pieces_and_select_all START | 27-10-2026 ===== */
+                        QPushButton#HUDBtnSelectAll {
+                            border-color: rgba(16, 185, 129, 0.7);
+                            color: #a7f3d0;
+                        }
+                        QPushButton#HUDBtnSelectAll:hover {
+                            border-color: #10b981;
+                            background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                stop:0 rgba(16, 185, 129, 0.35), stop:1 rgba(15, 23, 42, 0.95));
+                            color: #ffffff;
+                        }
+                        /* ===== VEDANT CHANGE shoulder_dims_toe_pipe_pieces_and_select_all END | 27-10-2026 ===== */
+                        /* ===== VEDANT CHANGE hud_card_action_buttons END | 27-10-2026 ===== */
+                    """)
+                    hud_layout = QHBoxLayout(self._drainage_hud_card)
+                    hud_layout.setContentsMargins(14, 10, 14, 10)
+                    hud_layout.setSpacing(12)
+
+                    badge_lbl = QLabel(badge_emoji, self._drainage_hud_card)
+                    badge_lbl.setStyleSheet("font-size: 22px; color: #00e5ff;")
+                    hud_layout.addWidget(badge_lbl, 0, Qt.AlignTop)
+
+                    v_box = QVBoxLayout()
+                    v_box.setContentsMargins(0, 0, 0, 0)
+                    v_box.setSpacing(3)
+
+                    title_lbl = QLabel(self._drainage_hud_card)
+                    title_lbl.setStyleSheet("font-size: 13px; font-weight: bold; color: #38bdf8; letter-spacing: 0.5px;")
+                    v_box.addWidget(title_lbl)
+
+                    desc_lbl = QLabel(self._drainage_hud_card)
+                    desc_lbl.setStyleSheet("font-size: 11px; color: #e2e8f0;")
+                    v_box.addWidget(desc_lbl)
+
+                    # ===== VEDANT CHANGE hud_card_action_buttons START | 27-10-2026 =====
+                    # Add 4 dialog-box style action buttons (Edit Value, Remove, Add Angle, Info)
+                    actions_row = QHBoxLayout()
+                    actions_row.setContentsMargins(0, 6, 0, 2)
+                    actions_row.setSpacing(8)
+
+                    btn_edit = QPushButton("✏️ Edit Value", self._drainage_hud_card)
+                    btn_edit.setObjectName("HUDBtnEdit")
+                    btn_edit.setProperty("class", "HUDActionCardBtn")
+                    btn_edit.setToolTip("Edit Value of selected component")
+                    btn_edit.clicked.connect(lambda: self._on_hud_action_clicked("Edit Value"))
+                    actions_row.addWidget(btn_edit)
+
+                    btn_remove = QPushButton("🗑️ Remove", self._drainage_hud_card)
+                    btn_remove.setObjectName("HUDBtnRemove")
+                    btn_remove.setProperty("class", "HUDActionCardBtn")
+                    btn_remove.setToolTip("Remove selected component")
+                    btn_remove.clicked.connect(lambda: self._on_hud_action_clicked("Remove"))
+                    actions_row.addWidget(btn_remove)
+
+                    btn_angle = QPushButton("📐 Add Angle", self._drainage_hud_card)
+                    btn_angle.setObjectName("HUDBtnAngle")
+                    btn_angle.setProperty("class", "HUDActionCardBtn")
+                    btn_angle.setToolTip("Add / Adjust angle of selected component")
+                    btn_angle.clicked.connect(lambda: self._on_hud_action_clicked("Add Angle"))
+                    actions_row.addWidget(btn_angle)
+
+                    btn_info = QPushButton("ℹ️ Info", self._drainage_hud_card)
+                    btn_info.setObjectName("HUDBtnInfo")
+                    btn_info.setProperty("class", "HUDActionCardBtn")
+                    btn_info.setToolTip("Detailed specifications of selected component")
+                    btn_info.clicked.connect(lambda: self._on_hud_action_clicked("Info"))
+                    actions_row.addWidget(btn_info)
+
+                    # ===== VEDANT CHANGE shoulder_dims_toe_pipe_pieces_and_select_all START | 27-10-2026 =====
+                    # Add Select All button to select all similar objects or the entire line of this object
+                    btn_select_all = QPushButton("🔗 Select All (Line)", self._drainage_hud_card)
+                    btn_select_all.setObjectName("HUDBtnSelectAll")
+                    btn_select_all.setProperty("class", "HUDActionCardBtn")
+                    btn_select_all.setToolTip("Select all similar objects or the entire line along alignment")
+                    btn_select_all.clicked.connect(self._on_select_all_similar_clicked)
+                    actions_row.addWidget(btn_select_all)
+                    # ===== VEDANT CHANGE shoulder_dims_toe_pipe_pieces_and_select_all END | 27-10-2026 =====
+
+                    actions_row.addStretch()
+                    v_box.addLayout(actions_row)
+                    # ===== VEDANT CHANGE hud_card_action_buttons END | 27-10-2026 =====
+
+                    hud_layout.addLayout(v_box, 1)
+
+                    close_btn = QPushButton("✖", self._drainage_hud_card)
+                    close_btn.setObjectName("HUDCloseBtn")
+                    close_btn.setToolTip("Deselect object")
+                    close_btn.clicked.connect(lambda: self.select_drainage_component(None))
+                    hud_layout.addWidget(close_btn, 0, Qt.AlignTop)
+
+                    self._drainage_hud_title = title_lbl
+                    self._drainage_hud_desc = desc_lbl
+                    self._drainage_hud_badge = badge_lbl
+
+                self._selected_hud_comp_name = comp_name
+                if hasattr(self, '_drainage_hud_badge') and self._drainage_hud_badge:
+                    self._drainage_hud_badge.setText(badge_emoji)
+                self._drainage_hud_title.setText(comp_name.upper())
+                self._drainage_hud_desc.setText(comp_details or f"{comp_name} Object Selected")
+                self._drainage_hud_card.adjustSize()
+
+                c_w = parent_w.width()
+                c_h = parent_w.height()
+                card_w = self._drainage_hud_card.width()
+                card_h = self._drainage_hud_card.height()
+                pos_x = max(15, (c_w - card_w) // 2)
+                pos_y = max(15, c_h - card_h - 25)
+                self._drainage_hud_card.move(pos_x, pos_y)
+                self._drainage_hud_card.show()
+                self._drainage_hud_card.raise_()
+
+            # 7. Inform user via message window and status bar
+            html_msg = (
+                f"<div style='background-color:#0f172a; color:#38bdf8; border-left: 5px solid #00e5ff; "
+                f"padding: 8px 12px; margin: 6px 0; border-radius: 4px; font-family: sans-serif;'>"
+                f"<span style='font-size:12px; letter-spacing:1px; color:#94a3b8;'>OBJECT SELECTED:</span><br>"
+                f"<b style='font-size:14px; color:#ffffff;'>{badge_emoji} {comp_name}</b>"
+            )
+            if comp_details:
+                html_msg += f"<div style='font-size:11px; color:#93c5fd; margin-top:3px;'>↳ <b>Details:</b> {comp_details}</div>"
+            html_msg += "</div>"
+
+            if hasattr(self, 'message_text') and self.message_text:
+                self.message_text.append(html_msg)
+
+            if hasattr(self, 'statusBar') and self.statusBar():
+                status_str = f"{badge_emoji} Selected: {comp_name}"
+                if comp_details:
+                    status_str += f" | {comp_details}"
+                self.statusBar().showMessage(status_str, 8000)
+
+            # Render immediately to reflect selection visually in 3D
+            if hasattr(self, 'vtk_widget') and self.vtk_widget:
+                self.vtk_widget.GetRenderWindow().Render()
+
+        except Exception as e:
+            print(f"Error selecting drainage component: {e}")
+    # ===== VEDANT CHANGE all_assets_treat_like_object END | 19-10-2026 =====
+    # ===== VEDANT CHANGE drainage_component_clash_of_clans_selection END | 14-10-2026 =====
+
+    # ===== VEDANT CHANGE hud_card_action_buttons START | 02-11-2026 10:40 =====
+    # Handler for HUD card action buttons (Edit Value, Info, Remove, Add Angle)
+    def _on_hud_action_clicked(self, action_name):
+        from PyQt5.QtWidgets import QDialog, QMessageBox
+        comp = getattr(self, '_selected_hud_comp_name', 'Selected Object')
+        act = getattr(self, '_selected_drainage_actor', None)
+
+        if action_name == "Edit Value":
+            # ===== VEDANT CHANGE hud_edit_value_series_flow START | 04-11-2026 15:07 =====
+            # Open Assets Library in series edit mode directly applying changes to all connected objects in the series
+# ===== VEDANT CHANGE dedicated_separate_component_edit_dialogs START | 04-11-2026 17:02 =====
+            # Open dedicated separate dialog box for each component type with no value override
+            if act is not None:
+                if hasattr(act, 'GetCenter'):
+                    cx, cy, cz = act.GetCenter()
+                elif hasattr(act, 'GetBounds'):
+                    b = act.GetBounds()
+                    cx = (b[0] + b[1]) / 2.0
+                    cy = (b[2] + b[3]) / 2.0
+                    cz = (b[4] + b[5]) / 2.0
+                else:
+                    cx, cy, cz = 0.0, 0.0, 0.0
+
+                if not hasattr(act, '_slot_position') or act._slot_position is None:
+                    act._slot_position = (cx, cy, cz)
+                if not hasattr(act, '_slot_orig_comp_name') or not act._slot_orig_comp_name:
+                    act._slot_orig_comp_name = getattr(act, '_drainage_component_name', comp)
+                if not hasattr(act, 'layer_folder') or not act.layer_folder:
+                    act.layer_folder = getattr(act, 'layer_path', None) or getattr(self, 'current_pipeline_layer_path', None) or getattr(self, 'current_design_layer_path', None)
+
+                comp_lower = str(getattr(act, '_drainage_component_name', comp)).lower()
+                target_dc = getattr(act, '_drainage_data', {}) or {}
+                if not target_dc and hasattr(self, 'current_drainage_culvert_data'):
+                    target_dc = self.current_drainage_culvert_data or {}
+
+                try:
+                    from PyQt5.QtWidgets import QDialog
+                    # ===== VEDANT CHANGE comprehensive_drainage_component_edit_dialogs START | 05-11-2026 13:05 =====
+                    # Route to dedicated separate component edit dialog with no cross-component value override
+                    from assetslibrary import (
+                        PipeComponentEditDialog, ManholeComponentEditDialog, InletComponentEditDialog,
+                        ExcavationComponentEditDialog, BeddingComponentEditDialog, CoverSlabComponentEditDialog,
+                        CatchpitComponentEditDialog
+                    )
+
+                    # 1. Highway Catchpit / Drop Inlet Chamber & Grate
+                    if any(k in comp_lower for k in ["catchpit", "catch pit", "catch_pit", "drop inlet"]):
+                        curr_cfg = dict(target_dc.get("embankment_drain_network", {}).get("catch_pit", target_dc.get("catch_pit", {})))
+                        dlg = CatchpitComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
+
+                    # 2. Inspection Manhole / Chamber
+                    elif any(k in comp_lower for k in ["manhole", "chamber"]):
+                        curr_cfg = dict(target_dc.get('manhole', {}))
+                        dlg = ManholeComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
+
+                    # 3. Surface Mouth & Chute Drop Tube
+                    elif any(k in comp_lower for k in ["mouth", "gully", "chute", "inflow pipe", "drop tube", "surface mouth"]):
+                        curr_cfg = dict(target_dc.get('water_mouths', {}))
+                        dlg = InletComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
+
+                    # 4. Concrete Bedding Slab Below Drainage (PCC Bedding / Foundation)
+                    elif any(k in comp_lower for k in ["bedding", "pcc", "cradle", "foundation", "lean concrete", "bed layer", "slab below"]):
+                        curr_cfg = dict(target_dc.get("pcc_bedding", {}))
+                        dlg = BeddingComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
+
+                    # 5. Top Cover Slab Above Drainage
+                    elif any(k in comp_lower for k in ["cover slab", "top cover", "top slab", "drainage cover", "cover"]):
+                        curr_cfg = dict(target_dc.get("top_cover", {}))
+                        dlg = CoverSlabComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
+
+                    # 6. Excavation & Concrete Excavation / Trench Cut / Lining / Shoring Shield
+                    elif any(k in comp_lower for k in ["excavat", "trench", "cut", "box shield", "lining", "canal", "shoring", "encasement"]) or ("concrete" in comp_lower and any(k in comp_lower for k in ["channel", "rim", "lining", "wall", "excavat"])):
+                        curr_cfg = dict(target_dc.get("excavation", {}))
+                        if not curr_cfg:
+                            curr_cfg = dict(target_dc.get("excavation_details", {}))
+                        conc_fill = target_dc.get("concrete_filling", {})
+                        if isinstance(conc_fill, dict):
+                            for k_cf, v_cf in conc_fill.items():
+                                if k_cf not in curr_cfg or not curr_cfg[k_cf]:
+                                    curr_cfg[k_cf] = v_cf
+                        dlg = ExcavationComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
+
+                    # 7. Inspection Pit / Grate (Fallback for manhole pits)
+                    elif any(k in comp_lower for k in ["pit", "grate"]):
+                        curr_cfg = dict(target_dc.get('manhole', {}))
+                        dlg = ManholeComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
+
+                    # 8. Pipe Conduit / Spun Pipe / Coupler
+                    else:
+                        # ===== VEDANT CHANGE embankment_pipe_dimensions_and_removal_options START | 11-11-2026 15:10 load toe or shoulder pipe config =====
+                        target_name = str(getattr(act, '_drainage_component_name', '') or getattr(act, '_drainage_line_id', '') or comp).lower()
+                        emb_cfg = target_dc.get('embankment_drain_network') if isinstance(target_dc.get('embankment_drain_network'), dict) else {}
+                        if emb_cfg and 'toe' in target_name:
+                            toe_cfg = emb_cfg.get('toe_drain') or {}
+                            curr_cfg = dict(toe_cfg.get('pipeline') or toe_cfg)
+                            curr_cfg.setdefault('internal_diameter_mm', curr_cfg.get('pipe_diameter_mm', 450.0))
+                            curr_cfg.setdefault('wall_thickness_mm', curr_cfg.get('pipe_thickness_mm', 50.0))
+                            curr_cfg.setdefault('segment_length_m', curr_cfg.get('pipe_segment_length_m', 2.50))
+                            curr_cfg.setdefault('material', curr_cfg.get('pipe_material', 'Perforated RCC Sub-Drain'))
+                        elif emb_cfg and 'shoulder' in target_name:
+                            sh_cfg = emb_cfg.get('shoulder_drain') or {}
+                            curr_cfg = dict(sh_cfg.get('pipeline') or target_dc.get('pipe', {}))
+                            curr_cfg.setdefault('internal_diameter_mm', curr_cfg.get('pipe_diameter_mm', target_dc.get('diameter_mm', 1200.0)))
+                            curr_cfg.setdefault('wall_thickness_mm', curr_cfg.get('pipe_thickness_mm', target_dc.get('thickness_mm', 100.0)))
+                            curr_cfg.setdefault('segment_length_m', curr_cfg.get('pipe_segment_length_m', 2.50))
+                            curr_cfg.setdefault('material', curr_cfg.get('pipe_material', target_dc.get('material', 'Reinforced Concrete (RCC - IS 458)')))
+                        else:
+                            curr_cfg = dict(target_dc.get('pipe', {}))
+                        dlg = PipeComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
+                        # ===== VEDANT CHANGE embankment_pipe_dimensions_and_removal_options END | 11-11-2026 15:10 =====
+
+                    if dlg.exec_() == QDialog.Accepted and dlg.result_data:
+                        # ===== VEDANT CHANGE proper_actor_load_for_angle_and_branch_pipe START | 05-11-2026 16:55 =====
+                        # Route add_branch_pipe to connect_angle_branch_pipeline instead of wiping layer via apply_asset_configuration
+                        if dlg.result_data.get("action") == "add_branch_pipe":
+                            self.connect_angle_branch_pipeline(dlg.result_data)
+                        else:
+                            self.apply_asset_configuration(dlg.result_data)
+                        # ===== VEDANT CHANGE proper_actor_load_for_angle_and_branch_pipe END | 05-11-2026 16:55 =====
+                    # Keep application active and focused after dialog closes so user is not kicked out
+                    if hasattr(self, 'activateWindow'):
+                        self.activateWindow()
+                        self.raise_()
+                        self.setFocus()
+                    return
+                    # ===== VEDANT CHANGE comprehensive_drainage_component_edit_dialogs END | 05-11-2026 13:05 =====
+                except Exception as e:
+                    print(f"Error opening separate component dialog: {e}")
+                    if hasattr(self, 'open_assets_library'):
+                        self.open_assets_library(target_slot=act, is_edit_mode=True)
+                    return
+            # ===== VEDANT CHANGE dedicated_separate_component_edit_dialogs END | 04-11-2026 17:02 =====
+
+            if hasattr(self, 'open_assets_library'):
+                self.open_assets_library(target_slot=None, is_edit_mode=True)
+            elif hasattr(self, 'open_drainage_culvert_dialog'):
+                self.open_drainage_culvert_dialog()
+            return
+            # ===== VEDANT CHANGE hud_edit_value_series_flow END | 04-11-2026 15:07 =====
+
+        elif action_name == "Info":
+            # Display detailed engineering specifications dialog
+            from PyQt5.QtWidgets import QMessageBox
+            details = getattr(act, '_drainage_component_details', '') if act else ''
+            pos_key = getattr(act, '_drainage_pos_key', '') if act else ''
+            d_data = getattr(act, '_drainage_data', {}) if act else {}
+
+            lines = [f"<b>Component:</b> {comp}"]
+            if details:
+                lines.append(f"<b>Engineering Specifications:</b><br>{details}")
+            if pos_key:
+                lines.append(f"<b>Placement Position:</b> {pos_key.replace('_', ' ').title()}")
+
+            # Extract additional parameters from drainage_data if available
+            if d_data:
+                sys_t = d_data.get('system_type') or d_data.get('drainage_type', '')
+                if sys_t:
+                    lines.append(f"<b>System Type:</b> {sys_t.replace('_', ' ').title()}")
+                rc = d_data.get('rebar_cage') or (d_data.get('rcc') or {}).get('rebar_cage')
+                if rc and isinstance(rc, dict) and rc.get('enabled'):
+                    lines.append(f"<b>Reinforcement:</b> {rc.get('steel_grade', 'Fe500D')} | Main: Ø{rc.get('main_bar_dia_mm', 12)}@{rc.get('spacing_mm', 150)}mm | Dist: Ø{rc.get('distribution_bar_dia_mm', 10)}@{rc.get('distribution_spacing_mm', 200)}mm | Cover: {rc.get('clear_cover_mm', 40)}mm")
+                p_cfg = d_data.get('pipeline_material_config') or d_data.get('pipeline_configuration')
+                if p_cfg and isinstance(p_cfg, dict):
+                    lines.append(f"<b>Conduit:</b> {p_cfg.get('material', 'Concrete')} | Dia: {p_cfg.get('internal_diameter_mm', p_cfg.get('diameter_mm', ''))}mm")
+
+            if act and hasattr(act, 'GetBounds'):
+                b = act.GetBounds()
+                dx = abs(b[1] - b[0])
+                dy = abs(b[3] - b[2])
+                dz = abs(b[5] - b[4])
+                lines.append(f"<b>3D Extents:</b> ΔX: {dx:.2f}m, ΔY: {dy:.2f}m, ΔZ (Height): {dz:.2f}m")
+
+            info_box = QMessageBox(self)
+            info_box.setWindowTitle(f"Component Specifications — {comp}")
+            info_box.setText(f"<h3>{comp}</h3>")
+            info_box.setInformativeText("<br><br>".join(lines))
+            info_box.setIcon(QMessageBox.Information)
+            info_box.setStandardButtons(QMessageBox.Ok)
+            info_box.exec_()
+            return
+
+        elif action_name == "Remove":
+            # ===== VEDANT CHANGE embankment_pipe_dimensions_and_removal_options START | 11-11-2026 15:10 prompt user with 2 options: Temporary Remove (red dot) or Permanent Remove =====
+            targets = []
+            if hasattr(self, '_multi_selected_drainage_actors') and self._multi_selected_drainage_actors:
+                targets = [a for a in self._multi_selected_drainage_actors if a]
+            elif act:
+                targets = [act]
+
+            if not targets:
+                return
+
+            # Modal dialog giving user 2 choices: Temporary Remove (Red Dot) or Permanent Remove (No Red Dot)
+            from PyQt5.QtWidgets import QDialog, QVBoxLayout, QLabel, QPushButton
+            rem_dialog = QDialog(self)
+            rem_dialog.setWindowTitle("Remove Component")
+            rem_dialog.setModal(True)
+            rem_dialog.setMinimumWidth(440)
+            rem_dialog.setStyleSheet("""
+                QDialog { background-color: #0b1329; color: #ffffff; font-family: 'Segoe UI', Arial, sans-serif; border: 1px solid #1e293b; }
+                QLabel { color: #e0e6ed; }
+                QPushButton { border-radius: 5px; font-weight: 600; font-size: 12px; }
+            """)
+            r_lay = QVBoxLayout(rem_dialog)
+            r_lay.setContentsMargins(20, 20, 20, 20)
+            r_lay.setSpacing(14)
+
+            title_lbl = QLabel(f"<b>Remove: {comp}</b>")
+            title_lbl.setStyleSheet("font-size: 15px; color: #38bdf8;")
+            r_lay.addWidget(title_lbl)
+
+            desc_lbl = QLabel("Please choose how you want to remove this object:")
+            desc_lbl.setStyleSheet("font-size: 12px; color: #94a3b8;")
+            r_lay.addWidget(desc_lbl)
+
+            btn_temp = QPushButton("🔴  Temporary Remove (Keep Red Dot Slot)\n   Remove object and leave red placement dot to add replacement object")
+            btn_temp.setStyleSheet("""
+                QPushButton { background-color: #1e293b; border: 1px solid #ea580c; color: #fdba74; text-align: left; padding: 10px 14px; font-size: 12px; }
+                QPushButton:hover { background-color: #c2410c; color: #ffffff; }
+            """)
+
+            btn_perm = QPushButton("🗑️  Permanent Remove (No Red Dot)\n   Permanently remove object completely with no red dot")
+            btn_perm.setStyleSheet("""
+                QPushButton { background-color: #1e293b; border: 1px solid #dc2626; color: #fca5a5; text-align: left; padding: 10px 14px; font-size: 12px; }
+                QPushButton:hover { background-color: #b91c1c; color: #ffffff; }
+            """)
+
+            btn_cancel = QPushButton("Cancel")
+            btn_cancel.setStyleSheet("""
+                QPushButton { background-color: #334155; color: #cbd5e1; padding: 8px 16px; }
+                QPushButton:hover { background-color: #475569; color: #ffffff; }
+            """)
+
+            chosen_action = [None]
+            def _choose_temp():
+                chosen_action[0] = "temp"
+                rem_dialog.accept()
+            def _choose_perm():
+                chosen_action[0] = "perm"
+                rem_dialog.accept()
+
+            btn_temp.clicked.connect(_choose_temp)
+            btn_perm.clicked.connect(_choose_perm)
+            btn_cancel.clicked.connect(rem_dialog.reject)
+
+            r_lay.addWidget(btn_temp)
+            r_lay.addWidget(btn_perm)
+            r_lay.addWidget(btn_cancel)
+
+            if rem_dialog.exec_() != QDialog.Accepted or not chosen_action[0]:
+                return
+
+            is_permanent = (chosen_action[0] == "perm")
+
+            # Persistently remove drainage component and create interactive replacement red dot if temporary
+            if not hasattr(self, '_removed_object_red_dots'):
+                self._removed_object_red_dots = []
+            if not hasattr(self, '_permanently_removed_drainage_objects'):
+                self._permanently_removed_drainage_objects = {}
+
+            for target_act in targets:
+                if hasattr(target_act, 'GetCenter'):
+                    cx, cy, cz = target_act.GetCenter()
+                elif hasattr(target_act, 'GetBounds'):
+                    b = target_act.GetBounds()
+                    cx = (b[0] + b[1]) / 2.0
+                    cy = (b[2] + b[3]) / 2.0
+                    cz = (b[4] + b[5]) / 2.0
+                else:
+                    cx, cy, cz = 0.0, 0.0, 0.0
+
+                comp_name = getattr(target_act, '_drainage_component_name', 'Drainage Object')
+                pos_key = getattr(target_act, '_drainage_pos_key', None)
+                pipe_lyr = getattr(target_act, '_pipeline_layer_name', None)
+                lf = getattr(target_act, 'layer_folder', None) or getattr(target_act, 'layer_path', None) or getattr(self, 'current_pipeline_layer_path', None) or getattr(self, 'current_design_layer_path', None)
+
+                try:
+                    self.renderer.RemoveActor(target_act)
+                    if hasattr(self, 'drainage_culvert_actors') and target_act in self.drainage_culvert_actors:
+                        self.drainage_culvert_actors.remove(target_act)
+                    if hasattr(self, 'current_actors') and target_act in self.current_actors:
+                        self.current_actors.remove(target_act)
+                except Exception as e:
+                    print(f"Error removing actor: {e}")
+
+                comp_span = getattr(target_act, '_pipe_span', None)
+                comp_ch = getattr(target_act, '_drainage_chainage', (comp_span[0] if comp_span else None))
+                if not is_permanent:
+                    self._create_red_dot_slot(cx, cy, cz, pos_key, pipe_lyr, comp_name, span=comp_span, chainage=comp_ch, layer_folder=lf)
+
+                rem_entry = {
+                    "name": comp_name,
+                    "center": [float(cx), float(cy), float(cz)],
+                    "pos_key": pos_key,
+                    "pipeline_layer_name": pipe_lyr,
+                    "slot_orig_comp_name": comp_name,
+                    "span": list(comp_span) if comp_span else None,
+                    "chainage": float(comp_ch) if comp_ch is not None else None,
+                    "is_permanent": bool(is_permanent),
+                    "hide_red_dot": bool(is_permanent)
+                }
+                reg_k = (os.path.normpath(lf) if lf else "", pos_key or "")
+                if reg_k not in self._permanently_removed_drainage_objects:
+                    self._permanently_removed_drainage_objects[reg_k] = []
+                self._permanently_removed_drainage_objects[reg_k].append(rem_entry)
+
+                if hasattr(self, '_drainage_ram_cache'):
+                    self._drainage_ram_cache.clear()
+
+                self._save_removed_drainage_component_to_json(lf, rem_entry)
+            # ===== VEDANT CHANGE embankment_pipe_dimensions_and_removal_options END | 11-11-2026 15:10 =====
+
 
             self._multi_selected_drainage_actors = []
             self._multi_selected_drainage_props = {}
@@ -24189,13 +35904,42 @@ class PointCloudViewer(ApplicationUI):
                 self.vtk_widget.GetRenderWindow().Render()
 
             num_removed = len(targets)
-            msg = f"Removed {num_removed} object(s). Red placement dot(s) created. Click the red dot to add a new object from the Assets Library."
+            if is_permanent:
+                msg = f"Permanently removed {num_removed} object(s). No red dot slot created."
+            else:
+                msg = f"Temporarily removed {num_removed} object(s). Red placement dot(s) created for asset replacement."
             if hasattr(self, 'statusBar') and self.statusBar():
                 self.statusBar().showMessage(msg, 6000)
             if hasattr(self, 'message_text') and self.message_text:
                 self.message_text.append(f"<div style='color:#ef4444; font-weight:bold;'>🗑️ {msg}</div>")
             return
             # ===== VEDANT CHANGE drainage_mouth_restriction_and_remove_object END | 03-11-2026 16:28 =====
+
+        elif action_name == "Add Angle":
+            # ===== VEDANT CHANGE proper_actor_load_for_angle_and_branch_pipe START | 05-11-2026 16:55 =====
+            # Open AddAngleBranchDialog directly for selected component (pipe or manhole) with 2D preview & library browsing
+            try:
+                from PyQt5.QtWidgets import QDialog, QMessageBox
+                from assetslibrary import AddAngleBranchDialog
+
+                target_dc = getattr(act, '_drainage_data', {}) or {}
+                if not target_dc and hasattr(self, 'current_drainage_culvert_data'):
+                    target_dc = self.current_drainage_culvert_data or {}
+                dlg = AddAngleBranchDialog(target_actor=act, current_drainage_data=target_dc, parent=self)
+                if dlg.exec_() == QDialog.Accepted and dlg.result_data:
+                    self.connect_angle_branch_pipeline(dlg.result_data)
+                if hasattr(self, 'activateWindow'):
+                    self.activateWindow()
+                    self.raise_()
+                    self.setFocus()
+                return
+            except Exception as e:
+                import traceback
+                traceback.print_exc()
+                from PyQt5.QtWidgets import QMessageBox
+                QMessageBox.warning(self, "Add Angle Error", f"Could not open Add Angle dialog: {e}")
+                return
+            # ===== VEDANT CHANGE proper_actor_load_for_angle_and_branch_pipe END | 05-11-2026 16:55 =====
 
         if hasattr(self, 'statusBar') and self.statusBar():
             self.statusBar().showMessage(f"[{action_name}] selected for: {comp}", 4500)
@@ -24231,29 +35975,22 @@ class PointCloudViewer(ApplicationUI):
 
             dx, dy, dz = dot_pos
 
+            ignored_names = ["trench", "bedding", "excavation", "shaping", "shores", "foundation pcc", "backfill", "lining"]
             for act in placed_actors:
                 if not act or act == dot_act:
                     continue
+                if getattr(act, '_is_asset_library_slot', False):
+                    continue
+                act_name = str(getattr(act, '_drainage_component_name', '')).lower()
+                if any(ign in act_name for ign in ignored_names):
+                    continue
 
-                # 1. Check actor bounding box overlap
-                if hasattr(act, 'GetBounds'):
-                    try:
-                        b = act.GetBounds()
-                        if b and b[0] <= b[1]:
-                            if (b[0] - 0.45 <= dx <= b[1] + 0.45 and
-                                b[2] - 0.45 <= dy <= b[3] + 0.45 and
-                                b[4] - 1.20 <= dz <= b[5] + 1.20):
-                                dots_to_remove.add(dot_act)
-                                break
-                    except Exception:
-                        pass
-
-                # 2. Check centroid Euclidean distance
+                # Only remove slot if an actual discrete object is explicitly placed right at the slot
                 if hasattr(act, 'GetCenter'):
                     try:
                         c = act.GetCenter()
                         dist = math.sqrt((c[0] - dx)**2 + (c[1] - dy)**2 + (c[2] - dz)**2)
-                        if dist <= 2.5:
+                        if dist <= 0.65:
                             dots_to_remove.add(dot_act)
                             break
                     except Exception:
@@ -24261,6 +35998,22 @@ class PointCloudViewer(ApplicationUI):
 
         for dot_act in dots_to_remove:
             try:
+                # ===== VEDANT CHANGE persistent_object_removal_across_layer_reload START | 04-11-2026 09:55 =====
+                # Clear persistent removal record when user places a new object at the slot
+                dot_pos = getattr(dot_act, '_slot_position', None)
+                if not dot_pos and hasattr(dot_act, 'GetCenter'):
+                    dot_pos = dot_act.GetCenter()
+                if dot_pos:
+                    if hasattr(self, '_permanently_removed_drainage_objects'):
+                        for k in list(self._permanently_removed_drainage_objects.keys()):
+                            self._permanently_removed_drainage_objects[k] = [
+                                r for r in self._permanently_removed_drainage_objects[k]
+                                if math.sqrt((r['center'][0]-dot_pos[0])**2 + (r['center'][1]-dot_pos[1])**2 + (r['center'][2]-dot_pos[2])**2) > 1.5
+                            ]
+                    lf = getattr(dot_act, 'layer_folder', None) or getattr(dot_act, 'layer_path', None) or getattr(self, 'current_pipeline_layer_path', None)
+                    if lf and hasattr(self, '_clear_removed_drainage_component_from_json'):
+                        self._clear_removed_drainage_component_from_json(lf, dot_pos[0], dot_pos[1], dot_pos[2])
+                # ===== VEDANT CHANGE persistent_object_removal_across_layer_reload END | 04-11-2026 09:55 =====
                 if hasattr(self, 'renderer') and self.renderer:
                     self.renderer.RemoveActor(dot_act)
                 if hasattr(self, 'drainage_culvert_actors') and dot_act in self.drainage_culvert_actors:
@@ -24271,7 +36024,1391 @@ class PointCloudViewer(ApplicationUI):
                 pass
     # ===== VEDANT CHANGE auto_remove_red_dot_on_object_placement END | 03-11-2026 16:46 =====
 
+    # ===== VEDANT CHANGE persistent_object_removal_across_layer_reload START | 04-11-2026 09:55 =====
+    # Helper methods for persistent component removal and slot restoration across layer reloads
+    # ===== VEDANT CHANGE asset_quick_config_dialog_and_series_shift START | 04-11-2026 10:48 =====
+    # Accept span, chainage, and layer_folder on red dot slot actor for seamless editing
+    def _create_red_dot_slot(self, cx, cy, cz, layer_pos_key=None, pipe_layer_name=None, orig_comp_name="Drainage Object", span=None, chainage=None, layer_folder=None):
+        try:
+            import vtk
+            sphere_src = vtk.vtkSphereSource()
+            sphere_src.SetCenter(cx, cy, cz)
+            sphere_src.SetRadius(0.22)
+            sphere_src.SetPhiResolution(20)
+            sphere_src.SetThetaResolution(20)
+            sphere_src.Update()
+
+            mapper = vtk.vtkPolyDataMapper()
+            mapper.SetInputConnection(sphere_src.GetOutputPort())
+
+            dot_act = vtk.vtkActor()
+            dot_act.SetMapper(mapper)
+            dot_act.GetProperty().SetColor(1.0, 0.05, 0.05)
+            dot_act.GetProperty().SetAmbient(0.65)
+            dot_act.GetProperty().SetDiffuse(0.85)
+            dot_act.GetProperty().SetSpecular(0.95)
+            dot_act.GetProperty().SetSpecularPower(45.0)
+
+            dot_act._is_asset_library_slot = True
+            dot_act._is_drainage_actor = True
+            dot_act._is_drainage_component = True
+            dot_act._slot_position = (cx, cy, cz)
+            dot_act._drainage_pos_key = layer_pos_key
+            dot_act._pipeline_layer_name = pipe_layer_name
+            dot_act._slot_orig_comp_name = orig_comp_name
+            dot_act._drainage_component_name = "Add Object from Assets Library"
+            dot_act._pipe_span = span
+            dot_act._drainage_chainage = chainage
+            dot_act.layer_folder = layer_folder
+            dot_act._drainage_component_details = f"Red placement point at ({cx:.2f}, {cy:.2f}, {cz:.2f}). Click to add new object from Assets Library."
+
+            if hasattr(self, 'renderer') and self.renderer:
+                self.renderer.AddActor(dot_act)
+            if not hasattr(self, '_removed_object_red_dots'):
+                self._removed_object_red_dots = []
+            if dot_act not in self._removed_object_red_dots:
+                self._removed_object_red_dots.append(dot_act)
+            if hasattr(self, 'drainage_culvert_actors') and dot_act not in self.drainage_culvert_actors:
+                self.drainage_culvert_actors.append(dot_act)
+            return dot_act
+        except Exception as e:
+            print(f"Error creating red dot slot: {e}")
+            return None
+
+    # ===== VEDANT CHANGE drainage_culvert_side_specific_json_and_actor_sync START | 04-11-2026 11:58 =====
+    # Side-aware matching so Left/Right culverts only record and filter their own removals and edits
+    @staticmethod
+    def _is_drainage_culvert_match(dc_dict, key_str):
+        if not key_str or not isinstance(dc_dict, dict):
+            return True
+        k_lower = str(key_str).lower()
+        r_mode = str(dc_dict.get('reference_mode') or (dc_dict.get('road_reference') or {}).get('reference_mode') or '').lower()
+        r_side = str(dc_dict.get('reference_side') or (dc_dict.get('road_reference') or {}).get('reference_side') or '').lower()
+        r_lane = str(dc_dict.get('reference_lane') or (dc_dict.get('road_reference') or {}).get('reference_lane') or '').lower()
+        if r_mode == 'below_road':
+            return ('below' in k_lower) and (not r_lane or r_lane in k_lower)
+        else:
+            return ('side' in k_lower or not r_mode) and (not r_side or r_side in k_lower)
+
+    def _save_removed_drainage_component_to_json(self, layer_folder, rem_entry):
+        try:
+            if not layer_folder:
+                return
+            import math
+            from json_manager import DesignConstructionManager
+            # 1. Save into pipeline_material_config.json
+            pipe_json = os.path.join(layer_folder, "pipeline_material_config.json")
+            if not os.path.exists(pipe_json):
+                pipe_json = DesignConstructionManager._find_pipeline_config_path(layer_folder)
+            if pipe_json and os.path.exists(pipe_json) and os.path.getsize(pipe_json) > 0:
+                with open(pipe_json, 'r', encoding='utf-8') as pf:
+                    content = pf.read().strip()
+                    pdata = json.loads(content) if content else {}
+                target_dc = None
+                if isinstance(pdata.get("pipeline_material_config"), dict):
+                    target_dc = pdata["pipeline_material_config"].get("drainage_culvert")
+                if not target_dc:
+                    target_dc = pdata.get("drainage_culvert")
+                # ===== VEDANT CHANGE library_asset_3d_actor_generators START | 04-11-2026 12:50 =====
+                # Purge stale edits from edited_components when component is removed so old asset does not reload
+                def _clean_edited_for_removal(dc_dict):
+                    if not isinstance(dc_dict, dict) or "edited_components" not in dc_dict:
+                        return
+                    r_c = rem_entry.get('center')
+                    r_ch = rem_entry.get('chainage')
+                    r_sp = rem_entry.get('span')
+                    r_nm = rem_entry.get('name')
+                    def _is_match(e):
+                        if r_c and e.get('slot_position'):
+                            d = math.sqrt(sum((a - b)**2 for a, b in zip(e['slot_position'], r_c)))
+                            if d <= 3.5:
+                                return True
+                        if r_ch is not None and e.get('chainage') is not None and abs(float(e['chainage']) - float(r_ch)) < 1.5:
+                            return True
+                        if r_sp and e.get('span') and abs(float(e['span'][0]) - float(r_sp[0])) < 1.5:
+                            return True
+                        if r_nm and e.get('component_name') == r_nm:
+                            return True
+                        return False
+                    dc_dict["edited_components"] = [e for e in dc_dict["edited_components"] if not _is_match(e)]
+
+                if isinstance(target_dc, list):
+                    for dc_item in target_dc:
+                        if isinstance(dc_item, dict) and self._is_drainage_culvert_match(dc_item, rem_entry.get('pos_key')):
+                            rem_list = dc_item.setdefault("removed_components", [])
+                            if not any(r.get('name') == rem_entry.get('name') and math.sqrt((r['center'][0]-rem_entry['center'][0])**2 + (r['center'][1]-rem_entry['center'][1])**2 + (r['center'][2]-rem_entry['center'][2])**2) <= 0.4 for r in rem_list if r.get('center')):
+                                rem_list.append(rem_entry)
+                            _clean_edited_for_removal(dc_item)
+                elif isinstance(target_dc, dict) and self._is_drainage_culvert_match(target_dc, rem_entry.get('pos_key')):
+                    rem_list = target_dc.setdefault("removed_components", [])
+                    if not any(r.get('name') == rem_entry.get('name') and math.sqrt((r['center'][0]-rem_entry['center'][0])**2 + (r['center'][1]-rem_entry['center'][1])**2 + (r['center'][2]-rem_entry['center'][2])**2) <= 0.4 for r in rem_list if r.get('center')):
+                        rem_list.append(rem_entry)
+                    _clean_edited_for_removal(target_dc)
+                # ===== VEDANT CHANGE library_asset_3d_actor_generators END | 04-11-2026 12:50 ===== 
+    # ===== VEDANT CHANGE drainage_culvert_side_specific_json_and_actor_sync END | 04-11-2026 11:58 ===== 
+                else:
+                    rem_list = pdata.setdefault("removed_components", [])
+                    if not any(r.get('name') == rem_entry.get('name') and math.sqrt((r['center'][0]-rem_entry['center'][0])**2 + (r['center'][1]-rem_entry['center'][1])**2 + (r['center'][2]-rem_entry['center'][2])**2) <= 0.4 for r in rem_list if r.get('center')):
+                        rem_list.append(rem_entry)
+                with open(pipe_json, 'w', encoding='utf-8') as pf:
+                    json.dump(pdata, pf, indent=4)
+
+            # 2. Also save into design_construction_config.json if present in layer_folder
+            des_json = os.path.join(layer_folder, "design_construction_config.json")
+            if os.path.exists(des_json) and os.path.getsize(des_json) > 0:
+                with open(des_json, 'r', encoding='utf-8') as df:
+                    ddata = json.load(df)
+                d_rem = ddata.setdefault("removed_components", [])
+                if not any(r.get('name') == rem_entry.get('name') and math.sqrt((r['center'][0]-rem_entry['center'][0])**2 + (r['center'][1]-rem_entry['center'][1])**2 + (r['center'][2]-rem_entry['center'][2])**2) <= 0.4 for r in d_rem if r.get('center')):
+                    d_rem.append(rem_entry)
+                with open(des_json, 'w', encoding='utf-8') as df:
+                    json.dump(ddata, df, indent=4)
+        except Exception as e:
+            print(f"Error persisting removed component to JSON: {e}")
+
+    def _clear_removed_drainage_component_from_json(self, layer_folder, cx, cy, cz):
+        try:
+            if not layer_folder:
+                return
+            import math
+            from json_manager import DesignConstructionManager
+            pipe_json = os.path.join(layer_folder, "pipeline_material_config.json")
+            if not os.path.exists(pipe_json):
+                pipe_json = DesignConstructionManager._find_pipeline_config_path(layer_folder)
+            if pipe_json and os.path.exists(pipe_json) and os.path.getsize(pipe_json) > 0:
+                with open(pipe_json, 'r', encoding='utf-8') as pf:
+                    content = pf.read().strip()
+                    pdata = json.loads(content) if content else {}
+                def _filter_list(lst):
+                    return [r for r in lst if not (r.get('center') and math.sqrt((r['center'][0]-cx)**2 + (r['center'][1]-cy)**2 + (r['center'][2]-cz)**2) <= 1.5)]
+                target_dc = None
+                if isinstance(pdata.get("pipeline_material_config"), dict):
+                    target_dc = pdata["pipeline_material_config"].get("drainage_culvert")
+                if not target_dc:
+                    target_dc = pdata.get("drainage_culvert")
+                if isinstance(target_dc, list):
+                    for dc_item in target_dc:
+                        if isinstance(dc_item, dict) and "removed_components" in dc_item:
+                            dc_item["removed_components"] = _filter_list(dc_item["removed_components"])
+                elif isinstance(target_dc, dict) and "removed_components" in target_dc:
+                    target_dc["removed_components"] = _filter_list(target_dc["removed_components"])
+                if "removed_components" in pdata:
+                    pdata["removed_components"] = _filter_list(pdata["removed_components"])
+                with open(pipe_json, 'w', encoding='utf-8') as pf:
+                    json.dump(pdata, pf, indent=4)
+        except Exception as e:
+            print(f"Error clearing removed component from JSON: {e}")
+
+    def _filter_removed_drainage_actors(self, current_actors, drainage_data, layer_folder, layer_pos_key, pipe_layer_name):
+        try:
+            import math
+            all_removed = []
+            if isinstance(drainage_data, dict):
+                all_removed.extend(drainage_data.get("removed_components", []))
+
+            # 1. Read from pipeline_material_config.json
+            from json_manager import DesignConstructionManager
+            pipe_json = os.path.join(layer_folder, "pipeline_material_config.json") if layer_folder else ""
+            if not pipe_json or not os.path.exists(pipe_json):
+                pipe_json = DesignConstructionManager._find_pipeline_config_path(layer_folder)
+            if pipe_json and os.path.exists(pipe_json) and os.path.getsize(pipe_json) > 0:
+                try:
+                    with open(pipe_json, 'r', encoding='utf-8') as pf:
+                        pj = json.load(pf)
+                    # ===== VEDANT CHANGE drainage_culvert_side_specific_json_and_actor_sync START | 04-11-2026 11:58 =====
+                    target_dc = pj.get("pipeline_material_config", {}).get("drainage_culvert") or pj.get("drainage_culvert") or pj
+                    if isinstance(target_dc, list):
+                        for d_it in target_dc:
+                            if isinstance(d_it, dict) and self._is_drainage_culvert_match(d_it, layer_pos_key):
+                                all_removed.extend(d_it.get("removed_components", []))
+                    elif isinstance(target_dc, dict) and self._is_drainage_culvert_match(target_dc, layer_pos_key):
+                        all_removed.extend(target_dc.get("removed_components", []))
+                    # ===== VEDANT CHANGE drainage_culvert_side_specific_json_and_actor_sync END | 04-11-2026 11:58 ===== 
+                    if "removed_components" in pj:
+                        all_removed.extend(pj["removed_components"])
+                except Exception:
+                    pass
+
+            # 2. Read from design_construction_config.json
+            if layer_folder:
+                des_json = os.path.join(layer_folder, "design_construction_config.json")
+                if os.path.exists(des_json) and os.path.getsize(des_json) > 0:
+                    try:
+                        with open(des_json, 'r', encoding='utf-8') as df:
+                            dj = json.load(df)
+                        if "removed_components" in dj:
+                            all_removed.extend(dj["removed_components"])
+                    except Exception:
+                        pass
+
+            # ===== VEDANT CHANGE drainage_culvert_side_specific_json_and_actor_sync START | 04-11-2026 11:58 =====
+            # 3. Read from in-memory session registry for matching culvert side
+            if hasattr(self, '_permanently_removed_drainage_objects'):
+                for k, r_list in self._permanently_removed_drainage_objects.items():
+                    if not layer_pos_key or self._is_drainage_culvert_match(drainage_data, k) or k == layer_pos_key:
+                        all_removed.extend(r_list)
+            # ===== VEDANT CHANGE drainage_culvert_side_specific_json_and_actor_sync END | 04-11-2026 11:58 ===== 
+
+            # Deduplicate by name and coordinates
+            unique_removed = []
+            for r in all_removed:
+                if not r or not r.get('center'):
+                    continue
+                rc = r['center']
+                rn = r.get('name', '')
+                if not any(u.get('name') == rn and math.sqrt((u['center'][0]-rc[0])**2 + (u['center'][1]-rc[1])**2 + (u['center'][2]-rc[2])**2) <= 0.4 for u in unique_removed):
+                    unique_removed.append(r)
+
+            if not unique_removed:
+                return current_actors
+
+            filtered = []
+            for act in current_actors:
+                if not act:
+                    continue
+                # ===== VEDANT CHANGE side_of_road_drainage_top_width_connect_road_edge START | 04-11-2026 12:28 =====
+                if getattr(act, '_is_asset_library_slot', False) or getattr(act, '_is_edited_component', False):
+                    filtered.append(act)
+                    continue
+                # ===== VEDANT CHANGE side_of_road_drainage_top_width_connect_road_edge END | 04-11-2026 12:28 ===== 
+
+                c_name = getattr(act, '_drainage_component_name', '')
+                if hasattr(act, 'GetCenter'):
+                    cx, cy, cz = act.GetCenter()
+                elif hasattr(act, 'GetBounds'):
+                    b = act.GetBounds()
+                    cx = (b[0] + b[1]) / 2.0
+                    cy = (b[2] + b[3]) / 2.0
+                    cz = (b[4] + b[5]) / 2.0
+                else:
+                    cx, cy, cz = 0.0, 0.0, 0.0
+
+                is_del = False
+                for rem in unique_removed:
+                    rem_name = rem.get('name', '')
+                    rem_c = rem.get('center')
+                    if rem_c:
+                        # ===== VEDANT CHANGE drainage_culvert_side_specific_json_and_actor_sync START | 04-11-2026 11:58 =====
+                        dist_xy = math.sqrt((cx - rem_c[0])**2 + (cy - rem_c[1])**2)
+                        dist = math.sqrt((cx - rem_c[0])**2 + (cy - rem_c[1])**2 + (cz - rem_c[2])**2)
+                        # VEDANT CHANGE preserve_embankment_drain_actors START | 06-11-2026 16:39 only exact removed records may suppress aggregate chute and toe drain actors
+                        c_name_low = str(c_name).lower()
+                        is_embankment_drain = any(w in c_name_low for w in ('chute', 'toe drain', 'toe pipe', 'stilling basin', 'energy dissipator'))
+                        if is_embankment_drain:
+                            remove_match = bool(rem_name and rem_name == c_name and dist <= 1.5)
+                        else:
+                            remove_match = (rem_name and rem_name == c_name and dist <= 1.5) or (not rem_name and dist <= 1.0) or (dist <= 0.75) or (dist_xy <= 0.6 and any(w in c_name_low for w in ['grate', 'pit', 'cover', 'chamber']))
+                        if remove_match:
+                            is_del = True
+                            break
+                        # VEDANT CHANGE preserve_embankment_drain_actors END | 06-11-2026 16:39
+                        # ===== VEDANT CHANGE drainage_culvert_side_specific_json_and_actor_sync END | 04-11-2026 11:58 ===== 
+
+                if is_del:
+                    try:
+                        if hasattr(self, 'renderer') and self.renderer:
+                            self.renderer.RemoveActor(act)
+                    except Exception:
+                        pass
+                else:
+                    filtered.append(act)
+
+            # ===== VEDANT CHANGE side_of_road_drainage_top_width_connect_road_edge START | 04-11-2026 12:28 =====
+            # Ensure red dot slots are displayed only for blank slots that do not have an active edited component
+            edited_comp_names = [e.get('component_name') for e in drainage_data.get('edited_components', []) if e.get('component_name')]
+            edited_positions = [e.get('slot_position') for e in drainage_data.get('edited_components', []) if e.get('slot_position')]
+
+            for rem in unique_removed:
+                # ===== VEDANT CHANGE embankment_pipe_dimensions_and_removal_options START | 11-11-2026 15:10 skip red dot for permanently removed objects =====
+                if rem.get('is_permanent') or rem.get('hide_red_dot'):
+                    continue
+                # ===== VEDANT CHANGE embankment_pipe_dimensions_and_removal_options END | 11-11-2026 15:10 =====
+                rem_c = rem.get('center')
+                if not rem_c:
+                    continue
+                # Skip red dot if an edited component was placed in this slot
+                if rem.get('name') in edited_comp_names or rem.get('slot_orig_comp_name') in edited_comp_names:
+                    continue
+                if any(math.sqrt(sum((a - b)**2 for a, b in zip(ep, rem_c))) <= 0.6 for ep in edited_positions):
+                    continue
+            # ===== VEDANT CHANGE side_of_road_drainage_top_width_connect_road_edge END | 04-11-2026 12:28 ===== 
+                rem_c = rem.get('center')
+                if not rem_c:
+                    continue
+                has_dot = False
+                if hasattr(self, '_removed_object_red_dots'):
+                    for d_act in self._removed_object_red_dots:
+                        if d_act and hasattr(d_act, 'GetCenter'):
+                            dc = d_act.GetCenter()
+                            if math.sqrt((dc[0]-rem_c[0])**2 + (dc[1]-rem_c[1])**2 + (dc[2]-rem_c[2])**2) <= 0.5:
+                                has_dot = True
+                                if hasattr(self, 'renderer') and self.renderer and not self.renderer.HasViewProp(d_act):
+                                    self.renderer.AddActor(d_act)
+                                if d_act not in filtered:
+                                    filtered.append(d_act)
+                                break
+                if not has_dot:
+                    # ===== VEDANT CHANGE asset_quick_config_dialog_and_series_shift START | 04-11-2026 10:48 =====
+                    dot_act = self._create_red_dot_slot(
+                        rem_c[0], rem_c[1], rem_c[2],
+                        layer_pos_key=layer_pos_key,
+                        pipe_layer_name=pipe_layer_name,
+                        orig_comp_name=rem.get('slot_orig_comp_name') or rem.get('name', 'Drainage Object'),
+                        span=rem.get('span'),
+                        chainage=rem.get('chainage'),
+                        layer_folder=layer_folder
+                    )
+                    # ===== VEDANT CHANGE asset_quick_config_dialog_and_series_shift END | 04-11-2026 10:48 =====
+                    if dot_act and dot_act not in filtered:
+                        filtered.append(dot_act)
+
+            return filtered
+        except Exception as e:
+            print(f"Error filtering removed drainage actors: {e}")
+            return current_actors
+    # ===== VEDANT CHANGE persistent_object_removal_across_layer_reload END | 04-11-2026 09:55 =====
+
+    # ===== VEDANT CHANGE fix_hud_action_split_and_target_slot START | 04-11-2026 11:08 =====
+    # Standalone method: Apply configured asset from library to all similar objects or single object slot with series shift
+    def apply_asset_configuration(self, config_result):
+        try:
+            if not config_result or not isinstance(config_result, dict):
+                return
+            scope = config_result.get("scope", "single")
+            values = config_result.get("values", {})
+            asset = config_result.get("asset")
+            target_slot = config_result.get("slot")
+
+            import math
+
+            # 1. Resolve pipeline config JSON file
+            layer_folder = getattr(target_slot, 'layer_folder', None) or getattr(self, 'current_pipeline_layer_path', None) or getattr(self, 'current_design_layer_path', None)
+            if not layer_folder or not os.path.exists(layer_folder):
+                subfolder = getattr(self, 'current_subfolder_type', 'designs')
+                base_dir = getattr(self, 'WORKSHEETS_BASE_DIR', '')
+                ws = getattr(self, 'current_worksheet_name', '')
+                lyr = getattr(self, 'current_layer_name', '')
+                if base_dir and ws and lyr:
+                    cand = os.path.join(base_dir, ws, subfolder, lyr)
+                    if os.path.exists(cand):
+                        layer_folder = cand
+
+            pipe_json = None
+            if layer_folder:
+                pipe_json = os.path.join(layer_folder, "pipeline_material_config.json")
+                if not os.path.exists(pipe_json):
+                    from json_manager import DesignConstructionManager
+                    pipe_json = DesignConstructionManager._find_pipeline_config_path(layer_folder)
+
+            if not pipe_json or not os.path.exists(pipe_json):
+                QMessageBox.warning(self, "Save Error", "Could not locate pipeline configuration file to save changes.")
+                return
+
+            with open(pipe_json, 'r', encoding='utf-8') as pf:
+                pdata = json.load(pf)
+
+            target_dc_list = None
+            if isinstance(pdata.get("pipeline_material_config"), dict):
+                target_dc_list = pdata["pipeline_material_config"].get("drainage_culvert")
+            if not target_dc_list:
+                target_dc_list = pdata.get("drainage_culvert")
+
+            slot_pos = getattr(target_slot, '_slot_position', (0.0, 0.0, 0.0))
+            pos_key = getattr(target_slot, '_drainage_pos_key', None)
+
+            # ===== VEDANT CHANGE drainage_culvert_side_specific_json_and_actor_sync START | 04-11-2026 11:58 =====
+            target_dc = None
+            if isinstance(target_dc_list, list):
+                for dc in target_dc_list:
+                    if self._is_drainage_culvert_match(dc, pos_key):
+                        target_dc = dc
+                        break
+                if not target_dc and target_dc_list:
+                    target_dc = target_dc_list[0]
+            elif isinstance(target_dc_list, dict):
+                target_dc = target_dc_list
+            else:
+                target_dc = pdata
+            # ===== VEDANT CHANGE drainage_culvert_side_specific_json_and_actor_sync END | 04-11-2026 11:58 ===== 
+
+            # ===== VEDANT CHANGE comprehensive_drainage_component_edit_dialogs START | 05-11-2026 12:45 =====
+            # Extract category from both config_result and asset so all components are recognized
+            cat_val = config_result.get("category", "")
+            if not cat_val and asset:
+                cat_val = getattr(asset, 'category', '') or (asset.get('category', '') if isinstance(asset, dict) else '')
+            cat_str = str(cat_val).lower()
+            asset_name_str = str(getattr(asset, 'name', '') if asset else (config_result.get("category", "Component").title()))
+
+            if scope == "all":
+                # Apply globally to connected category
+                # ===== VEDANT CHANGE hud_edit_value_series_flow START | 04-11-2026 15:07 =====
+                # Store configured library asset ID and name on category and clear stale individual overrides
+                aid = str(getattr(asset, 'id', '') or (asset.get('id', '') if isinstance(asset, dict) else '')).strip()
+                if "pipe" in cat_str:
+                    p_cfg = target_dc.setdefault("pipe", {})
+                    # ===== VEDANT CHANGE sync_pipe_diameter_and_thickness_update START | 11-11-2026 14:40 sync root diameter and thickness with pipe dict =====
+                    if "internal_diameter_mm" in values:
+                        new_dia = float(values["internal_diameter_mm"])
+                        p_cfg["internal_diameter_mm"] = new_dia
+                        target_dc["diameter_mm"] = new_dia
+                        target_dc["pipe_diameter_mm"] = new_dia
+                    if "wall_thickness_mm" in values:
+                        new_thick = float(values["wall_thickness_mm"])
+                        p_cfg["wall_thickness_mm"] = new_thick
+                        target_dc["thickness_mm"] = new_thick
+                        target_dc["pipe_thickness_mm"] = new_thick
+                    if "internal_diameter_mm" in values or "wall_thickness_mm" in values:
+                        id_mm = p_cfg.get("internal_diameter_mm", 1200.0)
+                        wt_mm = p_cfg.get("wall_thickness_mm", 100.0)
+                        out_d = float(id_mm + 2.0 * wt_mm)
+                        p_cfg["outer_diameter_mm"] = out_d
+                        target_dc["pipe_outer_diameter_bc_mm"] = out_d
+                    # ===== VEDANT CHANGE sync_pipe_diameter_and_thickness_update END | 11-11-2026 14:40 =====
+                    if "segment_length_m" in values:
+                        p_cfg["segment_length_m"] = float(values["segment_length_m"])
+                    if "material" in values:
+                        p_cfg["material"] = str(values["material"])
+                        target_dc["material"] = str(values["material"])
+                    if aid:
+                        p_cfg["asset_id"] = aid
+                        p_cfg["asset_name"] = asset_name_str
+                    # VEDANT CHANGE shoulder_toe_pipe_edit_sync START | 07-11-2026 13:13 direct update to shoulder pipeline on scope all
+                    target_name = str(getattr(target_slot, '_drainage_component_name', '') or getattr(target_slot, '_drainage_line_id', '')).lower()
+                    emb_cfg = target_dc.get('embankment_drain_network')
+                    if isinstance(emb_cfg, dict) and any(k in target_name for k in ('shoulder', 'toe')):
+                        drain_key = 'shoulder_drain' if 'shoulder' in target_name else 'toe_drain'
+                        drain_cfg = emb_cfg.setdefault(drain_key, {})
+                        nested_pipe = drain_cfg.setdefault('pipeline', {})
+                        nested_pipe['enabled'] = True
+
+                        dia_val = None
+                        for k in ('internal_diameter_mm', 'pipe_diameter_mm', 'pipe_dia_mm', 'diameter_mm'):
+                            if k in values:
+                                dia_val = float(values[k])
+                                break
+                        if dia_val is not None:
+                            nested_pipe['pipe_diameter_mm'] = dia_val
+                            nested_pipe['pipe_dia_mm'] = dia_val
+                            drain_cfg['pipe_diameter_mm'] = dia_val
+                            drain_cfg['pipe_dia_mm'] = dia_val
+
+                        th_val = None
+                        for k in ('wall_thickness_mm', 'pipe_thickness_mm', 'thickness_mm'):
+                            if k in values:
+                                th_val = float(values[k])
+                                break
+                        if th_val is not None:
+                            nested_pipe['pipe_thickness_mm'] = th_val
+                            drain_cfg['pipe_thickness_mm'] = th_val
+
+                        len_val = None
+                        for k in ('segment_length_m', 'pipe_segment_length_m', 'pipe_length_m'):
+                            if k in values:
+                                len_val = float(values[k])
+                                break
+                        if len_val is not None:
+                            nested_pipe['pipe_segment_length_m'] = len_val
+                            nested_pipe['pipe_length_m'] = len_val
+                            drain_cfg['pipe_segment_length_m'] = len_val
+                            drain_cfg['pipe_length_m'] = len_val
+
+                        mat_val = None
+                        for k in ('material', 'pipe_material'):
+                            if k in values:
+                                mat_val = str(values[k])
+                                break
+                        if mat_val:
+                            nested_pipe['pipe_material'] = mat_val
+                            drain_cfg['pipe_material'] = mat_val
+
+                        int_val = None
+                        for k in ('manhole_interval_m', 'interval_m', 'manhole_interval'):
+                            if k in values:
+                                int_val = float(values[k])
+                                break
+                        if int_val is not None:
+                            nested_pipe['manhole_interval_m'] = int_val
+                            drain_cfg['manhole_interval_m'] = int_val
+                    # // VEDANT CHANGE shoulder_toe_pipe_edit_sync END | 07-11-2026 13:13
+                    # ===== VEDANT CHANGE calculate_clear_distance_and_flush_pipe_connection START | 04-11-2026 16:22 =====
+                    # Compute and save clear distance between manhole outer walls, full pipes, and cut piece in JSON
+                    mh_int = float(target_dc.get("manhole", {}).get("interval_m", 30.0))
+                    mh_len = float(target_dc.get("manhole", {}).get("chamber_external_length_m") or target_dc.get("manhole", {}).get("chamber_length_m", 1.2))
+                    clear_mh_dist = max(0.0, mh_int - mh_len)
+                    cur_p_len = float(p_cfg.get("segment_length_m", 3.5))
+                    if cur_p_len > 0:
+                        n_full_p = int(clear_mh_dist // cur_p_len)
+                        r_cut_p = round(clear_mh_dist - (n_full_p * cur_p_len), 3)
+                        p_cfg["clear_distance_between_manholes_m"] = round(clear_mh_dist, 3)
+                        p_cfg["full_pipes_per_span"] = n_full_p
+                        p_cfg["flush_cut_pipe_length_m"] = r_cut_p
+                    # ===== VEDANT CHANGE calculate_clear_distance_and_flush_pipe_connection END | 04-11-2026 16:22 ===== 
+
+                elif "shoulder" in cat_str:
+                    # VEDANT CHANGE shoulder_drain_edit_persistence START | 06-11-2026 16:39 save shoulder geometry edits to its existing embankment JSON section
+                    shoulder_cfg = target_dc.setdefault('embankment_drain_network', {}).setdefault('shoulder_drain', {})
+                    for key, aliases in {
+                        'base_width_m': ('base_width_m', 'width_m'),
+                        'depth_m': ('depth_m', 'depth'),
+                        'pcc_thickness_mm': ('pcc_thickness_mm', 'lining_thickness_mm'),
+                        'length_m': ('length_m', 'drain_length_m'),
+                    }.items():
+                        for alias in aliases:
+                            if alias in values:
+                                shoulder_cfg[key] = values[alias]
+                                break
+                    # VEDANT CHANGE shoulder_drain_edit_persistence END | 06-11-2026 16:39
+                elif "chute" in cat_str:
+                    # VEDANT CHANGE chute_drain_edit_persistence START | 06-11-2026 16:39 save chute geometry edits to the existing embankment JSON section
+                    chute_cfg = target_dc.setdefault('embankment_drain_network', {}).setdefault('chute_drain', {})
+                    for key in ('base_width_m', 'depth_m', 'lining_thickness_mm', 'spacing_m', 'interval_m'):
+                        if key in values:
+                            chute_cfg[key] = values[key]
+                    # VEDANT CHANGE chute_drain_edit_persistence END | 06-11-2026 16:39
+                elif "manhole" in cat_str or "chamber" in cat_str:
+                    # ===== VEDANT CHANGE dedicated_separate_component_edit_dialogs START | 04-11-2026 17:02 =====
+                    # Preserve normal procedural manhole without forcing library asset_id unless explicitly chosen
+                    m_cfg = target_dc.setdefault("manhole", {})
+                    for k in ["chamber_length_m", "chamber_width_m", "sump_depth_m", "wall_thickness_mm", "cover_class", "chamber_diameter_m", "interval_m"]:
+                        if k in values:
+                            m_cfg[k] = values[k]
+                    is_lib = config_result.get("is_library_asset", True)
+                    if aid and is_lib:
+                        m_cfg["asset_id"] = aid
+                        m_cfg["asset_name"] = asset_name_str
+                    elif not is_lib:
+                        m_cfg.pop("asset_id", None)
+                        m_cfg.pop("asset_name", None)
+
+                    # Recalculate clear distance between manhole outer walls, full pipes, and flush cut piece
+                    t_wall_m = float(m_cfg.get("wall_thickness_mm", 230.0)) / 1000.0
+                    m_int_l = float(m_cfg.get("chamber_length_m", 1.2))
+                    m_ext_l = float(m_cfg.get("chamber_external_length_m") or (m_int_l + 2.0 * t_wall_m))
+                    m_spacing = float(m_cfg.get("interval_m", 30.0))
+                    clear_mh_dist = max(0.0, m_spacing - m_ext_l)
+                    p_cfg = target_dc.setdefault("pipe", {})
+                    cur_p_len = float(p_cfg.get("segment_length_m", 3.5))
+                    p_cfg["clear_distance_between_manholes_m"] = round(clear_mh_dist, 3)
+                    if cur_p_len > 0:
+                        p_cfg["full_pipes_per_span"] = int(clear_mh_dist // cur_p_len)
+                        p_cfg["flush_cut_pipe_length_m"] = round(clear_mh_dist - (p_cfg["full_pipes_per_span"] * cur_p_len), 3)
+                    # ===== VEDANT CHANGE dedicated_separate_component_edit_dialogs END | 04-11-2026 17:02 ===== 
+
+                elif "inlet" in cat_str or "mouth" in cat_str:
+                    w_cfg = target_dc.setdefault("water_mouths", {})
+                    for k in ["grate_length_mm", "grate_width_mm", "chute_dia_mm", "open_ratio_pct"]:
+                        if k in values:
+                            w_cfg[k] = values[k]
+                    if aid:
+                        w_cfg["asset_id"] = aid
+                        w_cfg["asset_name"] = asset_name_str
+
+                elif "bedding" in cat_str or "foundation" in cat_str:
+                    b_cfg = target_dc.setdefault("pcc_bedding", {})
+                    for k in ["bedding_thickness_m", "bedding_width_m", "concrete_mix", "cradle_type"]:
+                        if k in values:
+                            b_cfg[k] = values[k]
+                    if aid:
+                        b_cfg["asset_id"] = aid
+                        b_cfg["asset_name"] = asset_name_str
+
+                elif "excavation" in cat_str or "trench" in cat_str:
+                    e_cfg = target_dc.setdefault("excavation", {})
+                    ed_cfg = target_dc.setdefault("excavation_details", {})
+                    cf_cfg = target_dc.setdefault("concrete_filling", {})
+                    e_cfg["enabled"] = True
+                    ed_cfg["enabled"] = True
+                    for k in ["base_width_m", "excavation_width_m", "excavation_depth_m", "depth_m", "depth_from_road_m",
+                              "trench_side_slope_ratio", "side_slope_ratio", "channel_side_slope_z", "channel_berm_width_m",
+                              "earth_cover_height_m", "excavation_type", "trench_box_plate_thickness_mm", "trench_box_clearance_m"]:
+                        if k in values:
+                            e_cfg[k] = values[k]
+                            ed_cfg[k] = values[k]
+                    for k in ["concrete_grade", "encasement_thickness_mm"]:
+                        if k in values:
+                            cf_cfg[k] = values[k]
+
+                    # VEDANT CHANGE sync_excavation_dialog_values START | 06-11-2026 15:22 synchronize excavation values to shoulder drain, root keys, and trench calculations
+                    new_w = float(values.get("base_width_m") or values.get("excavation_width_m") or e_cfg.get("base_width_m") or 1.20)
+                    new_d = float(values.get("excavation_depth_m") or values.get("depth_m") or values.get("depth_from_road_m") or e_cfg.get("excavation_depth_m") or 1.80)
+                    new_cov = float(values.get("earth_cover_height_m") or e_cfg.get("earth_cover_height_m") or 0.25)
+                    new_slope = float(values.get("trench_side_slope_ratio") or values.get("side_slope_ratio") or values.get("channel_side_slope_z") or 1.0)
+                    new_type = str(values.get("excavation_type") or e_cfg.get("excavation_type") or "Open Cut Sloped Trench (IS 3764)")
+
+                    target_dc["excavation_width_m"] = new_w
+                    target_dc["excavation_depth_m"] = new_d
+                    target_dc["earth_cover_height_m"] = new_cov
+
+                    # If drainage has embankment_drain_network, update shoulder_drain excavation as well
+                    if "embankment_drain_network" in target_dc and isinstance(target_dc["embankment_drain_network"], dict):
+                        sh_d = target_dc["embankment_drain_network"].setdefault("shoulder_drain", {})
+                        sh_d["base_width_m"] = new_w
+                        sh_d["depth_m"] = new_d
+                        sh_d["side_slope"] = new_slope
+                        sh_d["excavation_type"] = new_type
+                        sh_d_exc = sh_d.setdefault("excavation", {})
+                        sh_d_exc["base_width_m"] = new_w
+                        sh_d_exc["depth_m"] = new_d
+                        sh_d_exc["side_slope"] = new_slope
+                        sh_d_exc["excavation_type"] = new_type
+
+                    # If open drainage, sync open_drain
+                    if "open_drain" in target_dc and isinstance(target_dc["open_drain"], dict):
+                        target_dc["open_drain"]["base_width_m"] = new_w
+                        target_dc["open_drain"]["depth_m"] = new_d
+
+                    # Synchronize calc_trench
+                    if "calc_trench" in target_dc and isinstance(target_dc["calc_trench"], dict):
+                        target_dc["calc_trench"]["trench_width_bd_mm"] = round(new_w * 1000.0, 1)
+                        target_dc["calc_trench"]["trench_depth_hd_mm"] = round(new_d * 1000.0, 1)
+                        target_dc["calc_trench"]["earth_cover_height_m"] = round(new_cov, 3)
+                        target_dc["calc_trench"]["earth_cover_height_mm"] = round(new_cov * 1000.0, 1)
+                    # VEDANT CHANGE sync_excavation_dialog_values END | 06-11-2026 15:22
+
+                elif "cover" in cat_str or "slab" in cat_str:
+                    c_cfg = target_dc.setdefault("top_cover", {})
+                    for k in ["cover_thickness_mm", "cover_thickness_m", "cover_width_m", "cover_type", "steel_grade"]:
+                        if k in values:
+                            c_cfg[k] = values[k]
+                    if aid:
+                        c_cfg["asset_id"] = aid
+                        c_cfg["asset_name"] = asset_name_str
+
+                elif "catchpit" in cat_str or "catch_pit" in cat_str or "catch" in cat_str:
+                    cp_cfg = target_dc.setdefault("catch_pit", {})
+                    emb_cp = target_dc.setdefault("embankment_drain_network", {}).setdefault("catch_pit", {})
+                    for k in ["inside_length_m", "inside_width_m", "wall_thickness_mm", "sump_depth_m", "grate_type", "feeder_dia_mm"]:
+                        if k in values:
+                            cp_cfg[k] = values[k]
+                            emb_cp[k] = values[k]
+                    if aid:
+                        cp_cfg["asset_id"] = aid
+                        cp_cfg["asset_name"] = asset_name_str
+
+                # Clear old single-object edits of this category in this series so the series change applies to ALL connected objects
+                if "edited_components" in target_dc and isinstance(target_dc["edited_components"], list):
+                    comp_cat_key = (
+                        "pipe" if "pipe" in cat_str else (
+                            "manhole" if "manhole" in cat_str or "chamber" in cat_str else (
+                                "mouth" if "mouth" in cat_str or "inlet" in cat_str else (
+                                    "excavation" if "excavation" in cat_str or "trench" in cat_str else (
+                                        "bedding" if "bedding" in cat_str or "foundation" in cat_str else (
+                                            "cover" if "cover" in cat_str or "slab" in cat_str else (
+                                                "catchpit" if "catchpit" in cat_str or "catch" in cat_str else "other"
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                    def _matches_cat(e):
+                        e_type = str(e.get("type", "")).lower()
+                        e_name = str(e.get("component_name", "")).lower()
+                        if comp_cat_key == "pipe":
+                            return e_type == "pipe" or "pipe" in e_name
+                        elif comp_cat_key == "manhole":
+                            return e_type == "manhole" or any(k in e_name for k in ["manhole", "chamber", "pit", "grate"])
+                        elif comp_cat_key == "mouth":
+                            return e_type == "mouth" or any(k in e_name for k in ["mouth", "inlet", "gully"])
+                        elif comp_cat_key == "excavation":
+                            return e_type == "excavation" or any(k in e_name for k in ["excavat", "trench", "cut"])
+                        elif comp_cat_key == "bedding":
+                            return e_type == "bedding" or any(k in e_name for k in ["bedding", "pcc", "cradle", "foundation"])
+                        elif comp_cat_key == "cover":
+                            return e_type == "cover" or any(k in e_name for k in ["cover", "slab"])
+                        elif comp_cat_key == "catchpit":
+                            return e_type == "catchpit" or any(k in e_name for k in ["catchpit", "catch pit", "catch_pit", "drop inlet"])
+                        return False
+                    target_dc["edited_components"] = [e for e in target_dc["edited_components"] if not _matches_cat(e)]
+                # ===== VEDANT CHANGE hud_edit_value_series_flow END | 04-11-2026 15:07 =====
+
+                # Remove from removed_components using 2D distance so Z differences never block reload
+                if target_slot and "removed_components" in target_dc:
+                    target_dc["removed_components"] = [
+                        r for r in target_dc["removed_components"]
+                        if not (r.get('center') and math.sqrt((r['center'][0] - slot_pos[0])**2 + (r['center'][1] - slot_pos[1])**2) <= 1.5)
+                    ]
+            else:
+                # Apply to single object slot under 'edited_components'
+                chainage = getattr(target_slot, '_drainage_chainage', None)
+                span = getattr(target_slot, '_pipe_span', None)
+                if chainage is None and span:
+                    chainage = span[0]
+                if chainage is None and slot_pos:
+                    chainage = slot_pos[0]
+
+                # ===== VEDANT CHANGE library_asset_3d_actor_generators START | 04-11-2026 12:50 =====
+                # Replace stale edits matching this slot by chainage, span, distance, or name so old asset is purged
+                edited_list = target_dc.setdefault("edited_components", [])
+                orig_name = getattr(target_slot, '_slot_orig_comp_name', None)
+                def _is_same_slot(e):
+                    if e.get('slot_position') and slot_pos:
+                        d = math.sqrt(sum((a - b)**2 for a, b in zip(e['slot_position'], slot_pos)))
+                        if d <= 3.5:
+                            return True
+                    e_ch = e.get('chainage')
+                    if chainage is not None and e_ch is not None and abs(float(e_ch) - float(chainage)) < 1.5:
+                        return True
+                    e_sp = e.get('span')
+                    if span and e_sp and (abs(float(span[0]) - float(e_sp[0])) < 1.5 or abs(float(span[1]) - float(e_sp[1])) < 1.5):
+                        return True
+                    if orig_name and e.get('component_name') == orig_name:
+                        return True
+                    return False
+
+                edited_list = [e for e in edited_list if not _is_same_slot(e)]
+                # ===== VEDANT CHANGE library_asset_3d_actor_generators END | 04-11-2026 12:50 ===== 
+
+                comp_type = "pipe" if "pipe" in cat_str else ("manhole" if "manhole" in cat_str or "chamber" in cat_str else ("mouth" if "mouth" in cat_str or "inlet" in cat_str else "custom"))
+                # ===== VEDANT CHANGE eliminate_manhole_clash_and_clean_pipe_connection START | 04-11-2026 17:25 =====
+                # Only store asset_id if explicit library asset chosen, preventing procedural component override
+                is_lib = config_result.get("is_library_asset", True)
+                new_entry = {
+                    "component_name": getattr(target_slot, '_slot_orig_comp_name', asset_name_str),
+                    "pos_key": pos_key,
+                    "slot_position": list(slot_pos),
+                    "chainage": float(chainage) if chainage is not None else 0.0,
+                    "span": list(span) if span else None,
+                    "type": comp_type,
+                    "asset_id": getattr(asset, 'id', '') if is_lib else "",
+                    "asset_name": asset_name_str if is_lib else getattr(target_slot, '_slot_orig_comp_name', "Standard Component"),
+                    "edited_values": values
+                }
+                # ===== VEDANT CHANGE eliminate_manhole_clash_and_clean_pipe_connection END | 04-11-2026 17:25 =====
+                edited_list.append(new_entry)
+                target_dc["edited_components"] = edited_list
+                target_name = str(getattr(target_slot, '_drainage_component_name', '') or getattr(target_slot, '_drainage_line_id', '')).lower()
+                emb_cfg = target_dc.get('embankment_drain_network')
+                # VEDANT CHANGE embankment_single_drain_edit_persistence START | 06-11-2026 16:39 persist single shoulder/chute geometry edits to the JSON sections consumed by those renderers
+                if isinstance(emb_cfg, dict) and ('chute' in cat_str or 'chute' in target_name):
+                    chute_cfg = emb_cfg.setdefault('chute_drain', {})
+                    for key, aliases in {
+                        'base_width_m': ('base_width_m', 'width_m'),
+                        'depth_m': ('depth_m', 'depth'),
+                        'lining_thickness_mm': ('lining_thickness_mm', 'pcc_thickness_mm'),
+                        'spacing_m': ('spacing_m', 'interval_m'),
+                    }.items():
+                        for alias in aliases:
+                            if alias in values:
+                                chute_cfg[key] = values[alias]
+                                break
+                elif comp_type != 'pipe' and isinstance(emb_cfg, dict) and ('shoulder' in cat_str or 'shoulder' in target_name):
+                    shoulder_cfg = emb_cfg.setdefault('shoulder_drain', {})
+                    for key, aliases in {
+                        'base_width_m': ('base_width_m', 'width_m'),
+                        'depth_m': ('depth_m', 'depth'),
+                        'pcc_thickness_mm': ('pcc_thickness_mm', 'lining_thickness_mm'),
+                        'length_m': ('length_m', 'drain_length_m'),
+                    }.items():
+                        for alias in aliases:
+                            if alias in values:
+                                shoulder_cfg[key] = values[alias]
+                                break
+                # VEDANT CHANGE embankment_single_drain_edit_persistence END | 06-11-2026 16:39
+                # VEDANT CHANGE shoulder_toe_pipe_edit_sync START | 07-11-2026 13:13 isolate single pipe edit to edited_components without overwriting global pipeline
+                # Single component pipe edits remain exclusively in target_dc['edited_components'] to avoid overwriting baseline series
+                # // VEDANT CHANGE shoulder_toe_pipe_edit_sync END | 07-11-2026 13:13
+
+                # Remove from removed_components since it's now placed as an edited component
+                if target_slot and "removed_components" in target_dc:
+                    target_dc["removed_components"] = [
+                        r for r in target_dc["removed_components"]
+                        if not (r.get('center') and math.sqrt(sum((a - b)**2 for a, b in zip(r['center'], slot_pos))) <= 0.6)
+                    ]
+
+            # ===== VEDANT CHANGE drainage_culvert_side_specific_json_and_actor_sync START | 04-11-2026 11:58 =====
+            # Clear slot from in-memory session removals so reload doesn't re-delete the newly placed component
+            if hasattr(self, '_permanently_removed_drainage_objects'):
+                for k in list(self._permanently_removed_drainage_objects.keys()):
+                    self._permanently_removed_drainage_objects[k] = [
+                        r for r in self._permanently_removed_drainage_objects[k]
+                        if not (r.get('center') and math.sqrt((r['center'][0] - slot_pos[0])**2 + (r['center'][1] - slot_pos[1])**2) <= 1.5)
+                    ]
+            # ===== VEDANT CHANGE drainage_culvert_side_specific_json_and_actor_sync END | 04-11-2026 11:58 =====
+
+            # Save pipeline_material_config.json
+            with open(pipe_json, 'w', encoding='utf-8') as pf:
+                json.dump(pdata, pf, indent=4)
+
+            # Remove red dot actor from viewer
+            if target_slot and hasattr(self, 'renderer') and self.renderer:
+                try:
+                    self.renderer.RemoveActor(target_slot)
+                    if hasattr(self, '_removed_object_red_dots') and target_slot in self._removed_object_red_dots:
+                        self._removed_object_red_dots.remove(target_slot)
+                    if hasattr(self, 'drainage_culvert_actors') and target_slot in self.drainage_culvert_actors:
+                        self.drainage_culvert_actors.remove(target_slot)
+                except Exception:
+                    pass
+
+            if hasattr(self, '_drainage_ram_cache'):
+                self._drainage_ram_cache.clear()
+
+            # Refresh 3D visualization
+            if hasattr(self, 'visualize_drainage_culvert'):
+                self.visualize_drainage_culvert(target_dc, layer_path=layer_folder)
+
+            if hasattr(self, 'vtk_widget') and self.vtk_widget:
+                self.vtk_widget.GetRenderWindow().Render()
+
+            if hasattr(self, 'statusBar') and self.statusBar():
+                self.statusBar().showMessage(f"✔ Successfully configured {asset_name_str} ({'All Similar' if scope == 'all' else 'Single Object'}).", 5000)
+            # Ensure window stays active and foregrounded so user is not kicked out to background
+            if hasattr(self, 'activateWindow'):
+                self.activateWindow()
+                self.raise_()
+                self.setFocus()
+            # ===== VEDANT CHANGE comprehensive_drainage_component_edit_dialogs END | 05-11-2026 12:45 =====
+            return
+
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            QMessageBox.critical(self, "Configuration Error", f"Could not apply asset configuration: {e}")
+            return
+    # ===== VEDANT CHANGE fix_hud_action_split_and_target_slot END | 04-11-2026 11:08 =====
+
+    # ===== VEDANT CHANGE direct_add_default_drainage_system START | 11-11-2026 18:05 direct add drainage system from assets with clean replacement =====
+    def apply_drainage_system_configuration(self, config_result):
+        """
+        Receives standard default drainage culvert or pipeline system JSON from AddDrainageSystemDialog,
+        persists it into the target pipelayer folder's pipeline_material_config.json via DesignConstructionManager,
+        and triggers visualize_drainage_culvert to render the network in the 3D scene.
+        Replaces previous drainage on the same layer and side reference.
+        """
+        try:
+            if not config_result or not isinstance(config_result, dict):
+                return
+
+            system_data = config_result.get("system_json")
+            if not system_data or not isinstance(system_data, dict):
+                return
+
+            pipelayer_name = str(config_result.get("pipelayer_name") or system_data.get("selected_pipeline_layer", "pipelayer1")).strip()
+
+            # Resolve target pipeline layer folder
+            layer_folder = config_result.get("pipeline_folder")
+            if not layer_folder or not os.path.exists(layer_folder):
+                base_dir = getattr(self, 'WORKSHEETS_BASE_DIR', '')
+                ws = getattr(self, 'current_worksheet_name', '')
+                if base_dir and ws:
+                    cand = os.path.join(base_dir, ws, "pipeline", pipelayer_name)
+                    layer_folder = cand
+                else:
+                    user_id = str(getattr(self, 'current_user_id', '126158'))
+                    ws = getattr(self, 'current_worksheet_name', 'worksheet 11-11-2026')
+                    cand = os.path.join(r"C:\3D_Tool\user", user_id, "road", ws, "pipeline", pipelayer_name)
+                    layer_folder = cand
+
+            os.makedirs(layer_folder, exist_ok=True)
+            pipe_json_path = os.path.join(layer_folder, "pipeline_material_config.json")
+
+            # Persist drainage system JSON into pipeline_material_config using DesignConstructionManager.set_drainage_culvert
+            from json_manager import DesignConstructionManager
+            DesignConstructionManager.set_drainage_culvert(layer_folder, system_data)
+
+            # Clear drainage caches and active spans so replacement works cleanly
+            if hasattr(self, '_drainage_ram_cache'):
+                self._drainage_ram_cache.clear()
+            if hasattr(self, '_active_drainage_spans'):
+                for k_sp in list(self._active_drainage_spans.keys()):
+                    if k_sp.startswith(f"{pipelayer_name}_"):
+                        del self._active_drainage_spans[k_sp]
+
+            # Set as current layer folder
+            self.current_pipeline_layer_path = layer_folder
+            self.current_pipeline_layer_name = pipelayer_name
+            if not hasattr(self, '_eye_open_states'):
+                self._eye_open_states = {}
+            self._eye_open_states[layer_folder] = True
+
+            # Cleanly remove existing 3D actors belonging to this pipelayer / side reference
+            ref_mode = (system_data.get('road_reference') or {}).get('reference_mode', 'side_of_road')
+            ref_side = (system_data.get('road_reference') or {}).get('reference_side', 'Right')
+            ref_lane = (system_data.get('road_reference') or {}).get('reference_lane')
+            pos_key = f"{ref_mode}_{ref_lane if ref_mode == 'below_road' else ref_side}".strip().lower()
+            layer_pos_key = f"{pipelayer_name}_{pos_key}"
+
+            if hasattr(self, 'drainage_culvert_actors_by_pos') and self.renderer:
+                keys_to_clean = {
+                    layer_pos_key, pos_key,
+                    f"closed_drainage_{layer_pos_key}", f"open_drainage_{layer_pos_key}",
+                    f"{pipelayer_name}_side_of_road_{str(ref_side).lower()}",
+                    f"side_of_road_{str(ref_side).lower()}"
+                }
+                for k in keys_to_clean:
+                    if k in self.drainage_culvert_actors_by_pos:
+                        for old_act in self.drainage_culvert_actors_by_pos[k]:
+                            try:
+                                self.renderer.RemoveActor(old_act)
+                            except Exception:
+                                pass
+                        self.drainage_culvert_actors_by_pos[k] = []
+
+            # Render 3D scene with newly added drainage culvert actors
+            if hasattr(self, 'visualize_drainage_culvert'):
+                self.visualize_drainage_culvert(system_data, layer_path=layer_folder)
+
+            if hasattr(self, 'renderer') and self.renderer:
+                self.renderer.ResetCameraClippingRange()
+
+            if hasattr(self, 'vtk_widget') and self.vtk_widget:
+                self.vtk_widget.GetRenderWindow().Render()
+
+            sys_name = system_data.get("asset_name") or config_result.get("asset", {}).get("name", "Drainage System")
+            if hasattr(self, 'statusBar') and self.statusBar():
+                self.statusBar().showMessage(f"✔ Successfully added {sys_name} to {pipelayer_name} and rendered in 3D!", 6000)
+
+            if hasattr(self, 'activateWindow'):
+                self.activateWindow()
+                self.raise_()
+                self.setFocus()
+
+            QMessageBox.information(
+                self,
+                "Drainage System Added",
+                f"✔ Successfully added '{sys_name}' to layer '{pipelayer_name}'.\n\n"
+                f"Configuration saved to:\n{pipe_json_path}\n\n"
+                "The drainage system has been loaded and rendered in the 3D scene."
+            )
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            QMessageBox.warning(self, "Error Adding Drainage System", f"Failed to add drainage system: {e}")
+    # ===== VEDANT CHANGE direct_add_default_drainage_system END | 11-11-2026 18:05 =====
+
+
+
+
     # ===== VEDANT CHANGE select_all_line_connected_only_and_deselect_on_click START | 30-10-2026 12:15 =====
+
+    # ===== VEDANT CHANGE manhole_angle_and_pipe_preview_and_isolated_placement START | 05-11-2026 15:40 =====
+    # Connect angle fitting OR branch pipe independently based strictly on user demand at exact pipe invert axis elevation
+    def connect_angle_branch_pipeline(self, branch_data):
+        try:
+            if not branch_data or not isinstance(branch_data, dict):
+                return
+            target_slot = branch_data.get("slot")
+            place_mode = branch_data.get("place_mode", "angle_only" if branch_data.get("fitting_id") != "DIRECT_PIPE" else "pipe_only")
+            side_key = branch_data.get("side_key", "shoulder_left")
+            side_label = branch_data.get("side_label", "Shoulder Drain (+Y)")
+            fitting_id = branch_data.get("fitting_id", "DIRECT_PIPE")
+            fitting_name = branch_data.get("fitting_name", "Branch Connection")
+            dia_mm = float(branch_data.get("diameter_mm", 900.0))
+            len_m = float(branch_data.get("length_m", 3.5))
+            mat_str = branch_data.get("material", "Precast RCC Concrete Spun Pipe")
+            slope_pct = float(branch_data.get("slope_pct", 1.5))
+
+            import math
+            import vtk
+            import numpy as np
+            from assetslibrary import create_library_asset_actor, create_branch_pipe_polydata, _make_pipe_hollow
+
+            # Resolve coordinates and orientation frame
+            if hasattr(target_slot, 'GetCenter'):
+                cx, cy, cz = target_slot.GetCenter()
+            elif hasattr(target_slot, 'GetBounds'):
+                b = target_slot.GetBounds()
+                cx = (b[0] + b[1]) / 2.0
+                cy = (b[2] + b[3]) / 2.0
+                cz = (b[4] + b[5]) / 2.0
+            else:
+                cx, cy, cz = 0.0, 0.0, 0.0
+
+            slot_pos = getattr(target_slot, '_slot_position', (cx, cy, cz))
+            chainage = getattr(target_slot, '_drainage_chainage', slot_pos[0])
+
+            # Resolve road frame at chainage
+            dk = np.array([1.0, 0.0, 0.0])
+            pk = np.array([0.0, 1.0, 0.0])
+            up = np.array([0.0, 0.0, 1.0])
+            try:
+                spline = getattr(self, 'centerline_spline', None)
+                if spline is not None:
+                    c_pt, pk_s, dk_s, sz_s = self._get_road_frame_at_chainage(chainage)
+                    if pk_s is not None: pk = np.array(pk_s)
+                    if dk_s is not None: dk = np.array(dk_s)
+            except Exception:
+                pass
+
+            comp_name = getattr(target_slot, '_slot_orig_comp_name', getattr(target_slot, '_drainage_component_name', 'Conduit'))
+            comp_lower = str(comp_name).lower()
+            is_pipe_target = any(k in comp_lower for k in ['pipe', 'conduit', 'culvert', 'rcc', 'upvc', 'hdpe', 'barrel']) or ('manhole' not in comp_lower and 'chamber' not in comp_lower and 'pit' not in comp_lower)
+
+            # ===== VEDANT CHANGE pipe_direct_flow_diversion_and_slope_direction START | 05-11-2026 16:10 =====
+            # Calculate physically authentic branch unit direction vector (diverting forward with downstream slope)
+            if side_key in ('skew_forward', 'forward_left') or ('left' in side_key and '45' in side_label.lower()):
+                u_dir = (dk + pk) / np.linalg.norm(dk + pk) # 45 deg forward-left to shoulder
+            elif side_key in ('skew_forward_right', 'forward_right') or ('right' in side_key and '45' in side_label.lower()):
+                u_dir = (dk - pk) / np.linalg.norm(dk - pk) # 45 deg forward-right to median
+            elif 'left' in side_key or 'shoulder' in side_key or side_key == 'shoulder_left':
+                u_dir = pk # 90 deg lateral left to shoulder
+            elif 'right' in side_key or 'median' in side_key or side_key == 'median_right':
+                u_dir = -pk # 90 deg lateral right to median
+            elif 'downstream' in side_key or 'outlet' in side_key:
+                u_dir = dk
+            elif 'upstream' in side_key or 'inlet' in side_key:
+                u_dir = -dk
+            else:
+                u_dir = (dk + pk) / np.linalg.norm(dk + pk)
+
+            r_in_m = dia_mm / 2000.0
+            r_out_m = r_in_m + 0.06
+            r_pipe = r_out_m
+
+            if is_pipe_target:
+                # Direct Pipe Connection: attaches seamlessly at pipe conduit wall at (cx, cy, cz)
+                mh_radius = r_out_m
+                pipe_axis_z = float(cz)
+            else:
+                # Manhole Connection: attaches at chamber wall at exact pipe invert axis
+                mh_radius = 0.75
+                if hasattr(self, '_get_manhole_half_len_at'):
+                    try:
+                        mh_radius = self._get_manhole_half_len_at(chainage)
+                    except Exception:
+                        pass
+                # VEDANT CHANGE manhole_side_port_uses_json_width START | 06-11-2026 16:09 Place side ports using the chamber dimension along the selected direction
+                drain_cfg = getattr(target_slot, '_drainage_data', {}) or {}
+                mh_cfg = drain_cfg.get('manhole') or {}
+                slot_name = str(getattr(target_slot, '_slot_orig_comp_name', comp_name))
+                slot_chainage = getattr(target_slot, '_drainage_chainage', chainage)
+                for ec in reversed(drain_cfg.get('edited_components', [])):
+                    ec_name = str(ec.get('component_name', ''))
+                    ec_span = ec.get('span')
+                    ec_chainage = ec.get('chainage')
+                    is_slot_edit = (ec_name == slot_name) or (ec_span and abs(float(ec_span[0]) - float(slot_chainage)) < 1.2) or (ec_chainage is not None and abs(float(ec_chainage) - float(slot_chainage)) < 1.2)
+                    if is_slot_edit and ('manhole' in ec_name.lower() or 'chamber' in ec_name.lower() or ec.get('type') in ('manhole', 'chamber')):
+                        mh_cfg = dict(mh_cfg)
+                        mh_cfg.update(ec.get('edited_values') or {})
+                        if ec.get('asset_id'):
+                            mh_cfg['asset_id'] = ec['asset_id']
+                        break
+                mh_aid = str(mh_cfg.get('asset_id', '')).upper()
+                wall_m = float(mh_cfg.get('wall_thickness_mm', 150.0)) / 1000.0
+                if mh_aid in ('DR-MNH-006', 'DR-MNH-007', 'DR-MNH-008', 'DR-MNH-009') or 'circular' in str(mh_cfg.get('chamber_shape', '')).lower() or mh_cfg.get('chamber_diameter_m') is not None:
+                    mh_radius = float(mh_cfg.get('chamber_diameter_m') or 1.5) / 2.0
+                    half_width = mh_radius
+                else:
+                    ext_len = mh_cfg.get('chamber_external_length_m')
+                    if ext_len is None and mh_cfg.get('chamber_length_m') is not None:
+                        ext_len = float(mh_cfg['chamber_length_m']) + 2.0 * wall_m
+                    half_length = float(ext_len) / 2.0 if ext_len is not None else mh_radius
+                    ext_width = mh_cfg.get('chamber_external_width_m')
+                    if ext_width is None and mh_cfg.get('chamber_width_m') is not None:
+                        ext_width = float(mh_cfg['chamber_width_m']) + 2.0 * wall_m
+                    half_width = float(ext_width) / 2.0 if ext_width is not None else mh_radius
+                    mh_radius = half_length * abs(float(np.dot(u_dir, dk))) + half_width * abs(float(np.dot(u_dir, pk)))
+                # VEDANT CHANGE manhole_side_port_uses_json_width END | 06-11-2026 16:09
+                if hasattr(target_slot, '_pipe_axis_z') and target_slot._pipe_axis_z is not None:
+                    pipe_axis_z = float(target_slot._pipe_axis_z)
+                elif hasattr(target_slot, 'GetBounds'):
+                    b = target_slot.GetBounds()
+                    z_bot = b[4]
+                    pipe_axis_z = z_bot + 0.18 + r_in_m + 0.02
+                else:
+                    pipe_axis_z = slot_pos[2]
+
+            # Port location on pipe or manhole outer wall at exact invert axis
+            p_base = np.array([slot_pos[0], slot_pos[1], pipe_axis_z])
+            p_port = p_base + u_dir * mh_radius
+            # ===== VEDANT CHANGE pipe_direct_flow_diversion_and_slope_direction END | 05-11-2026 16:10 =====
+
+            new_actors = []
+
+            # 1. Place Angle Fitting actor ONLY if place_mode is 'angle_only' or 'both'
+            if place_mode in ("angle_only", "both") and fitting_id and fitting_id != "DIRECT_PIPE":
+                try:
+                    fitting_act = create_library_asset_actor(
+                        fitting_id,
+                        p_port,
+                        u_dir,
+                        np.cross(up, u_dir),
+                        up,
+                        spec={"name": fitting_name, "edited_values": {"internal_diameter_mm": dia_mm}},
+                        length=r_pipe * 2.2,
+                        dia_mm=dia_mm,
+                        depth_m=1.5
+                    )
+                    if fitting_act:
+                        fitting_act._is_drainage_actor = True
+                        fitting_act._drainage_component_name = f"{fitting_name} ({side_label})"
+                        fitting_act._drainage_component_details = f"{fitting_name} connected at {side_label} of {comp_name} (Elevation: {pipe_axis_z:.2f}m)"
+                        fitting_act._slot_position = tuple(p_port)
+                        if hasattr(fitting_act, 'GetProperty') and fitting_act.GetProperty():
+                            fitting_act.GetProperty().BackfaceCullingOff()
+                        self.renderer.AddActor(fitting_act)
+                        new_actors.append(fitting_act)
+                except Exception as ef:
+                    print(f"Error creating fitting actor: {ef}")
+
+            # 2. Place Branch Pipe actor ONLY if place_mode is 'pipe_only' or 'both'
+            if place_mode in ("pipe_only", "both"):
+                p_pipe_start = p_port + u_dir * (r_pipe * 1.1 if (place_mode == "both" and fitting_id != "DIRECT_PIPE") else 0.0)
+                dz_slope = len_m * (slope_pct / 100.0)
+                p_end = p_pipe_start + u_dir * len_m - up * dz_slope
+                pipe_pd = create_branch_pipe_polydata(p_pipe_start, p_end, r_out_m, r_in_m, up=up)
+                if pipe_pd:
+                    mapper = vtk.vtkPolyDataMapper()
+                    mapper.SetInputData(pipe_pd)
+                    mapper.ScalarVisibilityOff()
+                    pipe_act = vtk.vtkActor()
+                    pipe_act.SetMapper(mapper)
+
+                    # Set material appearance
+                    if "pvc" in mat_str.lower() or "swr" in mat_str.lower():
+                        pipe_act.GetProperty().SetColor(0.43, 0.55, 0.69)
+                        pipe_act.GetProperty().SetDiffuse(0.80)
+                        pipe_act.GetProperty().SetSpecular(0.40)
+                    elif "hdpe" in mat_str.lower():
+                        pipe_act.GetProperty().SetColor(0.20, 0.22, 0.25)
+                        pipe_act.GetProperty().SetDiffuse(0.70)
+                    else:
+                        pipe_act.GetProperty().SetColor(0.74, 0.76, 0.78)
+                        pipe_act.GetProperty().SetDiffuse(0.75)
+
+                    pipe_act.GetProperty().BackfaceCullingOff()
+                    pipe_act._is_drainage_actor = True
+                    pipe_act._drainage_component_name = f"Branch Pipe {len_m:.1f}m ({side_label})"
+                    pipe_act._drainage_component_details = f"{len_m:.1f}m {mat_str} (Dia {dia_mm:.0f}mm, Slope {slope_pct:.1f}%) connected to {comp_name}"
+                    pipe_act._slot_position = tuple(p_pipe_start)
+                    self.renderer.AddActor(pipe_act)
+                    new_actors.append(pipe_act)
+            else:
+                p_end = p_port
+
+            # Persist newly added branch connection into pipeline_material_config.json
+            self._persist_branch_pipeline_connection(target_slot, branch_data, p_port, p_end)
+
+            # ===== VEDANT CHANGE proper_actor_load_for_angle_and_branch_pipe START | 05-11-2026 16:55 =====
+            pos_key = getattr(target_slot, '_drainage_pos_key', None)
+            pipe_layer_name = getattr(target_slot, '_pipeline_layer_name', None)
+            lf = getattr(target_slot, 'layer_folder', None) or getattr(target_slot, 'layer_path', None) or getattr(self, 'current_pipeline_layer_path', None) or getattr(self, 'current_design_layer_path', None)
+            norm_lf = os.path.normcase(os.path.abspath(lf)) if lf else ""
+
+            for act_elem in new_actors:
+                act_elem._drainage_pos_key = pos_key
+                act_elem._pipeline_layer_name = pipe_layer_name
+                act_elem._is_drainage_actor = True
+                act_elem._is_drainage_component = True
+                act_elem._position_asset_key = ("drainage_culvert", norm_lf, pos_key)
+                act_elem.layer_folder = lf
+                act_elem.layer_path = lf
+
+            if hasattr(self, 'drainage_culvert_actors'):
+                self.drainage_culvert_actors.extend(new_actors)
+            if hasattr(self, 'current_actors'):
+                self.current_actors.extend(new_actors)
+            if pos_key and hasattr(self, 'drainage_culvert_actors_by_pos'):
+                self.drainage_culvert_actors_by_pos.setdefault(pos_key, []).extend(new_actors)
+
+            if lf and hasattr(self, '_per_layer_actors'):
+                if not isinstance(self._per_layer_actors, dict):
+                    self._per_layer_actors = {}
+                self._per_layer_actors.setdefault(lf, []).extend(new_actors)
+                if norm_lf:
+                    self._per_layer_actors.setdefault(norm_lf, []).extend(new_actors)
+
+            # Keep in-memory current_drainage_culvert_data up to date with branch
+            if hasattr(self, 'current_drainage_culvert_data') and isinstance(self.current_drainage_culvert_data, dict):
+                cur_dc = self.current_drainage_culvert_data
+                b_list = cur_dc.setdefault("lateral_branch_pipes", [])
+                b_list.append({
+                    "manhole_name": comp_name,
+                    "chainage": float(chainage),
+                    "center": [float(slot_pos[0]), float(slot_pos[1]), float(slot_pos[2])],
+                    "place_mode": branch_data.get("place_mode", "angle_only"),
+                    "side_key": branch_data.get("side_key", "shoulder_left"),
+                    "side_label": branch_data.get("side_label", "Left Side"),
+                    "fitting_id": branch_data.get("fitting_id", "DIRECT_PIPE"),
+                    "fitting_name": branch_data.get("fitting_name", "Branch Connection"),
+                    "diameter_mm": float(branch_data.get("diameter_mm", 900.0)),
+                    "length_m": float(branch_data.get("length_m", 3.5)),
+                    "material": branch_data.get("material", "Precast RCC Concrete Spun Pipe"),
+                    "slope_pct": float(branch_data.get("slope_pct", 1.5)),
+                    "port_coords": [float(p_port[0]), float(p_port[1]), float(p_port[2])],
+                    "end_coords": [float(p_end[0]), float(p_end[1]), float(p_end[2])]
+                })
+
+            if hasattr(self, 'vtk_widget') and self.vtk_widget:
+                self.vtk_widget.GetRenderWindow().Render()
+            # ===== VEDANT CHANGE proper_actor_load_for_angle_and_branch_pipe END | 05-11-2026 16:55 =====
+
+            if place_mode == "angle_only":
+                msg = f"Connected {fitting_name} on {side_label} (Invert level: {pipe_axis_z:.2f}m)."
+            elif place_mode == "pipe_only":
+                msg = f"Inserted {len_m:.1f}m Direct Branch Pipe on {side_label} (Invert level: {pipe_axis_z:.2f}m)."
+            else:
+                msg = f"Connected {fitting_name} + {len_m:.1f}m Branch Pipe on {side_label}."
+
+            if hasattr(self, 'statusBar') and self.statusBar():
+                self.statusBar().showMessage(f"✔ {msg}", 6000)
+            if hasattr(self, 'message_text') and self.message_text:
+                self.message_text.append(f"<div style='color:#38bdf8; font-weight:bold;'>✔ {msg}</div>")
+
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            print(f"Error in connect_angle_branch_pipeline: {e}")
+    # ===== VEDANT CHANGE manhole_angle_and_pipe_preview_and_isolated_placement END | 05-11-2026 15:40 =====
+
+    # ===== VEDANT CHANGE fix_branch_persistence_and_user_friendly_dropdown_ui START | 05-11-2026 15:58 =====
+    # Save newly connected angle or branch pipe parameters into pipeline_material_config.json
+    def _persist_branch_pipeline_connection(self, target_slot, branch_data, p_port, p_end):
+        try:
+            import os
+            import json
+            comp_name = getattr(target_slot, '_slot_orig_comp_name', getattr(target_slot, '_drainage_component_name', 'Manhole'))
+            chainage = getattr(target_slot, '_drainage_chainage', 0.0)
+            slot_pos = getattr(target_slot, '_slot_position', (0.0, 0.0, 0.0))
+
+            # ===== VEDANT CHANGE design_open_drainage_actor_load START | 05-11-2026 17:30 =====
+            # Reliably locate pipeline_material_config.json across designs, pipelines, and worksheet root
+            lf = getattr(target_slot, 'layer_folder', None) or getattr(target_slot, 'layer_path', None) or getattr(self, 'current_pipeline_layer_path', None) or getattr(self, 'current_design_layer_path', None)
+            from json_manager import DesignConstructionManager
+            pipe_json = os.path.join(lf, "pipeline_material_config.json") if (lf and os.path.exists(lf)) else ""
+            if not pipe_json or not os.path.exists(pipe_json):
+                pipe_json = DesignConstructionManager._find_pipeline_config_path(lf)
+            if not pipe_json and hasattr(self, 'current_design_layer_path') and self.current_design_layer_path:
+                pipe_json = DesignConstructionManager._find_pipeline_config_path(self.current_design_layer_path)
+
+            if pipe_json and os.path.exists(pipe_json):
+            # ===== VEDANT CHANGE design_open_drainage_actor_load END | 05-11-2026 17:30 =====
+                    with open(pipe_json, 'r', encoding='utf-8') as pf:
+                        pdata = json.load(pf)
+                    dc_list = pdata.get("pipeline_material_config", {}).get("drainage_culvert", pdata.get("drainage_culvert", []))
+                    target_dc = dc_list[0] if (isinstance(dc_list, list) and dc_list) else pdata
+                    branches = target_dc.setdefault("lateral_branch_pipes", [])
+                    branches.append({
+                        "manhole_name": comp_name,
+                        "chainage": float(chainage),
+                        "center": [float(slot_pos[0]), float(slot_pos[1]), float(slot_pos[2])],
+                        "place_mode": branch_data.get("place_mode", "angle_only"),
+                        "side_key": branch_data.get("side_key", "shoulder_left"),
+                        "side_label": branch_data.get("side_label", "Left Side (Shoulder Drain)"),
+                        "fitting_id": branch_data.get("fitting_id", "DIRECT_PIPE"),
+                        "fitting_name": branch_data.get("fitting_name", "Branch Connection"),
+                        "diameter_mm": float(branch_data.get("diameter_mm", 900.0)),
+                        "length_m": float(branch_data.get("length_m", 3.5)),
+                        "material": branch_data.get("material", "Precast RCC Concrete Spun Pipe"),
+                        "slope_pct": float(branch_data.get("slope_pct", 1.5)),
+                        "port_coords": [float(p_port[0]), float(p_port[1]), float(p_port[2])],
+                        "end_coords": [float(p_end[0]), float(p_end[1]), float(p_end[2])]
+                    })
+                    with open(pipe_json, 'w', encoding='utf-8') as pf:
+                        json.dump(pdata, pf, indent=4)
+        except Exception as e:
+            print(f"Error persisting branch pipe connection to json: {e}")
+    # ===== VEDANT CHANGE fix_branch_persistence_and_user_friendly_dropdown_ui END | 05-11-2026 15:58 =====
+
+    # ===== VEDANT CHANGE proper_actor_load_for_angle_and_branch_pipe START | 05-11-2026 16:55 =====
+    # Build and render 3D VTK actors for all lateral branch pipes and directional angle fittings saved in JSON
+    def _visualize_lateral_branch_pipes(self, drainage_data, layer_folder, layer_pos_key, current_actors):
+        try:
+            branches = drainage_data.get("lateral_branch_pipes", [])
+            if not branches or not isinstance(branches, list):
+                return
+            import numpy as np
+            import vtk
+            from assetslibrary import create_library_asset_actor, create_branch_pipe_polydata
+
+            norm_lf = os.path.normcase(os.path.abspath(layer_folder)) if layer_folder else ""
+            up = np.array([0.0, 0.0, 1.0])
+
+            for b_idx, b in enumerate(branches):
+                try:
+                    place_mode = b.get("place_mode", "angle_only")
+                    p_port = np.array(b.get("port_coords", [0.0, 0.0, 0.0]), dtype=float)
+                    p_end = np.array(b.get("end_coords", [0.0, 0.0, 0.0]), dtype=float)
+                    dia_mm = float(b.get("diameter_mm", 900.0))
+                    fitting_id = b.get("fitting_id", "DIRECT_PIPE")
+                    fitting_name = b.get("fitting_name", "Branch Connection")
+                    side_label = b.get("side_label", "Branch")
+                    mat_str = b.get("material", "Precast RCC Concrete Spun Pipe")
+                    len_m = float(b.get("length_m", 3.5))
+                    slope_pct = float(b.get("slope_pct", 1.5))
+                    mnh_name = b.get("manhole_name", "Conduit")
+
+                    r_in_m = dia_mm / 2000.0
+                    r_out_m = r_in_m + 0.06
+
+                    vec = p_end - p_port
+                    vec_xy = np.array([vec[0], vec[1], 0.0])
+                    v_len = np.linalg.norm(vec_xy)
+                    if v_len > 1e-4:
+                        u_dir = vec_xy / v_len
+                    else:
+                        u_dir = np.array([0.0, 1.0, 0.0])
+
+                    # 1. Fitting Actor
+                    if place_mode in ("angle_only", "both") and fitting_id and fitting_id != "DIRECT_PIPE":
+                        dir_perp = np.cross(up, u_dir)
+                        fitting_act = create_library_asset_actor(
+                            fitting_id,
+                            p_port,
+                            u_dir,
+                            dir_perp,
+                            up,
+                            spec={"name": fitting_name, "edited_values": {"internal_diameter_mm": dia_mm}},
+                            length=r_out_m * 2.2,
+                            dia_mm=dia_mm,
+                            depth_m=1.5
+                        )
+                        if fitting_act:
+                            fitting_act._is_drainage_actor = True
+                            fitting_act._is_drainage_component = True
+                            fitting_act._drainage_component_name = f"{fitting_name} ({side_label})"
+                            fitting_act._drainage_component_details = f"{fitting_name} ({side_label}) connected to {mnh_name}"
+                            fitting_act._slot_position = tuple(p_port)
+                            fitting_act._drainage_pos_key = layer_pos_key
+                            fitting_act._position_asset_key = ("drainage_culvert", norm_lf, layer_pos_key)
+                            fitting_act.layer_folder = layer_folder
+                            if hasattr(fitting_act, 'GetProperty') and fitting_act.GetProperty():
+                                fitting_act.GetProperty().BackfaceCullingOff()
+                            self.renderer.AddActor(fitting_act)
+                            current_actors.append(fitting_act)
+
+                    # 2. Branch Pipe Actor
+                    if place_mode in ("pipe_only", "both"):
+                        p_start = p_port + u_dir * (r_out_m * 1.1 if (place_mode == "both" and fitting_id != "DIRECT_PIPE") else 0.0)
+                        pipe_pd = create_branch_pipe_polydata(p_start, p_end, r_out_m, r_in_m, up=up)
+                        if pipe_pd:
+                            mapper = vtk.vtkPolyDataMapper()
+                            mapper.SetInputData(pipe_pd)
+                            mapper.ScalarVisibilityOff()
+                            pipe_act = vtk.vtkActor()
+                            pipe_act.SetMapper(mapper)
+
+                            if "pvc" in mat_str.lower() or "swr" in mat_str.lower():
+                                pipe_act.GetProperty().SetColor(0.43, 0.55, 0.69)
+                                pipe_act.GetProperty().SetDiffuse(0.80)
+                                pipe_act.GetProperty().SetSpecular(0.40)
+                            elif "hdpe" in mat_str.lower():
+                                pipe_act.GetProperty().SetColor(0.20, 0.22, 0.25)
+                                pipe_act.GetProperty().SetDiffuse(0.70)
+                            else:
+                                pipe_act.GetProperty().SetColor(0.74, 0.76, 0.78)
+                                pipe_act.GetProperty().SetDiffuse(0.75)
+
+                            pipe_act.GetProperty().BackfaceCullingOff()
+                            pipe_act._is_drainage_actor = True
+                            pipe_act._is_drainage_component = True
+                            pipe_act._drainage_component_name = f"Branch Pipe {len_m:.1f}m ({side_label})"
+                            pipe_act._drainage_component_details = f"{len_m:.1f}m {mat_str} (Dia {dia_mm:.0f}mm, Slope {slope_pct:.1f}%) connected to {mnh_name}"
+                            pipe_act._slot_position = tuple(p_start)
+                            pipe_act._drainage_pos_key = layer_pos_key
+                            pipe_act._position_asset_key = ("drainage_culvert", norm_lf, layer_pos_key)
+                            pipe_act.layer_folder = layer_folder
+                            self.renderer.AddActor(pipe_act)
+                            current_actors.append(pipe_act)
+                except Exception as be:
+                    print(f"Error loading branch pipe actor {b_idx}: {be}")
+        except Exception as e:
+            print(f"Error in _visualize_lateral_branch_pipes: {e}")
+    # ===== VEDANT CHANGE proper_actor_load_for_angle_and_branch_pipe END | 05-11-2026 16:55 =====
+
+
     # Handler for 'Select All (Line)': selects only if 2 or more objects connect in the same line, and tracks properties
     def _on_select_all_similar_clicked(self):
         cur_act = getattr(self, '_selected_drainage_actor', None)
@@ -24508,6 +37645,15 @@ class PointCloudViewer(ApplicationUI):
                         QTimer.singleShot(60, lambda: self.open_street_light_junction_box_dialog(pole_info))
                         return
                     # ===== VEDANT CHANGE street_light_junction_box_click END | 07-10-2026 =====
+                    
+                    # ===== VEDANT CHANGE fix_zero_line_point_cloud_picking START | 11-11-2026 09:51 allow point cloud clicks to proceed when measurement or zero line is active =====
+                    elif picked and (picked == getattr(self, 'point_cloud_actor', None) or (hasattr(self, 'point_cloud_actors') and picked in self.point_cloud_actors)):
+                        if getattr(self, '_selected_drainage_actor', None) is not None or getattr(self, '_multi_selected_drainage_actors', None):
+                            self.select_drainage_component(None)
+                        if not getattr(self, 'measurement_active', False) and not getattr(self, 'current_measurement', None):
+                            return
+                    # ===== VEDANT CHANGE fix_zero_line_point_cloud_picking END | 11-11-2026 09:51 =====
+                  
                     # ===== VEDANT CHANGE all_assets_treat_like_object START | 19-10-2026 =====
                     # Detect click on any drainage or road asset object (street pole, side wall, divider, plant, etc.) and highlight it with vibrant border
                     elif picked and (
@@ -39723,11 +52869,15 @@ class PointCloudViewer(ApplicationUI):
             # Target pipeline layer selected by user in the dialog
             target_pipe_folder = getattr(dialog, 'get_selected_pipeline_layer_path', lambda: None)() or pipeline_layer_folder
             # ===== VEDANT CHANGE pipeline_layer_selection_and_drainage_type END | 30-10-2026 17:35 =====
-            # ===== VEDANT CHANGE invalidate_drainage_cache_on_save START | 29-10-2026 =====
-            # Clear RAM cache when user saves updated drainage values so changes reflect immediately
+            # ===== VEDANT CHANGE same_layer_drainage_actor_replacement START | 11-11-2026 12:12 clear RAM cache and active span for target pipeline layer =====
             if hasattr(self, '_drainage_ram_cache'):
                 self._drainage_ram_cache.clear()
-            # ===== VEDANT CHANGE invalidate_drainage_cache_on_save END | 29-10-2026 =====
+            if hasattr(self, '_active_drainage_spans') and target_pipe_folder:
+                p_name_target = os.path.basename(target_pipe_folder)
+                for k_sp in list(self._active_drainage_spans.keys()):
+                    if k_sp.startswith(f"{p_name_target}_"):
+                        del self._active_drainage_spans[k_sp]
+            # ===== VEDANT CHANGE same_layer_drainage_actor_replacement END | 11-11-2026 12:12 =====
             saved_to_json = False
             try:
                 from json_manager import DesignConstructionManager
@@ -40658,16 +53808,26 @@ class PointCloudViewer(ApplicationUI):
                             pass
     # ===== VEDANT CHANGE replace_old_pole_actors_on_lane_adjustment END | 08-10-2026 =====
 
+    #VEDANT CHANGE protect_street_light_poles_on_pipeline_refresh START | 06-11-2026 11:15 prevent auto-removal of street light poles during pipeline or drainage refresh
     def _refresh_all_pole_actors(self, layer_folder):
         """Removes all pole actors and redraws them from the current JSON mappings."""
+        from json_manager import DesignConstructionManager
+        target_folder = getattr(self, 'current_design_layer_path', None) or layer_folder
+        mappings = DesignConstructionManager.get_asset_mapping(target_folder)
+        if not mappings and layer_folder and layer_folder != target_folder:
+            mappings = DesignConstructionManager.get_asset_mapping(layer_folder)
+        if not mappings:
+            # Do NOT remove existing pole actors if no pole mappings exist for the layer folder
+            return
+
         if hasattr(self, 'pole_actors'):
             for actor in self.pole_actors:
                 self.renderer.RemoveActor(actor)
             self.pole_actors.clear()
             
-        from json_manager import DesignConstructionManager
-        mappings = DesignConstructionManager.get_asset_mapping(layer_folder)
+        layer_folder = target_folder
         if mappings:
+    #VEDANT CHANGE protect_street_light_poles_on_pipeline_refresh END | 06-11-2026 11:15
             try:
                 if not isinstance(mappings, list):
                     mappings = [mappings]
@@ -44061,25 +57221,34 @@ class PointCloudViewer(ApplicationUI):
                 right_ids   = []
                 z_offset    = poly_index * 0.001
 
-                for i, pt in enumerate(points_list):
+                # ===== VEDANT CHANGE fix_baseline_plane_orthogonal_width START | 22-10-2026 =====
+                # ===== VEDANT CHANGE fix_construction_and_road_shrink_at_last START | 11-11-2026 10:35 filter duplicate points and use zero line perpendicular to prevent end shrink/spike =====
+                clean_points = []
+                for pt in points_list:
                     coords = pt.get("world_coordinates")
                     if not coords:
                         continue
+                    if clean_points:
+                        prev_c = clean_points[-1].get("world_coordinates")
+                        if prev_c and np.hypot(coords[0] - prev_c[0], coords[1] - prev_c[1]) < 0.01:
+                            continue
+                    clean_points.append(pt)
 
+                if len(clean_points) < 2:
+                    continue
+
+                for i, pt in enumerate(clean_points):
+                    coords = pt.get("world_coordinates")
                     x, y, z = coords
                     z = z + z_offset
 
-                    # ===== VEDANT CHANGE fix_baseline_plane_orthogonal_width START | 22-10-2026 =====
                     # Calculate true orthogonal perpendicular vector to road direction
-                    if len(points_list) >= 2:
-                        if i < len(points_list) - 1 and points_list[i + 1].get("world_coordinates"):
-                            nx, ny, _ = points_list[i + 1]["world_coordinates"]
-                            dx, dy = nx - x, ny - y
-                        elif i > 0 and points_list[i - 1].get("world_coordinates"):
-                            px, py, _ = points_list[i - 1]["world_coordinates"]
-                            dx, dy = x - px, y - py
-                        else:
-                            dx, dy = current_dir[0], current_dir[1]
+                    if i < len(clean_points) - 1:
+                        nx, ny, _ = clean_points[i + 1]["world_coordinates"]
+                        dx, dy = nx - x, ny - y
+                    elif i > 0:
+                        px, py, _ = clean_points[i - 1]["world_coordinates"]
+                        dx, dy = x - px, y - py
                     else:
                         dx, dy = current_dir[0], current_dir[1]
 
@@ -44088,13 +57257,19 @@ class PointCloudViewer(ApplicationUI):
                         perp_x = -dy / seg_len
                         perp_y = dx / seg_len
                     else:
-                        perp_x, perp_y = 0.0, 1.0
+                        perp_x = -current_dir[1]
+                        perp_y = current_dir[0]
+                        cd_len = np.hypot(perp_x, perp_y)
+                        if cd_len > 1e-6:
+                            perp_x /= cd_len
+                            perp_y /= cd_len
+                        else:
+                            perp_x, perp_y = 0.0, 1.0
 
                     pt_w = float(pt.get("width_m", width))
                     half_w = pt_w / 2.0
                     left = (x + perp_x * half_w, y + perp_y * half_w, z)
                     right = (x - perp_x * half_w, y - perp_y * half_w, z)
-                    # ===== VEDANT CHANGE fix_baseline_plane_orthogonal_width END | 22-10-2026 =====
 
                     left_id  = vtk_points.InsertNextPoint(left)
                     right_id = vtk_points.InsertNextPoint(right)
@@ -44103,8 +57278,10 @@ class PointCloudViewer(ApplicationUI):
                     right_ids.append(right_id)
 
                 for i in range(len(left_ids) - 1):
-                    ch1 = points_list[i].get("chainage_m", 0)
-                    ch2 = points_list[i + 1].get("chainage_m", 0)
+                    ch1 = clean_points[i].get("chainage_m", 0)
+                    ch2 = clean_points[i + 1].get("chainage_m", 0)
+                # ===== VEDANT CHANGE fix_construction_and_road_shrink_at_last END | 11-11-2026 10:35 =====
+                # ===== VEDANT CHANGE fix_baseline_plane_orthogonal_width END | 22-10-2026 =====
 
                     if abs(ch2 - ch1) > 25:
                         print(f"DEBUG → Skipping gap quad: {ch1} → {ch2}")
@@ -44663,25 +57840,34 @@ class PointCloudViewer(ApplicationUI):
                 right_ids = []
                 z_offset = poly_index * 0.05
 
-                for i, pt in enumerate(points_list):
+                # ===== VEDANT CHANGE fix_road_surface_orthogonal_width START | 22-10-2026 =====
+                # ===== VEDANT CHANGE fix_construction_and_road_shrink_at_last START | 11-11-2026 10:35 filter duplicate points and use zero line perpendicular to prevent end shrink/spike =====
+                clean_points = []
+                for pt in points_list:
                     coords = pt.get("world_coordinates")
                     if not coords:
                         continue
+                    if clean_points:
+                        prev_c = clean_points[-1].get("world_coordinates")
+                        if prev_c and np.hypot(coords[0] - prev_c[0], coords[1] - prev_c[1]) < 0.01:
+                            continue
+                    clean_points.append(pt)
 
+                if len(clean_points) < 2:
+                    continue
+
+                for i, pt in enumerate(clean_points):
+                    coords = pt.get("world_coordinates")
                     x, y, z = coords
                     z = z + z_offset
 
-                    # ===== VEDANT CHANGE fix_road_surface_orthogonal_width START | 22-10-2026 =====
                     # Calculate true orthogonal perpendicular vector to road direction
-                    if len(points_list) >= 2:
-                        if i < len(points_list) - 1 and points_list[i + 1].get("world_coordinates"):
-                            nx, ny, _ = points_list[i + 1]["world_coordinates"]
-                            dx, dy = nx - x, ny - y
-                        elif i > 0 and points_list[i - 1].get("world_coordinates"):
-                            px, py, _ = points_list[i - 1]["world_coordinates"]
-                            dx, dy = x - px, y - py
-                        else:
-                            dx, dy = current_dir[0], current_dir[1]
+                    if i < len(clean_points) - 1:
+                        nx, ny, _ = clean_points[i + 1]["world_coordinates"]
+                        dx, dy = nx - x, ny - y
+                    elif i > 0:
+                        px, py, _ = clean_points[i - 1]["world_coordinates"]
+                        dx, dy = x - px, y - py
                     else:
                         dx, dy = current_dir[0], current_dir[1]
 
@@ -44690,19 +57876,27 @@ class PointCloudViewer(ApplicationUI):
                         perp_x = -dy / seg_len
                         perp_y = dx / seg_len
                     else:
-                        perp_x, perp_y = 0.0, 1.0
+                        perp_x = -current_dir[1]
+                        perp_y = current_dir[0]
+                        cd_len = np.hypot(perp_x, perp_y)
+                        if cd_len > 1e-6:
+                            perp_x /= cd_len
+                            perp_y /= cd_len
+                        else:
+                            perp_x, perp_y = 0.0, 1.0
 
                     pt_w = float(pt.get("width_m", width_m))
                     half_w = pt_w / 2.0
                     left = (x + perp_x * half_w, y + perp_y * half_w, z)
                     right = (x - perp_x * half_w, y - perp_y * half_w, z)
-                    # ===== VEDANT CHANGE fix_road_surface_orthogonal_width END | 22-10-2026 =====
 
                     left_id  = vtk_points.InsertNextPoint(left)
                     right_id = vtk_points.InsertNextPoint(right)
 
                     left_ids.append(left_id)
                     right_ids.append(right_id)
+                # ===== VEDANT CHANGE fix_construction_and_road_shrink_at_last END | 11-11-2026 10:35 =====
+                # ===== VEDANT CHANGE fix_road_surface_orthogonal_width END | 22-10-2026 =====
 
                 for i in range(len(left_ids) - 1):
                     quad = vtk.vtkQuad()
@@ -44733,9 +57927,9 @@ class PointCloudViewer(ApplicationUI):
                 # Changed by Adinath Patil
 
                 # ── Original curve/wall logic ke liye points collect karo ──
-                for i in range(len(points_list) - 1):
-                    pt1 = points_list[i]
-                    pt2 = points_list[i + 1]
+                for i in range(len(clean_points) - 1):
+                    pt1 = clean_points[i]
+                    pt2 = clean_points[i + 1]
 
                     ch1 = pt1["chainage_m"]
                     ch2 = pt2["chainage_m"]
@@ -48051,8 +61245,30 @@ class PointCloudViewer(ApplicationUI):
         is_left = 'left' in str(ref_side).lower()
         sign = 1.0 if is_left else -1.0
 
-        has_emb = bool(open_cfg.get('has_embankment', False))
-        pipe_wanted = bool(open_cfg.get('pipe_wanted', False))
+        # ===== VEDANT CHANGE preserve_loaded_drainage_actors START | 07-11-2026 11:48 robust extraction of has_emb from all saved JSON sources =====
+        has_emb = bool(
+            open_cfg.get('has_embankment', False) or
+            (drainage_data.get('open_drainage_configuration') or {}).get('has_embankment', False) or
+            (drainage_data.get('embankment_drain_network') or {}).get('enabled', False) or
+            (drainage_data.get('selected_components') or {}).get('embankment_network', False) or
+            (drainage_data.get('components_enabled') or {}).get('embankment_network', False) or
+            (drainage_data.get('embankment_details') or {}).get('enabled', False)
+        )
+        # ===== VEDANT CHANGE preserve_loaded_drainage_actors END | 07-11-2026 11:48 =====
+        pipe_wanted = bool(
+            open_cfg.get('pipe_wanted', False) or
+            (drainage_data.get('selected_components') or {}).get('pipe_wanted', False) or
+            (drainage_data.get('selected_components') or {}).get('pipe_and_manhole', False) or
+            (drainage_data.get('selected_components') or {}).get('pipe', False)
+        )
+        # VEDANT CHANGE shoulder_pipe_actor_load START | 06-11-2026 12:26 shoulder_pipe_wanted key was saved in JSON but never read – pipe actor never loaded for embankment shoulder drain
+        if has_emb and not pipe_wanted:
+            pipe_wanted = bool(
+                open_cfg.get('shoulder_pipe_wanted', False) or
+                (drainage_data.get('open_drainage_configuration') or {}).get('shoulder_pipe_wanted', False)
+            )
+        # VEDANT CHANGE shoulder_pipe_actor_load END | 06-11-2026 12:26
+        #VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:37
         cov_data = open_cfg.get('drainage_cover') or {}
         has_cover = bool(cov_data.get('has_cover', False))
         cover_type = str(cov_data.get('cover_type', 'None'))
@@ -48576,15 +61792,24 @@ class PointCloudViewer(ApplicationUI):
                     p_ref = c_center - u_out * (w_total_span / 2.0)
                     road_z = get_actual_road_surface_z(c_center[0], c_center[1], surf_z, perp_3d[:2], lateral_offset)
 
-                if z_offset_func:
-                    top_z = road_z + z_offset_func(ch_val)
+                # ===== VEDANT CHANGE drainage_form_on_construction_base START | 11-11-2026 11:37 form open drainage on construction base not below =====
+                is_construction_base = 'construction' in str(target_baseline_key).lower()
+                if is_construction_base:
+                    bot_z = road_z
+                    bed_z = bot_z + lining_thick
+                    top_z = bot_z + depth_h
+                    z_coping_bot = top_z - lining_thick
                 else:
-                    top_z = road_z
+                    if z_offset_func:
+                        top_z = road_z + z_offset_func(ch_val)
+                    else:
+                        top_z = road_z
 
-                # Top coping lips are flush with road surface (top_z), canal goes deeper into ground by depth_h
-                bed_z = top_z - depth_h
-                bot_z = bed_z - lining_thick
-                z_coping_bot = top_z - lining_thick
+                    # Top coping lips are flush with road surface (top_z), canal goes deeper into ground by depth_h
+                    bed_z = top_z - depth_h
+                    bot_z = bed_z - lining_thick
+                    z_coping_bot = top_z - lining_thick
+                # ===== VEDANT CHANGE drainage_form_on_construction_base END | 11-11-2026 11:37 =====
 
                 # 12-point closed cross-section contour forming a solid, uniform-thickness trapezoidal canal:
                 # 0:  Inner coping lip top at road shoulder edge (flush with road surface)
@@ -48757,10 +61982,11 @@ class PointCloudViewer(ApplicationUI):
             cov_pd.SetPolys(cov_polys)
             return cov_pd
 
-        def generate_pipe_mesh(sample_chs, lateral_offset, base_w, depth_h, z_offset_func=None, align_to_road_edge=False, sign=1.0, road_edge=0.0, flare_ratio=0.75, lip_w=0.20):
+        # VEDANT CHANGE drainage_json_pipe_diameter_consistency START | 06-11-2026 16:09 Use configured JSON diameter for open-drain pipe radius when provided
+        def generate_pipe_mesh(sample_chs, lateral_offset, base_w, depth_h, z_offset_func=None, align_to_road_edge=False, sign=1.0, road_edge=0.0, flare_ratio=0.75, lip_w=0.20, pipe_diameter_mm=None):
             pipe_pts = vtk.vtkPoints()
             pipe_lines = vtk.vtkCellArray()
-            r_pipe = min(0.20, base_w * 0.25)
+            r_pipe = (float(pipe_diameter_mm) / 2000.0) if pipe_diameter_mm else min(0.20, base_w * 0.25)
             w_span_in = 2.0 * depth_h * flare_ratio + base_w
             w_total_span = 2.0 * lip_w + w_span_in
             u_pipe_mid = lip_w + depth_h * flare_ratio + base_w / 2.0
@@ -48798,6 +62024,7 @@ class PointCloudViewer(ApplicationUI):
             tube.CappingOn()
             tube.Update()
             return tube.GetOutput()
+        # VEDANT CHANGE drainage_json_pipe_diameter_consistency END | 06-11-2026 16:09
 
         if not has_emb:
             # ===== VEDANT CHANGE simplified_drainage_json_reading START | 29-10-2026 =====
@@ -48875,10 +62102,13 @@ class PointCloudViewer(ApplicationUI):
                 current_actors.append(actor_cover)
 
             if pipe_wanted:
-                pipe_pd = generate_pipe_mesh(sample_chs, 0.0, base_w, depth_h, align_to_road_edge=True, sign=sign, road_edge=road_outer_edge, flare_ratio=flare_ratio, lip_w=lip_w)
+                # VEDANT CHANGE drainage_json_pipe_diameter_consistency START | 06-11-2026 16:09 Read configured diameter without changing saved JSON values
+                std_pipe_dia_mm = float(drainage_data.get('pipe_diameter_mm') or drainage_data.get('diameter_mm') or (drainage_data.get('pipe') or {}).get('internal_diameter_mm') or (drainage_data.get('pipe_specifications') or {}).get('internal_nominal_diameter_mm') or min(0.20, base_w * 0.25) * 2000.0)
+                pipe_pd = generate_pipe_mesh(sample_chs, 0.0, base_w, depth_h, align_to_road_edge=True, sign=sign, road_edge=road_outer_edge, flare_ratio=flare_ratio, lip_w=lip_w, pipe_diameter_mm=std_pipe_dia_mm)
                 actor_pipe = make_open_actor(pipe_pd, (0.35, 0.38, 0.40), opacity=1.0, ambient=0.35, diffuse=0.7)
                 actor_pipe._drainage_component_name = "Roadside Sub-Drain Perforated Pipe"
-                actor_pipe._drainage_component_details = f"Conduit Diameter: {base_w*0.5*1000:.0f}mm | Sub-surface drainage conduit"
+                actor_pipe._drainage_component_details = f"Conduit Diameter: {std_pipe_dia_mm:.0f}mm | Sub-surface drainage conduit"
+                # VEDANT CHANGE drainage_json_pipe_diameter_consistency END | 06-11-2026 16:09
                 actor_pipe._is_drainage_component = True
                 actor_pipe._is_drainage_actor = True
                 actor_pipe._is_drainage_pipe = True
@@ -48920,6 +62150,10 @@ class PointCloudViewer(ApplicationUI):
             act_side_conc._is_drainage_component = True
             act_side_conc._is_drainage_actor = True
             act_side_conc._is_drainage_concrete = True
+            # ===== VEDANT CHANGE shoulder_drainage_actor_protection START | 05-11-2026 12:45 =====
+            # Tag shoulder drain actors so _filter_removed_drainage_actors preserves them upon new reload
+            act_side_conc._is_edited_component = True
+            # ===== VEDANT CHANGE shoulder_drainage_actor_protection END | 05-11-2026 12:45 =====
             # ===== VEDANT CHANGE shoulder_drain_actor_details END | 03-11-2026 15:15 =====
             self.renderer.AddActor(act_side_conc)
             current_actors.append(act_side_conc)
@@ -48941,13 +62175,35 @@ class PointCloudViewer(ApplicationUI):
                 current_actors.append(act_side_cov)
 
             if pipe_wanted:
-                pipe_pd = generate_pipe_mesh(side_chs, offset_shoulder, side_base_w, side_depth_h)
-                act_side_pipe = make_open_actor(pipe_pd, (0.35, 0.38, 0.40), opacity=1.0, ambient=0.35, diffuse=0.7)
-                act_side_pipe._drainage_component_name = "Shoulder Sub-Surface Collector Pipe"
-                act_side_pipe._drainage_component_details = f"Perforated underdrain collector conduit (Dia: {side_base_w*0.5*1000:.0f}mm)"
-                act_side_pipe._is_drainage_pipe = True
-                self.renderer.AddActor(act_side_pipe)
-                current_actors.append(act_side_pipe)
+                # VEDANT CHANGE drainage_json_pipe_diameter_consistency START | 06-11-2026 16:09 Prefer shoulder pipe diameter from its JSON config, then the shared JSON diameter
+                side_pipe_cfg = side_cfg.get('pipeline') or {}
+                side_pipe_dia_mm = float(side_pipe_cfg.get('pipe_diameter_mm') or side_pipe_cfg.get('pipe_dia_mm') or side_cfg.get('pipe_diameter_mm') or drainage_data.get('pipe_diameter_mm') or drainage_data.get('diameter_mm') or (drainage_data.get('pipe') or {}).get('internal_diameter_mm') or (drainage_data.get('pipe_specifications') or {}).get('internal_nominal_diameter_mm') or min(0.20, side_base_w * 0.25) * 2000.0)
+                # VEDANT CHANGE shoulder_pipe_segment_length_from_json START | 06-11-2026 16:39 render shoulder collector pipe using the saved segment length and diameter
+                side_pipe_len = float(side_pipe_cfg.get('pipe_segment_length_m') or side_pipe_cfg.get('segment_length_m') or side_pipe_cfg.get('pipe_length_m') or side_cfg.get('pipe_segment_length_m') or side_cfg.get('pipe_length_m') or (side_chs[-1] - side_chs[0]))
+                if side_pipe_len <= 0.0:
+                    side_pipe_len = side_chs[-1] - side_chs[0]
+                side_pipe_bounds = []
+                pipe_start = float(side_chs[0])
+                while pipe_start < float(side_chs[-1]) - 0.01:
+                    pipe_end = min(pipe_start + side_pipe_len, float(side_chs[-1]))
+                    if pipe_end > pipe_start:
+                        side_pipe_bounds.append((pipe_start, pipe_end))
+                    pipe_start = pipe_end
+                if not side_pipe_bounds:
+                    side_pipe_bounds = [(float(side_chs[0]), float(side_chs[-1]))]
+                for side_idx, (pipe_start, pipe_end) in enumerate(side_pipe_bounds):
+                    pipe_samples = np.linspace(pipe_start, pipe_end, max(2, int((pipe_end - pipe_start) / 0.5) + 1))
+                    pipe_pd = generate_pipe_mesh(pipe_samples, offset_shoulder, side_base_w, side_depth_h, pipe_diameter_mm=side_pipe_dia_mm)
+                    act_side_pipe = make_open_actor(pipe_pd, (0.35, 0.38, 0.40), opacity=1.0, ambient=0.35, diffuse=0.7)
+                    act_side_pipe._drainage_component_name = f"Shoulder Sub-Surface Collector Pipe Segment {side_idx + 1}"
+                    act_side_pipe._drainage_component_details = f"Perforated underdrain collector conduit (Length: {pipe_end - pipe_start:.2f}m, Dia: {side_pipe_dia_mm:.0f}mm)"
+                    act_side_pipe._pipe_span = (pipe_start, pipe_end)
+                    act_side_pipe._drainage_line_id = "shoulder_subsurface_pipe"
+                    act_side_pipe._is_drainage_pipe = True
+                    self.renderer.AddActor(act_side_pipe)
+                    current_actors.append(act_side_pipe)
+                # VEDANT CHANGE shoulder_pipe_segment_length_from_json END | 06-11-2026 16:39
+                # VEDANT CHANGE drainage_json_pipe_diameter_consistency END | 06-11-2026 16:09
             # ===== VEDANT CHANGE shoulder_drain_actor_details END | 02-11-2026 10:30 =====
 
             # 2. Chute Drains & Inlets & Energy Dissipators
@@ -49252,20 +62508,34 @@ class PointCloudViewer(ApplicationUI):
 
         emb_net = drainage_data.get('embankment_drain_network') or (drainage_data.get('open_drainage_configuration') or {}).get('embankment_drain_network') or {}
         sel_comp = drainage_data.get('selected_components') or {}
-        # ===== VEDANT CHANGE optimize_drainage_loading_smoothness START | 31-10-2026 14:55 =====
-        # Ensure embankment chute and toe drains load when enabled or when toe/chute configs exist
-        has_emb = bool(
-            emb_net.get('enabled') or
-            sel_comp.get('embankment_network') or
-            sel_comp.get('embankment') or
-            drainage_data.get('embankment_details', {}).get('enabled') or
-            (drainage_data.get('open_drainage_configuration') or {}).get('has_embankment') or
-            bool(emb_net.get('toe_drain')) or
-            bool(emb_net.get('chute_drain'))
+        # // VEDANT CHANGE resolve_open_cfg_and_pipe_wanted_scope START | 06-11-2026 11:48 define open_cfg and pipe_wanted in embankment chute and toe visualization
+        open_cfg = drainage_data.get('open_drain') or drainage_data.get('open_drainage_configuration') or {}
+        pipe_wanted = bool(
+            open_cfg.get('pipe_wanted', False) or
+            (drainage_data.get('selected_components') or {}).get('pipe_wanted', False) or
+            (drainage_data.get('selected_components') or {}).get('pipe_and_manhole', False) or
+            (drainage_data.get('selected_components') or {}).get('pipe', False)
         )
-        # ===== VEDANT CHANGE optimize_drainage_loading_smoothness END | 31-10-2026 14:55 =====
-        if not has_emb:
+        # // VEDANT CHANGE resolve_open_cfg_and_pipe_wanted_scope END | 06-11-2026 11:48
+        # VEDANT CHANGE fix_embankment_unwanted_creation START | 06-11-2026 14:46 return immediately if embankment drainage network is not enabled
+        # VEDANT CHANGE embankment_source_consistency START | 06-11-2026 16:39 honor the saved open drainage configuration flag before skipping chute and toe generation
+        open_emb_cfg = drainage_data.get('open_drain') or drainage_data.get('open_drainage_configuration') or {}
+        # VEDANT CHANGE embankment_selected_sources START | 06-11-2026 16:39 consider both persisted selected-component dictionaries when resolving embankment state
+        emb_selected = bool(sel_comp.get('embankment_network', False) or (drainage_data.get('components_enabled') or {}).get('embankment_network', False))
+        if not emb_selected and not emb_net.get('enabled', False) and not open_emb_cfg.get('has_embankment', False):
             return
+        has_emb = bool(
+            emb_net.get('enabled', False) or
+            emb_selected or
+            (drainage_data.get('open_drainage_configuration') or {}).get('has_embankment', False) or
+            (drainage_data.get('open_drain') or {}).get('has_embankment', False) or
+            (bool(emb_net) and sel_comp.get('embankment', False))
+        )
+        if not has_emb or not emb_net:
+            return
+        # VEDANT CHANGE embankment_selected_sources END | 06-11-2026 16:39
+        # VEDANT CHANGE embankment_source_consistency END | 06-11-2026 16:39
+        # VEDANT CHANGE fix_embankment_unwanted_creation END | 06-11-2026 14:46
 
         emb_det = drainage_data.get('embankment_details') or {}
         chute_cfg = emb_net.get('chute_drain') or {}
@@ -49407,86 +62677,262 @@ class PointCloudViewer(ApplicationUI):
         if not chute_chs:
             chute_chs.append(start_ch_rel + total_span / 2.0)
 
+        # ===== VEDANT CHANGE embankment_catchpit_instead_of_manhole START | 05-11-2026 10:24 =====
+        # Dedicated append filter for Highway Catchpit Drop Inlet Chambers
+        catchpit_append = vtk.vtkAppendPolyData()
         chute_conc_append = vtk.vtkAppendPolyData()
         chute_grate_append = vtk.vtkAppendPolyData()
         chute_water_append = vtk.vtkAppendPolyData()
         dissipator_append = vtk.vtkAppendPolyData()
 
-        cp_cfg = chute_cfg.get('catch_pit') or {}
+        # Load catch pit configuration from network or chute drain
+        cp_cfg = emb_net.get('catch_pit') or chute_cfg.get('catch_pit') or {}
         cp_w = float(cp_cfg.get('inside_width_m') or 1.20)
         cp_l = float(cp_cfg.get('inside_length_m') or 1.20)
+        t_wall = float(cp_cfg.get('wall_thickness_mm', 230.0)) / 1000.0
+        sump_d = float(cp_cfg.get('sump_depth_mm', 300.0)) / 1000.0
+        h_wingwall = 0.28  # Raised roadside retaining wingwall matching kerb/guardrail level
 
         for ch_c in chute_chs:
             c_center, pk_v, dk_v, surf_z = get_road_frame_at(ch_c)
             u_out = sign * pk_v
             t_dir = dk_v
 
-            # ===== VEDANT CHANGE restore_chute_and_toe_seamless_connection START | 30-10-2026 16:55 =====
-            # Connect chute flume directly with shoulder drain base and bottom into toe drainage canal at surface last edge
             p_shoulder = c_center + u_out * half_base_w
             p_toe = c_center + u_out * dist_to_surface_last_edge
             z_shoulder = surf_z - 0.20
             z_toe = get_surface_z_at(ch_c, surf_z - v_drop)
-            # ===== VEDANT CHANGE restore_chute_and_toe_seamless_connection END | 30-10-2026 16:55 =====
 
-            # A. Catch Pit Basin at Top of Chute (Transition Chamber)
-            inlet_pts = vtk.vtkPoints()
-            inlet_polys = vtk.vtkCellArray()
+            # ===== VEDANT CHANGE embankment_catchpit_instead_of_manhole START | 05-11-2026 10:45 =====
+            # A. Highway Catchpit Drop Inlet Chamber (IRC:SP:42 hollow chamber with roadside wingwalls and cover)
             box_hl = cp_l / 2.0
             box_hw = cp_w / 2.0
-            box_dep = 0.55
-            p_inlet_ctr = p_shoulder + u_out * (box_hw * 0.5)
-            # ===== VEDANT CHANGE drainage_actor_global_offset_and_z_elevation_fix START | 17-10-2026 =====
-            # Use planar base vector so vertical elevation matches road shoulder without doubling Z
-            p_inlet_ctr_xy = np.array([p_inlet_ctr[0], p_inlet_ctr[1], 0.0])
+            box_dep = max(0.60, chute_depth_h + sump_d)
+            p_cp_ctr = p_shoulder + u_out * box_hw
+            p_cp_ctr_xy = np.array([p_cp_ctr[0], p_cp_ctr[1], 0.0])
+            ch_hw = min(box_hl - 0.05, chute_base_w / 2.0)
 
-            # Concrete walls and floor
-            for dz in [-box_dep, 0.02]:
-                for dy in [-box_hw, box_hw]:
-                    for dx in [-box_hl, box_hl]:
-                        inlet_pts.InsertNextPoint(p_inlet_ctr_xy + t_dir * dx + u_out * dy + up * (z_shoulder + dz))
-            # 4 walls + bottom
-            inlet_quads = [
-                (0, 1, 3, 2),  # floor
-                (0, 4, 5, 1), (1, 5, 7, 3), (2, 3, 7, 6), (0, 2, 6, 4)  # 4 walls
-            ]
-            for iq in inlet_quads:
+            cp_pts = vtk.vtkPoints()
+            cp_polys = vtk.vtkCellArray()
+
+            def add_cp_quad(p0, p1, p2, p3):
+                id0 = cp_pts.InsertNextPoint(p0)
+                id1 = cp_pts.InsertNextPoint(p1)
+                id2 = cp_pts.InsertNextPoint(p2)
+                id3 = cp_pts.InsertNextPoint(p3)
                 q = vtk.vtkQuad()
-                for idx_f, pid in enumerate(iq): q.GetPointIds().SetId(idx_f, pid)
-                inlet_polys.InsertNextCell(q)
+                q.GetPointIds().SetId(0, id0)
+                q.GetPointIds().SetId(1, id1)
+                q.GetPointIds().SetId(2, id2)
+                q.GetPointIds().SetId(3, id3)
+                cp_polys.InsertNextCell(q)
 
-            inlet_pd = vtk.vtkPolyData()
-            inlet_pd.SetPoints(inlet_pts)
-            inlet_pd.SetPolys(inlet_polys)
-            chute_conc_append.AddInputData(inlet_pd)
+            def add_cp_box(x_range, y_range, z_range):
+                x0, x1 = x_range
+                y0, y1 = y_range
+                z0, z1 = z_range
+                c = p_cp_ctr_xy
+                pts = [
+                    c + t_dir * x0 + u_out * y0 + up * z0,
+                    c + t_dir * x1 + u_out * y0 + up * z0,
+                    c + t_dir * x1 + u_out * y1 + up * z0,
+                    c + t_dir * x0 + u_out * y1 + up * z0,
+                    c + t_dir * x0 + u_out * y0 + up * z1,
+                    c + t_dir * x1 + u_out * y0 + up * z1,
+                    c + t_dir * x1 + u_out * y1 + up * z1,
+                    c + t_dir * x0 + u_out * y1 + up * z1
+                ]
+                add_cp_quad(pts[0], pts[3], pts[2], pts[1]) # Bottom
+                add_cp_quad(pts[4], pts[5], pts[6], pts[7]) # Top
+                add_cp_quad(pts[3], pts[7], pts[6], pts[2]) # Front
+                add_cp_quad(pts[0], pts[1], pts[5], pts[4]) # Back
+                add_cp_quad(pts[0], pts[4], pts[7], pts[3]) # Left
+                add_cp_quad(pts[1], pts[2], pts[6], pts[5]) # Right
 
-            # Slotted Cast-Iron Grate over Catch Pit
+            z_floor_bot = z_shoulder - box_dep - t_wall
+            z_floor_top = z_shoulder - box_dep
+            z_sill_top = z_shoulder - chute_depth_h
+
+            # 1. Solid Foundation Floor Slab under full footprint
+            add_cp_box(
+                (-box_hl - t_wall, box_hl + t_wall),
+                (-box_hw - t_wall, box_hw + t_wall),
+                (z_floor_bot, z_floor_top)
+            )
+
+            # ===== VEDANT CHANGE hollow_cylindrical_manhole_and_catchpit_flow_pipe START | 05-11-2026 12:00 =====
+            # 2. Roadside Back Retaining Headwall with Circular Knockout Port Opening for Feeder Pipe
+            r_conn_out = min(0.18, chute_depth_h * 0.40)
+            r_conn_in = r_conn_out * 0.82
+            z_conn = z_floor_top + r_conn_out + 0.08
+            r_ko = r_conn_out + 0.02
+
+            # Left, right, top, bottom framing around the knockout opening
+            add_cp_box((-box_hl - t_wall, -r_ko), (-box_hw - t_wall, -box_hw), (z_floor_top, z_shoulder + h_wingwall))
+            add_cp_box((r_ko, box_hl + t_wall), (-box_hw - t_wall, -box_hw), (z_floor_top, z_shoulder + h_wingwall))
+            add_cp_box((-r_ko, r_ko), (-box_hw - t_wall, -box_hw), (z_conn + r_ko, z_shoulder + h_wingwall))
+            add_cp_box((-r_ko, r_ko), (-box_hw - t_wall, -box_hw), (z_floor_top, z_conn - r_ko))
+
+            # 3. Flanking Left & Right Tapered Concrete Wingwalls (retaining slope edges)
+            for side_sign in [-1.0, 1.0]:
+                x0 = -box_hl - t_wall if side_sign < 0 else box_hl
+                x1 = -box_hl if side_sign < 0 else box_hl + t_wall
+                y_back = -box_hw
+                y_front = box_hw + t_wall
+
+                c = p_cp_ctr_xy
+                z_b = z_floor_top
+                z_t_back = z_shoulder + h_wingwall
+                z_t_front = z_shoulder + 0.12
+
+                p_b0 = c + t_dir * x0 + u_out * y_back + up * z_b
+                p_b1 = c + t_dir * x1 + u_out * y_back + up * z_b
+                p_b2 = c + t_dir * x1 + u_out * y_front + up * z_b
+                p_b3 = c + t_dir * x0 + u_out * y_front + up * z_b
+
+                p_t0 = c + t_dir * x0 + u_out * y_back + up * z_t_back
+                p_t1 = c + t_dir * x1 + u_out * y_back + up * z_t_back
+                p_t2 = c + t_dir * x1 + u_out * y_front + up * z_t_front
+                p_t3 = c + t_dir * x0 + u_out * y_front + up * z_t_front
+
+                add_cp_quad(p_b0, p_b3, p_b2, p_b1)
+                add_cp_quad(p_t0, p_t1, p_t2, p_t3)
+                if side_sign < 0:
+                    add_cp_quad(p_b1, p_b2, p_t2, p_t1)
+                    add_cp_quad(p_b0, p_t0, p_t3, p_b3)
+                else:
+                    add_cp_quad(p_b0, p_t0, p_t3, p_b3)
+                    add_cp_quad(p_b1, p_b2, p_t2, p_t1)
+                add_cp_quad(p_b0, p_b1, p_t1, p_t0)
+                add_cp_quad(p_b3, p_t3, p_t2, p_b2)
+
+            # 4. Front Cheek Wingwalls and Silt Sump Weir Sill
+            # A. Left cheek wall framing chute flume
+            add_cp_box((-box_hl, -ch_hw), (box_hw, box_hw + t_wall), (z_floor_top, z_shoulder + 0.12))
+            # B. Right cheek wall framing chute flume
+            add_cp_box((ch_hw, box_hl), (box_hw, box_hw + t_wall), (z_floor_top, z_shoulder + 0.12))
+            # C. Silt sump weir sill (below chute flume invert, leaves open throat above!)
+            add_cp_box((-ch_hw, ch_hw), (box_hw, box_hw + t_wall), (z_floor_top, z_sill_top))
+
+            # 5. Hollow Feeder / Flow Change Connection Pipe (connecting pipeline to catchpit chamber)
+            p_cp_back = p_cp_ctr - u_out * box_hw
+            v_conn = (p_cp_back[:2] - c_center[:2])
+            len_conn = np.linalg.norm(v_conn)
+            u_conn = np.array([v_conn[0], v_conn[1], 0.0]) / max(1e-5, len_conn)
+
+            res_p = 16
+            angles_c = np.linspace(0, 2 * np.pi, res_p, endpoint=False)
+            p_pipe_base = c_center.copy()
+            p_pipe_base[2] = z_conn
+
+            pipe_pt_ids_out = []
+            pipe_pt_ids_in = []
+
+            for frac in [0.0, 1.0]:
+                c_slice = p_pipe_base + u_conn * (len_conn * frac)
+                ids_o = []
+                ids_i = []
+                for a in angles_c:
+                    dp_out = t_dir * (r_conn_out * np.cos(a)) + up * (r_conn_out * np.sin(a))
+                    dp_in = t_dir * (r_conn_in * np.cos(a)) + up * (r_conn_in * np.sin(a))
+                    ids_o.append(cp_pts.InsertNextPoint(c_slice[0] + dp_out[0], c_slice[1] + dp_out[1], c_slice[2] + dp_out[2]))
+                    ids_i.append(cp_pts.InsertNextPoint(c_slice[0] + dp_in[0], c_slice[1] + dp_in[1], c_slice[2] + dp_in[2]))
+                pipe_pt_ids_out.append(ids_o)
+                pipe_pt_ids_in.append(ids_i)
+
+            for i in range(res_p):
+                i_nxt = (i + 1) % res_p
+                # Outer surface
+                q_out = vtk.vtkQuad()
+                q_out.GetPointIds().SetId(0, pipe_pt_ids_out[0][i])
+                q_out.GetPointIds().SetId(1, pipe_pt_ids_out[0][i_nxt])
+                q_out.GetPointIds().SetId(2, pipe_pt_ids_out[1][i_nxt])
+                q_out.GetPointIds().SetId(3, pipe_pt_ids_out[1][i])
+                cp_polys.InsertNextCell(q_out)
+                # Inner bore (hollow water passage)
+                q_in = vtk.vtkQuad()
+                q_in.GetPointIds().SetId(0, pipe_pt_ids_in[0][i_nxt])
+                q_in.GetPointIds().SetId(1, pipe_pt_ids_in[0][i])
+                q_in.GetPointIds().SetId(2, pipe_pt_ids_in[1][i])
+                q_in.GetPointIds().SetId(3, pipe_pt_ids_in[1][i_nxt])
+                cp_polys.InsertNextCell(q_in)
+            # ===== VEDANT CHANGE hollow_cylindrical_manhole_and_catchpit_flow_pipe END | 05-11-2026 12:00 =====
+
+            cp_pd = vtk.vtkPolyData()
+            cp_pd.SetPoints(cp_pts)
+            cp_pd.SetPolys(cp_polys)
+            catchpit_append.AddInputData(cp_pd)
+
+            # 5. Heavy-Duty Slotted Steel Drop Inlet Grate Cover & Front Trash Rack (IRC:SP:42 standard)
             grate_line_pts = vtk.vtkPoints()
             grate_line_cells = vtk.vtkCellArray()
-            n_bars = 7
-            for bi in range(n_bars):
-                frac_b = (bi + 1) / float(n_bars + 1)
-                bx = -box_hl + frac_b * cp_l
-                p1 = p_inlet_ctr_xy + t_dir * bx - u_out * (box_hw * 0.90) + up * (z_shoulder + 0.025)
-                p2 = p_inlet_ctr_xy + t_dir * bx + u_out * (box_hw * 0.90) + up * (z_shoulder + 0.025)
-                id1 = grate_line_pts.InsertNextPoint(p1)
-                id2 = grate_line_pts.InsertNextPoint(p2)
-            # ===== VEDANT CHANGE drainage_actor_global_offset_and_z_elevation_fix END | 17-10-2026 =====
-                l_c = vtk.vtkLine()
-                l_c.GetPointIds().SetId(0, id1); l_c.GetPointIds().SetId(1, id2)
-                grate_line_cells.InsertNextCell(l_c)
+
+            def add_grate_bar(pt1, pt2):
+                id1 = grate_line_pts.InsertNextPoint(pt1)
+                id2 = grate_line_pts.InsertNextPoint(pt2)
+                l = vtk.vtkLine()
+                l.GetPointIds().SetId(0, id1)
+                l.GetPointIds().SetId(1, id2)
+                grate_line_cells.InsertNextCell(l)
+
+            c_g = p_cp_ctr_xy
+            z_grate = z_shoulder + 0.02
+
+            # Perimeter structural frame of the drop inlet grate
+            g_corners = [
+                c_g - t_dir * box_hl - u_out * box_hw + up * z_grate,
+                c_g + t_dir * box_hl - u_out * box_hw + up * z_grate,
+                c_g + t_dir * box_hl + u_out * box_hw + up * z_grate,
+                c_g - t_dir * box_hl + u_out * box_hw + up * z_grate
+            ]
+            for i in range(4):
+                add_grate_bar(g_corners[i], g_corners[(i + 1) % 4])
+
+            # Longitudinal central bearing bars (3 bars)
+            for frac_y in [-0.5, 0.0, 0.5]:
+                y_off = frac_y * box_hw
+                add_grate_bar(
+                    c_g - t_dir * box_hl + u_out * y_off + up * z_grate,
+                    c_g + t_dir * box_hl + u_out * y_off + up * z_grate
+                )
+
+            # Transverse slotted intake bars
+            n_slits = 12
+            for si in range(1, n_slits):
+                frac_x = -1.0 + (2.0 * si / float(n_slits))
+                x_off = frac_x * box_hl
+                add_grate_bar(
+                    c_g + t_dir * x_off - u_out * (box_hw * 0.96) + up * z_grate,
+                    c_g + t_dir * x_off + u_out * (box_hw * 0.96) + up * z_grate
+                )
+
+            # Front vertical trash rack bars spanning the discharge throat
+            n_front_bars = 7
+            for fi in range(1, n_front_bars):
+                frac_x = -1.0 + (2.0 * fi / float(n_front_bars))
+                x_off = frac_x * ch_hw
+                add_grate_bar(
+                    c_g + t_dir * x_off + u_out * (box_hw + t_wall * 0.5) + up * z_sill_top,
+                    c_g + t_dir * x_off + u_out * (box_hw + t_wall * 0.5) + up * z_grate
+                )
+            # Top header bar for the front trash rack
+            add_grate_bar(
+                c_g - t_dir * ch_hw + u_out * (box_hw + t_wall * 0.5) + up * z_grate,
+                c_g + t_dir * ch_hw + u_out * (box_hw + t_wall * 0.5) + up * z_grate
+            )
+
             grate_pd = vtk.vtkPolyData()
             grate_pd.SetPoints(grate_line_pts)
             grate_pd.SetLines(grate_line_cells)
             grate_tube = vtk.vtkTubeFilter()
             grate_tube.SetInputData(grate_pd)
-            grate_tube.SetRadius(0.016)
+            grate_tube.SetRadius(0.018)
             grate_tube.SetNumberOfSides(8)
             grate_tube.CappingOn()
             grate_tube.Update()
             chute_grate_append.AddInputData(grate_tube.GetOutput())
 
-            # B. Concrete Chute Drain Trough (Descending slope)
+            # B. Concrete Chute Drain Trough (Descending slope starting directly at Catch Pit front opening)
             n_steps = 18
             w_half = chute_base_w / 2.0
             lip_w = 0.12
@@ -49496,9 +62942,10 @@ class PointCloudViewer(ApplicationUI):
             water_pts = vtk.vtkPoints()
             water_polys = vtk.vtkCellArray()
 
+            p_chute_start = p_cp_ctr + u_out * (box_hw + t_wall)
             for s_idx in range(n_steps + 1):
                 frac = s_idx / float(n_steps)
-                cur_xy = p_shoulder + (p_toe - p_shoulder) * frac
+                cur_xy = p_chute_start + (p_toe - p_chute_start) * frac
                 # ===== VEDANT CHANGE chute_and_toe_seamless_connection START | 18-10-2026 =====
                 # Continuous descent from shoulder drainage invert down to surface edge toe level
                 cur_z = z_shoulder + (z_toe - z_shoulder) * frac
@@ -49611,19 +63058,52 @@ class PointCloudViewer(ApplicationUI):
             dis_pd.SetPolys(dis_polys)
             dissipator_append.AddInputData(dis_pd)
 
+        # ===== VEDANT CHANGE embankment_catchpit_instead_of_manhole START | 05-11-2026 10:24 =====
+        # Dedicated 3D VTK Actor for Catchpit Drop Inlet Chambers (replacing manholes in embankment)
+        catchpit_append.Update()
+        if catchpit_append.GetOutput().GetNumberOfPoints() > 0:
+            act_cp = make_actor(catchpit_append.GetOutput(), (0.78, 0.80, 0.82), opacity=1.0, ambient=0.38, diffuse=0.76, specular=0.15, spec_power=10.0)
+            act_cp._drainage_component_name = "Catchpit Drop Inlet Chamber"
+            act_cp._drainage_component_details = f"Highway Catchpit Drop Inlet: {cp_w:.2f}m x {cp_l:.2f}m with roadside wingwalls and silt sump ({sump_d*1000:.0f}mm) discharging to Chute Drain"
+            if hasattr(act_cp, 'GetProperty') and act_cp.GetProperty():
+                act_cp.GetProperty().BackfaceCullingOff()
+            act_cp._is_drainage_actor = True
+            act_cp._is_drainage_component = True
+            act_cp._drainage_pos_key = pos_key
+            act_cp._slot_orig_comp_name = "Catchpit Drop Inlet Chamber"
+            # ===== VEDANT CHANGE shoulder_drainage_actor_protection START | 05-11-2026 12:45 =====
+            # Tag catchpit chamber actor so reload preserves it across object removals
+            act_cp._is_edited_component = True
+            # ===== VEDANT CHANGE shoulder_drainage_actor_protection END | 05-11-2026 12:45 =====
+            self.renderer.AddActor(act_cp)
+            current_actors.append(act_cp)
+
         chute_conc_append.Update()
         if chute_conc_append.GetOutput().GetNumberOfPoints() > 0:
             act_chute_conc = make_actor(chute_conc_append.GetOutput(), (0.78, 0.80, 0.82), opacity=1.0, ambient=0.35, diffuse=0.75)
             act_chute_conc._drainage_component_name = "Concrete Chute Drain (Slope Flume)"
             act_chute_conc._drainage_component_details = f"IRC:SP:42 chute drains on slope (Flume Width: {chute_base_w*1000:.0f}mm, Depth: {chute_depth_h*1000:.0f}mm, Spacing: {spacing_interval:.1f}m)"
+            if hasattr(act_chute_conc, 'GetProperty') and act_chute_conc.GetProperty():
+                act_chute_conc.GetProperty().BackfaceCullingOff()
+            # VEDANT CHANGE tag_chute_and_toe_actors START | 06-11-2026 14:05 tag drainage pos_key and component markers
+            act_chute_conc._is_drainage_actor = True
+            act_chute_conc._is_drainage_component = True
+            act_chute_conc._drainage_pos_key = pos_key
+            # // VEDANT CHANGE tag_chute_and_toe_actors END | 06-11-2026 14:05
             self.renderer.AddActor(act_chute_conc)
             current_actors.append(act_chute_conc)
 
         chute_grate_append.Update()
         if chute_grate_append.GetOutput().GetNumberOfPoints() > 0:
-            act_grate = make_actor(chute_grate_append.GetOutput(), (0.74, 0.76, 0.80), opacity=0.95, ambient=0.30, diffuse=0.70, specular=0.85, spec_power=30.0)
-            act_grate._drainage_component_name = "Chute Catch Pit Inlet Grate"
-            act_grate._drainage_component_details = "Cast-iron transition inlet grate at shoulder edge"
+            act_grate = make_actor(chute_grate_append.GetOutput(), (0.30, 0.32, 0.36), opacity=0.98, ambient=0.35, diffuse=0.75, specular=0.85, spec_power=30.0)
+            act_grate._drainage_component_name = "Catchpit Drop Inlet Grate"
+            act_grate._drainage_component_details = "Heavy-duty slotted steel drop inlet grate and front debris trash rack flush with road shoulder kerb"
+            if hasattr(act_grate, 'GetProperty') and act_grate.GetProperty():
+                act_grate.GetProperty().BackfaceCullingOff()
+            act_grate._is_drainage_actor = True
+            act_grate._is_drainage_component = True
+            act_grate._drainage_pos_key = pos_key
+            act_grate._slot_orig_comp_name = "Catchpit Drop Inlet Grate"
             self.renderer.AddActor(act_grate)
             current_actors.append(act_grate)
 
@@ -49632,14 +63112,25 @@ class PointCloudViewer(ApplicationUI):
             act_diss = make_actor(dissipator_append.GetOutput(), (0.70, 0.72, 0.74), opacity=1.0, ambient=0.35, diffuse=0.75)
             act_diss._drainage_component_name = "Chute Energy Dissipator Stilling Basin"
             act_diss._drainage_component_details = "Impact stilling basin at embankment toe with baffle energy dissipators"
+            # VEDANT CHANGE tag_chute_and_toe_actors START | 06-11-2026 14:05 tag drainage pos_key and component markers
+            act_diss._is_drainage_actor = True
+            act_diss._is_drainage_component = True
+            act_diss._drainage_pos_key = pos_key
+            # // VEDANT CHANGE tag_chute_and_toe_actors END | 06-11-2026 14:05
             self.renderer.AddActor(act_diss)
             current_actors.append(act_diss)
+        # ===== VEDANT CHANGE embankment_catchpit_instead_of_manhole END | 05-11-2026 10:24 =====
 
         chute_water_append.Update()
         if chute_water_append.GetOutput().GetNumberOfPoints() > 0:
             act_wat = make_actor(chute_water_append.GetOutput(), (0.15, 0.55, 0.88), opacity=0.60, ambient=0.45, diffuse=0.60, specular=0.40)
             act_wat._drainage_component_name = "Chute Surface Flow Stream"
             act_wat._drainage_component_details = "High-velocity stormwater flow stream down chute"
+            # VEDANT CHANGE tag_chute_and_toe_actors START | 06-11-2026 14:05 tag drainage pos_key and component markers
+            act_wat._is_drainage_actor = True
+            act_wat._is_drainage_component = True
+            act_wat._drainage_pos_key = pos_key
+            # // VEDANT CHANGE tag_chute_and_toe_actors END | 06-11-2026 14:05
             self.renderer.AddActor(act_wat)
             current_actors.append(act_wat)
 
@@ -49781,8 +63272,13 @@ class PointCloudViewer(ApplicationUI):
             toe_bed_pts.InsertNextPoint(p_toe_c[0] - u_out[0]*w_bed_half, p_toe_c[1] - u_out[1]*w_bed_half, z_conc_bot)
 
             # Pipe axis point elevation reference
-            pipe_dia_mm = float(toe_cfg.get('pipe_dia_mm') or 450.0)
-            r_pipe = max(0.08, (pipe_dia_mm / 1000.0) / 2.0)
+            # VEDANT CHANGE drainage_json_pipe_diameter_consistency START | 06-11-2026 16:09 Use configured toe or shared JSON diameter at its actual scale
+            toe_pipe_cfg = toe_cfg.get('pipeline', {}) if isinstance(toe_cfg.get('pipeline'), dict) else {}
+            # VEDANT CHANGE toe_pipe_axis_nested_json START | 06-11-2026 16:39 use the same edited JSON diameter for the toe pipe axis and mesh
+            pipe_dia_mm = float(toe_pipe_cfg.get('pipe_diameter_mm') or toe_pipe_cfg.get('pipe_dia_mm') or toe_cfg.get('pipe_dia_mm') or drainage_data.get('pipe_diameter_mm') or drainage_data.get('diameter_mm') or (drainage_data.get('pipe') or {}).get('internal_diameter_mm') or (drainage_data.get('pipe_specifications') or {}).get('internal_nominal_diameter_mm') or 450.0)
+            # VEDANT CHANGE toe_pipe_axis_nested_json END | 06-11-2026 16:39
+            r_pipe = pipe_dia_mm / 2000.0
+            # VEDANT CHANGE drainage_json_pipe_diameter_consistency END | 06-11-2026 16:09
 
             # 4-point cross section profile for excavation trench neatly framing canal without ballooning
             half_exc_b = w_bed_half + 0.05
@@ -49856,38 +63352,55 @@ class PointCloudViewer(ApplicationUI):
         toe_conc_pd = vtk.vtkPolyData()
         toe_conc_pd.SetPoints(toe_conc_pts)
         toe_conc_pd.SetPolys(toe_conc_polys)
-        act_toe_conc = make_actor(toe_conc_pd, (0.78, 0.80, 0.82), opacity=1.0, ambient=0.35, diffuse=0.75)
-        # ===== VEDANT CHANGE toe_drain_actor_details START | 03-11-2026 15:15 =====
-        act_toe_conc._drainage_component_name = "Longitudinal Toe Drain Canal"
-        act_toe_conc._drainage_component_details = f"Embankment base collector drain (Base: {toe_base_w:.2f}m, Depth: {toe_depth_h:.2f}m, Slope: 1:{toe_slope_z:.1f})"
-        act_toe_conc._is_drainage_component = True
-        act_toe_conc._is_drainage_actor = True
-        act_toe_conc._is_drainage_concrete = True
-        # ===== VEDANT CHANGE toe_drain_actor_details END | 03-11-2026 15:15 =====
-        self.renderer.AddActor(act_toe_conc)
-        current_actors.append(act_toe_conc)
+        #VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:42 render toe concrete and bedding only when enabled
+        toe_rcc_cfg = toe_cfg.get('rcc', {}) if isinstance(toe_cfg.get('rcc'), dict) else {}
+        toe_conc_en = bool(toe_rcc_cfg.get('enabled', True)) and bool(open_cfg.get('toe_concrete_wanted', True))
+        if toe_conc_en:
+            act_toe_conc = make_actor(toe_conc_pd, (0.78, 0.80, 0.82), opacity=1.0, ambient=0.35, diffuse=0.75)
+            # ===== VEDANT CHANGE toe_drain_actor_details START | 03-11-2026 15:15 =====
+            act_toe_conc._drainage_component_name = "Longitudinal Toe Drain Canal"
+            act_toe_conc._drainage_component_details = f"Embankment base collector drain (Base: {toe_base_w:.2f}m, Depth: {toe_depth_h:.2f}m, Slope: 1:{toe_slope_z:.1f})"
+            act_toe_conc._is_drainage_component = True
+            act_toe_conc._is_drainage_actor = True
+            act_toe_conc._is_drainage_concrete = True
+            # VEDANT CHANGE tag_chute_and_toe_actors START | 06-11-2026 14:05 tag drainage pos_key and component markers
+            act_toe_conc._drainage_pos_key = pos_key
+            # // VEDANT CHANGE tag_chute_and_toe_actors END | 06-11-2026 14:05
+            # ===== VEDANT CHANGE toe_drain_actor_details END | 03-11-2026 15:15 =====
+            self.renderer.AddActor(act_toe_conc)
+            current_actors.append(act_toe_conc)
 
-        # Bedding actor
-        toe_bed_pd = vtk.vtkPolyData()
-        toe_bed_pd.SetPoints(toe_bed_pts)
-        toe_bed_pd.SetPolys(toe_bed_polys)
-        act_toe_bed = make_actor(toe_bed_pd, (0.70, 0.65, 0.55), opacity=1.0, ambient=0.40, diffuse=0.70)
-        act_toe_bed._drainage_component_name = "Toe Drain PCC Foundation Bedding"
-        act_toe_bed._drainage_component_details = f"M15 Plain Cement Concrete bedding slab (Thickness: {pcc_bed_t*1000:.0f}mm)"
-        self.renderer.AddActor(act_toe_bed)
-        current_actors.append(act_toe_bed)
+            # Bedding actor
+            toe_bed_pd = vtk.vtkPolyData()
+            toe_bed_pd.SetPoints(toe_bed_pts)
+            toe_bed_pd.SetPolys(toe_bed_polys)
+            act_toe_bed = make_actor(toe_bed_pd, (0.70, 0.65, 0.55), opacity=1.0, ambient=0.40, diffuse=0.70)
+            act_toe_bed._drainage_component_name = "Toe Drain PCC Foundation Bedding"
+            act_toe_bed._drainage_component_details = f"M15 Plain Cement Concrete bedding slab (Thickness: {pcc_bed_t*1000:.0f}mm)"
+            # VEDANT CHANGE tag_chute_and_toe_actors START | 06-11-2026 14:05 tag drainage pos_key and component markers
+            act_toe_bed._is_drainage_actor = True
+            act_toe_bed._is_drainage_component = True
+            act_toe_bed._drainage_pos_key = pos_key
+            # // VEDANT CHANGE tag_chute_and_toe_actors END | 06-11-2026 14:05
+            self.renderer.AddActor(act_toe_bed)
+            current_actors.append(act_toe_bed)
+        #VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:42
 
         # Perforated collector pipe in toe drain
         toe_pipe_line_pd = vtk.vtkPolyData()
         toe_pipe_line_pd.SetPoints(toe_pipe_line_pts)
         # ===== VEDANT CHANGE shoulder_dims_toe_pipe_pieces_and_select_all START | 27-10-2026 =====
         # Render modular individual pipe piece objects for the toe drain pipe
-        seg_len_toe = float(toe_cfg.get('pipe_segment_length_m') or toe_cfg.get('pipe_length_m') or 2.50)
+        # ===== VEDANT CHANGE embankment_pipe_dimensions_and_removal_options START | 11-11-2026 15:10 resolve toe pipe diameter, wall thickness, and length =====
+        toe_pipe_cfg = toe_cfg.get('pipeline', {}) if isinstance(toe_cfg.get('pipeline'), dict) else {}
+        seg_len_toe = float(toe_pipe_cfg.get('pipe_segment_length_m') or toe_pipe_cfg.get('segment_length_m') or toe_pipe_cfg.get('pipe_length_m') or toe_cfg.get('pipe_segment_length_m') or toe_cfg.get('pipe_length_m') or 2.50)
         if seg_len_toe < 0.5:
             seg_len_toe = 2.50
-        pipe_dia_mm = float(toe_cfg.get('pipe_dia_mm') or 450.0)
-        r_pipe = max(0.08, (pipe_dia_mm / 1000.0) / 2.0)
-        pipe_mat = str(toe_cfg.get('pipe_material') or 'Perforated RCC Sub-Drain')
+        pipe_dia_mm = float(toe_pipe_cfg.get('internal_diameter_mm') or toe_pipe_cfg.get('pipe_diameter_mm') or toe_pipe_cfg.get('pipe_dia_mm') or toe_cfg.get('pipe_dia_mm') or drainage_data.get('pipe_diameter_mm') or drainage_data.get('diameter_mm') or (drainage_data.get('pipe') or {}).get('internal_diameter_mm') or (drainage_data.get('pipe_specifications') or {}).get('internal_nominal_diameter_mm') or 450.0)
+        pipe_thick_mm = float(toe_pipe_cfg.get('wall_thickness_mm') or toe_pipe_cfg.get('pipe_thickness_mm') or toe_cfg.get('pipe_thickness_mm') or 50.0)
+        r_pipe = (pipe_dia_mm + 2.0 * pipe_thick_mm) / 2000.0
+        # ===== VEDANT CHANGE embankment_pipe_dimensions_and_removal_options END | 11-11-2026 15:10 =====
+        pipe_mat = str(toe_pipe_cfg.get('pipe_material') or toe_cfg.get('pipe_material') or 'Perforated RCC Sub-Drain')
 
         if any(k in pipe_mat.lower() for k in ['hdpe', 'plastic', 'corrugated']):
             pipe_col = (0.16, 0.18, 0.22)
@@ -49895,6 +63408,8 @@ class PointCloudViewer(ApplicationUI):
             pipe_col = (0.75, 0.40, 0.22)
         else:
             pipe_col = (0.68, 0.70, 0.74)
+        # VEDANT CHANGE toe_pipe_edit_render_values END | 06-11-2026 16:39
+
 
         # Build modular piece bounds along the toe drain alignment
         cur_toe_s = start_ch_rel
@@ -49908,65 +63423,74 @@ class PointCloudViewer(ApplicationUI):
         if not toe_piece_bounds:
             toe_piece_bounds = [(start_ch_rel, toe_end_ch)]
 
-        for p_idx, (s_beg, s_end) in enumerate(toe_piece_bounds):
-            s_span = s_end - s_beg
-            p_sub_samples = np.linspace(s_beg, s_end, max(3, int(s_span / 0.50) + 1))
-            piece_line_pts = vtk.vtkPoints()
-            piece_lines = vtk.vtkCellArray()
+        #VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:44 render toe pipe segments only when enabled
+        toe_pipe_cfg = toe_cfg.get('pipeline', {}) if isinstance(toe_cfg.get('pipeline'), dict) else {}
+        # VEDANT CHANGE toe_pipe_actor_load START | 06-11-2026 14:05 load toe pipe if enabled in toe_pipe_cfg or open_cfg or pipe_wanted
+        toe_pipe_en = bool(toe_pipe_cfg.get('enabled', False) or open_cfg.get('toe_pipe_wanted', False) or pipe_wanted)
+        # // VEDANT CHANGE toe_pipe_actor_load END | 06-11-2026 14:05
+        if toe_pipe_en:
+            for p_idx, (s_beg, s_end) in enumerate(toe_piece_bounds):
+                s_span = s_end - s_beg
+                p_sub_samples = np.linspace(s_beg, s_end, max(3, int(s_span / 0.50) + 1))
+                piece_line_pts = vtk.vtkPoints()
+                piece_lines = vtk.vtkCellArray()
 
-            for idx_p, ch_p in enumerate(p_sub_samples):
-                c_p, pk_p, dk_p, surf_z_p = get_road_frame_at(ch_p)
-                # ===== VEDANT CHANGE align_toe_drain_to_surface_width START | 31-10-2026 10:40 =====
-                # Modular toe drain pipe piece axis aligned with surface last edge without surface overlap
-                p_c_p = c_p + (sign * pk_p) * (dist_to_surface_last_edge + total_half_w + toe_exc_top_margin)
-                z_g = get_surface_z_at(ch_p, surf_z_p - v_drop)
-                # ===== VEDANT CHANGE align_toe_drain_to_surface_width END | 31-10-2026 10:40 =====
-                if custom_bed_slope_active and slope_pct > 0.0:
-                    if 'end' in ref_type:
-                        s_fall = max(0.0, (ref_origin_ch - ch_p) * (slope_pct / 100.0))
+                for idx_p, ch_p in enumerate(p_sub_samples):
+                    c_p, pk_p, dk_p, surf_z_p = get_road_frame_at(ch_p)
+                    # ===== VEDANT CHANGE align_toe_drain_to_surface_width START | 31-10-2026 10:40 =====
+                    # Modular toe drain pipe piece axis aligned with surface last edge without surface overlap
+                    p_c_p = c_p + (sign * pk_p) * (dist_to_surface_last_edge + total_half_w + toe_exc_top_margin)
+                    z_g = get_surface_z_at(ch_p, surf_z_p - v_drop)
+                    # ===== VEDANT CHANGE align_toe_drain_to_surface_width END | 31-10-2026 10:40 =====
+                    if custom_bed_slope_active and slope_pct > 0.0:
+                        if 'end' in ref_type:
+                            s_fall = max(0.0, (ref_origin_ch - ch_p) * (slope_pct / 100.0))
+                        else:
+                            s_fall = max(0.0, (ch_p - ref_origin_ch) * (slope_pct / 100.0))
+                        c_dep = toe_depth_h + s_fall
                     else:
-                        s_fall = max(0.0, (ch_p - ref_origin_ch) * (slope_pct / 100.0))
-                    c_dep = toe_depth_h + s_fall
-                else:
-                    c_dep = toe_depth_h
-                z_inv = z_g - c_dep
-                pt_pipe = np.array([p_c_p[0], p_c_p[1], z_inv + r_pipe + 0.02])
-                pid = piece_line_pts.InsertNextPoint(pt_pipe[0], pt_pipe[1], pt_pipe[2])
-                if idx_p > 0:
-                    l_cell = vtk.vtkLine()
-                    l_cell.GetPointIds().SetId(0, pid - 1)
-                    l_cell.GetPointIds().SetId(1, pid)
-                    piece_lines.InsertNextCell(l_cell)
+                        c_dep = toe_depth_h
+                    z_inv = z_g - c_dep
+                    pt_pipe = np.array([p_c_p[0], p_c_p[1], z_inv + r_pipe + 0.02])
+                    pid = piece_line_pts.InsertNextPoint(pt_pipe[0], pt_pipe[1], pt_pipe[2])
+                    if idx_p > 0:
+                        l_cell = vtk.vtkLine()
+                        l_cell.GetPointIds().SetId(0, pid - 1)
+                        l_cell.GetPointIds().SetId(1, pid)
+                        piece_lines.InsertNextCell(l_cell)
 
-            piece_pd = vtk.vtkPolyData()
-            piece_pd.SetPoints(piece_line_pts)
-            piece_pd.SetLines(piece_lines)
+                piece_pd = vtk.vtkPolyData()
+                piece_pd.SetPoints(piece_line_pts)
+                piece_pd.SetLines(piece_lines)
 
-            piece_tube = vtk.vtkTubeFilter()
-            piece_tube.SetInputData(piece_pd)
-            piece_tube.SetRadius(r_pipe)
-            piece_tube.SetNumberOfSides(24)
-            piece_tube.CappingOn()
-            piece_tube.Update()
+                piece_tube = vtk.vtkTubeFilter()
+                piece_tube.SetInputData(piece_pd)
+                piece_tube.SetRadius(r_pipe)
+                piece_tube.SetNumberOfSides(24)
+                piece_tube.CappingOn()
+                piece_tube.Update()
 
-            act_piece = make_actor(piece_tube.GetOutput(), pipe_col, opacity=1.0, ambient=0.40, diffuse=0.72, specular=0.20, spec_power=10.0)
-            act_piece._drainage_component_name = f"Toe Drain Pipe Segment {p_idx + 1}"
-            act_piece._drainage_component_details = (
-                f"Pipe Piece {p_idx + 1}: Span {s_span:.2f} m ({s_beg:.1f}m - {s_end:.1f}m), "
-                f"Dia: {pipe_dia_mm:.0f} mm, Material: {pipe_mat.upper()}"
-            )
-            act_piece._is_drainage_component = True
-            act_piece._is_drainage_actor = True
-            act_piece._is_drainage_pipe = True
-            # ===== VEDANT CHANGE connected_pipe_clash_of_clans_selection START | 30-10-2026 16:51 =====
-            # Tag toe drain line identity and physical span for series connectivity traversal
-            act_piece._drainage_line_id = "toe_drain_pipe"
-            act_piece._pipe_span = (float(s_beg), float(s_end))
-            # ===== VEDANT CHANGE connected_pipe_clash_of_clans_selection END | 30-10-2026 16:51 =====
-            act_piece._drainage_segment_index = p_idx + 1
-            act_piece._drainage_pos_key = pos_key
-            self.renderer.AddActor(act_piece)
-            current_actors.append(act_piece)
+                act_piece = make_actor(piece_tube.GetOutput(), pipe_col, opacity=1.0, ambient=0.40, diffuse=0.72, specular=0.20, spec_power=10.0)
+                act_piece._drainage_component_name = f"Toe Drain Pipe Segment {p_idx + 1}"
+                # ===== VEDANT CHANGE embankment_pipe_dimensions_and_removal_options START | 11-11-2026 15:10 include Wall in toe pipe details =====
+                act_piece._drainage_component_details = (
+                    f"Pipe Piece {p_idx + 1}: Span {s_span:.2f} m ({s_beg:.1f}m - {s_end:.1f}m), "
+                    f"Dia: {pipe_dia_mm:.0f} mm, Wall: {pipe_thick_mm:.0f} mm, Material: {pipe_mat.upper()}"
+                )
+                # ===== VEDANT CHANGE embankment_pipe_dimensions_and_removal_options END | 11-11-2026 15:10 =====
+                act_piece._is_drainage_component = True
+                act_piece._is_drainage_actor = True
+                act_piece._is_drainage_pipe = True
+                # ===== VEDANT CHANGE connected_pipe_clash_of_clans_selection START | 30-10-2026 16:51 =====
+                # Tag toe drain line identity and physical span for series connectivity traversal
+                act_piece._drainage_line_id = "toe_drain_pipe"
+                act_piece._pipe_span = (float(s_beg), float(s_end))
+                # ===== VEDANT CHANGE connected_pipe_clash_of_clans_selection END | 30-10-2026 16:51 =====
+                act_piece._drainage_segment_index = p_idx + 1
+                act_piece._drainage_pos_key = pos_key
+                self.renderer.AddActor(act_piece)
+                current_actors.append(act_piece)
+        #VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:44
         # ===== VEDANT CHANGE shoulder_dims_toe_pipe_pieces_and_select_all END | 27-10-2026 =====
 
         # ===== VEDANT CHANGE dynamic_drainage_slope_and_material START | 21-10-2026 =====
@@ -49981,6 +63505,9 @@ class PointCloudViewer(ApplicationUI):
         act_toe_exc._drainage_component_details = f"Embankment toe excavation trench (Base: {toe_base_w:.2f}m, Depth: {toe_depth_h:.2f}m, Side Slope: 1:{toe_slope_z:.1f})"
         act_toe_exc._is_drainage_component = True
         act_toe_exc._is_drainage_actor = True
+        # VEDANT CHANGE tag_chute_and_toe_actors START | 06-11-2026 14:05 tag drainage pos_key and component markers
+        act_toe_exc._drainage_pos_key = pos_key
+        # // VEDANT CHANGE tag_chute_and_toe_actors END | 06-11-2026 14:05
         self.renderer.AddActor(act_toe_exc)
         current_actors.append(act_toe_exc)
         # ===== VEDANT CHANGE dynamic_drainage_slope_and_material END | 21-10-2026 =====
@@ -49999,9 +63526,12 @@ class PointCloudViewer(ApplicationUI):
         5. Position-based actor replacement: drainages on different lanes (e.g. R1 & R2) coexist simultaneously,
            while editing the same position (e.g. updating R1) replaces old R1 actors with new ones.
         """
+        # ===== VEDANT CHANGE import_math_top_level START | 11-11-2026 14:00 import math at function entry to prevent UnboundLocalError =====
         import numpy as np
         import vtk
         import os
+        import math
+        # ===== VEDANT CHANGE import_math_top_level END | 11-11-2026 14:00 =====
 
         if not drainage_data or not isinstance(drainage_data, dict):
             return
@@ -50145,10 +63675,27 @@ class PointCloudViewer(ApplicationUI):
         if not hasattr(self, '_drainage_ram_cache'):
             self._drainage_ram_cache = {}
 
+        # VEDANT CHANGE cache_invalidate_on_emb_type_change START | 06-11-2026 12:26 when has_embankment switches True<->False, old actors (chute/toe) remain because cache early-exits before cleanup – force rebuild on embankment flag change, and invalidate when renderer lost props
+        # VEDANT CHANGE embankment_cache_flag_sources START | 06-11-2026 16:29 Read the same embankment enable sources as the renderer before reusing cached actors
+        _cur_emb_flag = bool(
+            (drainage_data.get('open_drain') or {}).get('has_embankment', False) or
+            (drainage_data.get('open_drainage_configuration') or {}).get('has_embankment', False) or
+            (drainage_data.get('embankment_drain_network') or {}).get('enabled', False) or
+            (drainage_data.get('selected_components') or {}).get('embankment_network', False) or
+            (drainage_data.get('components_enabled') or {}).get('embankment_network', False)
+        )
+        # VEDANT CHANGE embankment_cache_flag_sources END | 06-11-2026 16:29
+        _cached_emb_flag = self._drainage_ram_cache.get(layer_pos_key, {}).get('has_emb')
+        if _cached_emb_flag is not None and _cached_emb_flag != _cur_emb_flag:
+            self._drainage_ram_cache.pop(layer_pos_key, None)
+        # VEDANT CHANGE cache_invalidate_on_emb_type_change END | 06-11-2026 12:26
+
         cached_entry = self._drainage_ram_cache.get(layer_pos_key)
         if cached_entry and cached_entry.get("sig") == data_sig:
             existing_acts = self.drainage_culvert_actors_by_pos.get(layer_pos_key, [])
+            # VEDANT CHANGE cache_invalidate_on_emb_type_change START | 06-11-2026 12:26 also invalidate cache when renderer lost props so actors get rebuilt instead of silently skipped
             if existing_acts and all(hasattr(self, 'renderer') and self.renderer and self.renderer.HasViewProp(a) for a in existing_acts):
+            # VEDANT CHANGE cache_invalidate_on_emb_type_change END | 06-11-2026 12:26
                 for a in existing_acts:
                     a.SetVisibility(True)
                 if hasattr(self, 'vtk_widget') and self.vtk_widget:
@@ -50159,19 +63706,47 @@ class PointCloudViewer(ApplicationUI):
         if not hasattr(self, 'drainage_culvert_actors_by_pos'):
             self.drainage_culvert_actors_by_pos = {}
 
+        # VEDANT CHANGE clean_chute_and_toe_on_normal_switch START | 06-11-2026 14:46 determine whether embankment is currently active
+        _emb_chk = drainage_data.get('embankment_drain_network') or (drainage_data.get('open_drainage_configuration') or {}).get('embankment_drain_network') or {}
+        _sc_now = drainage_data.get('selected_components') or {}
+        # VEDANT CHANGE embankment_cleanup_selected_sources START | 06-11-2026 16:39 include the secondary persisted component-selection map during cleanup
+        _emb_selected_now = bool(_sc_now.get('embankment_network', False) or (drainage_data.get('components_enabled') or {}).get('embankment_network', False))
+        # VEDANT CHANGE embankment_cleanup_flag_sources START | 06-11-2026 16:29 Respect either saved open-drain section when deciding whether to remove embankment actors
+        if not _emb_selected_now and not _emb_chk.get('enabled', False) and not (drainage_data.get('open_drain') or {}).get('has_embankment', False) and not (drainage_data.get('open_drainage_configuration') or {}).get('has_embankment', False):
+            _is_emb_now = False
+        else:
+            _is_emb_now = bool(
+                _emb_chk.get('enabled', False) or
+                _emb_selected_now or
+                (drainage_data.get('open_drainage_configuration') or {}).get('has_embankment', False) or
+                (drainage_data.get('open_drain') or {}).get('has_embankment', False) or
+                (bool(_emb_chk) and _sc_now.get('embankment', False))
+            )
+        # VEDANT CHANGE clean_chute_and_toe_on_normal_switch END | 06-11-2026 14:46
+        # VEDANT CHANGE embankment_cleanup_selected_sources END | 06-11-2026 16:39
+
         keys_to_clean = {
             layer_pos_key,
             f"closed_drainage_{layer_pos_key}",
             f"open_drainage_{layer_pos_key}",
             f"{sys_type}_{layer_pos_key}",
+            pos_key,
+            legacy_pos_key,
+            f"closed_drainage_{pos_key}",
+            f"open_drainage_{pos_key}",
+            f"{sys_type}_{pos_key}",
         }
         if ref_mode == 'side_of_road' and ref_side:
             s_low = str(ref_side).strip().lower()
             keys_to_clean.update([
                 f"{pipe_layer_name}_side_of_road_{s_low}",
                 f"closed_drainage_{pipe_layer_name}_side_of_road_{s_low}",
-                f"open_drainage_{pipe_layer_name}_side_of_road_{s_low}"
+                f"open_drainage_{pipe_layer_name}_side_of_road_{s_low}",
+                f"side_of_road_{s_low}",
+                f"closed_drainage_side_of_road_{s_low}",
+                f"open_drainage_side_of_road_{s_low}",
             ])
+        # // VEDANT CHANGE clean_chute_and_toe_on_normal_switch END | 06-11-2026 14:05
 
         for k_clean in list(keys_to_clean):
             if k_clean in self.drainage_culvert_actors_by_pos:
@@ -50181,6 +63756,13 @@ class PointCloudViewer(ApplicationUI):
                     except Exception:
                         pass
                 self.drainage_culvert_actors_by_pos[k_clean] = []
+
+        # ===== VEDANT CHANGE same_layer_drainage_actor_replacement START | 11-11-2026 12:08 remove old actors and clear active span on update =====
+        if hasattr(self, '_active_drainage_spans'):
+            for k_sp in list(self._active_drainage_spans.keys()):
+                if k_sp == layer_pos_key or k_sp.startswith(f"{pipe_layer_name}_"):
+                    del self._active_drainage_spans[k_sp]
+        # ===== VEDANT CHANGE same_layer_drainage_actor_replacement END | 11-11-2026 12:08 =====
 
         # Also remove any lingering actors tagged with these keys or position asset key from the renderer
         try:
@@ -50192,6 +63774,9 @@ class PointCloudViewer(ApplicationUI):
                 act_k = getattr(act, '_drainage_pos_key', None)
                 act_lyr = getattr(act, '_pipeline_layer_name', None)
                 pos_asset_k = getattr(act, '_position_asset_key', None)
+                # ===== VEDANT CHANGE preserve_loaded_drainage_actors START | 07-11-2026 11:48 do not automatically remove actors loaded from saved json =====
+                # Actors loaded from saved JSON must never be removed automatically; only replace if matching keys_to_clean on same layer
+                # ===== VEDANT CHANGE preserve_loaded_drainage_actors END | 07-11-2026 11:48 =====
                 if act_k in keys_to_clean:
                     if not act_lyr or act_lyr == pipe_layer_name:
                         to_remove.append(act)
@@ -50236,12 +63821,13 @@ class PointCloudViewer(ApplicationUI):
                 act._pipeline_layer_name = pipe_layer_name
                 act._is_drainage_actor = True
             # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence START | 03-11-2026 14:45 =====
+            # ===== VEDANT CHANGE persistent_object_removal_across_layer_reload START | 04-11-2026 09:55 =====
+            # Filter out permanently removed components so they cannot reload automatically
+            current_actors = self._filter_removed_drainage_actors(current_actors, drainage_data, layer_folder, layer_pos_key, pipe_layer_name)
+            # ===== VEDANT CHANGE persistent_object_removal_across_layer_reload END | 04-11-2026 09:55 =====
             self.drainage_culvert_actors_by_pos[layer_pos_key] = current_actors
             self.drainage_culvert_actors = [act for group in self.drainage_culvert_actors_by_pos.values() for act in group]
-            # ===== VEDANT CHANGE auto_remove_red_dot_on_object_placement START | 03-11-2026 16:46 =====
-            if hasattr(self, 'remove_red_dots_at_positions'):
-                self.remove_red_dots_at_positions(current_actors)
-            # ===== VEDANT CHANGE auto_remove_red_dot_on_object_placement END | 03-11-2026 16:46 =====
+# Retain red dot slots across open drainage layer reload
             full_key = ("drainage_culvert", os.path.normcase(os.path.abspath(layer_folder)), layer_pos_key)
             if hasattr(self, '_replace_position_asset_group'):
                 self._replace_position_asset_group(full_key, current_actors)
@@ -50254,7 +63840,9 @@ class PointCloudViewer(ApplicationUI):
             # Update RAM cache for open drainage scoped to layer
             if not hasattr(self, '_drainage_ram_cache'):
                 self._drainage_ram_cache = {}
-            self._drainage_ram_cache[layer_pos_key] = {"sig": data_sig}
+            # VEDANT CHANGE cache_invalidate_on_emb_type_change START | 06-11-2026 12:26 store has_emb in cache so next call detects embankment flag change and forces rebuild
+            self._drainage_ram_cache[layer_pos_key] = {"sig": data_sig, "has_emb": _cur_emb_flag}
+            # VEDANT CHANGE cache_invalidate_on_emb_type_change END | 06-11-2026 12:26
             # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence END | 03-11-2026 14:45 =====
             return
         # ===== VEDANT CHANGE open_drainage_actor_visualization END | 12-10-2026 =====
@@ -50341,20 +63929,84 @@ class PointCloudViewer(ApplicationUI):
         # Retrieve global start offset from referenced design folder
         global_start_offset = self._get_global_start_offset(design_folder)
         # ===== VEDANT CHANGE pipeline_drainage_road_edge_offset END | 28-10-2026 =====
-        start_ch_rel = start_ch_abs - global_start_offset
-        end_ch_rel = end_ch_abs - global_start_offset
+        # ===== VEDANT CHANGE fix_half_drainage_form_chainage START | 11-11-2026 18:05 normalize relative chainage and span =====
+        if from_km in (0, 0.0, None) and start_ch_abs <= max(all_chs) + 50.0 and global_start_offset >= 1000.0:
+            start_ch_rel = max(min(all_chs), float(from_ch or 0.0))
+            end_ch_rel = min(max(all_chs), float(to_ch if to_ch is not None else end_ch_abs))
+            start_ch_abs = global_start_offset + start_ch_rel
+            end_ch_abs = global_start_offset + end_ch_rel
+        else:
+            start_ch_rel = start_ch_abs - global_start_offset
+            end_ch_rel = end_ch_abs - global_start_offset
+            if all_chs and start_ch_rel > max(all_chs) + 50.0 and max(all_chs) < 10000.0:
+                base_offset = (start_ch_abs // 1000) * 1000
+                start_ch_rel = max(min(all_chs), start_ch_abs - base_offset)
+                end_ch_rel = min(max(all_chs), end_ch_abs - base_offset)
+            elif all_chs and start_ch_rel < min(all_chs) - 50.0:
+                start_ch_rel = max(min(all_chs), 0.0)
+                end_ch_rel = min(max(all_chs), float(to_ch or end_ch_abs))
 
         if end_ch_rel <= start_ch_rel:
             end_ch_rel = start_ch_rel + 20.0
+        # ===== VEDANT CHANGE fix_half_drainage_form_chainage END | 11-11-2026 18:05 =====
 
-        # ===== VEDANT CHANGE drainage_actor_global_offset_and_z_elevation_fix START | 17-10-2026 =====
-        # Ensure relative chainages accurately map to baseline coordinates range
-        if all_chs and start_ch_rel > max(all_chs) + 50.0 and max(all_chs) < 10000.0:
-            base_offset = (start_ch_abs // 1000) * 1000
-            start_ch_rel = max(min(all_chs), start_ch_abs - base_offset)
-            end_ch_rel = min(max(all_chs), end_ch_abs - base_offset)
-        # ===== VEDANT CHANGE drainage_actor_global_offset_and_z_elevation_fix END | 17-10-2026 =====
+        # ===== VEDANT CHANGE drainage_2m_proximity_check START | 11-11-2026 12:15 calculate axis_z_shift before proximity check =====
+        # Calculate cumulative pipeline layer vertical shift before proximity validation
+        axis_z_shift = self._get_pipeline_cumulative_axis_shift(pipe_folder_cand)
 
+        # Check if another drainage is already placed within 2m distance across different pipeline layers
+        if not hasattr(self, '_active_drainage_spans'):
+            self._active_drainage_spans = {}
+
+        cur_s_abs = min(start_ch_abs, end_ch_abs)
+        cur_e_abs = max(start_ch_abs, end_ch_abs)
+
+        for exist_key, span_info in list(self._active_drainage_spans.items()):
+            ex_lyr = span_info.get('layer', '')
+            # Skip checking against the SAME pipeline layer so update removes old actors and loads new ones
+            if ex_lyr == pipe_layer_name or exist_key == layer_pos_key or exist_key.startswith(f"{pipe_layer_name}_"):
+                continue
+            ex_side = span_info.get('side', '')
+            ex_mode = span_info.get('mode', '')
+            ex_lane = span_info.get('lane', '')
+            ex_s = span_info.get('start', 0.0)
+            ex_e = span_info.get('end', 0.0)
+
+            same_side = False
+            if ref_mode == 'side_of_road' and ex_mode == 'side_of_road':
+                same_side = (('left' in str(ref_side).lower() and 'left' in str(ex_side).lower()) or ('right' in str(ref_side).lower() and 'right' in str(ex_side).lower()))
+            elif ref_mode == 'below_road' and ex_mode == 'below_road':
+                same_side = (str(ref_lane).lower() == str(ex_lane).lower()) or (('left' in str(ref_lane).lower() and 'left' in str(ex_lane).lower()) or ('right' in str(ref_lane).lower() and 'right' in str(ex_lane).lower()))
+            else:
+                same_side = (('left' in str(ref_side).lower() and 'left' in str(ex_side).lower()) or ('right' in str(ref_side).lower() and 'right' in str(ex_side).lower()))
+
+            if same_side:
+                if cur_e_abs < ex_s:
+                    gap_ch = ex_s - cur_e_abs
+                elif ex_e < cur_s_abs:
+                    gap_ch = cur_s_abs - ex_e
+                else:
+                    gap_ch = 0.0
+
+                ex_shift = float(span_info.get('shift', 0.0))
+                vert_dist = abs(float(axis_z_shift) - ex_shift)
+                clear_3d = math.hypot(gap_ch, vert_dist)
+
+                if clear_3d < 2.0:
+                    if hasattr(self, 'message_text') and self.message_text:
+                        self.message_text.append("⚠ Already drainage present in 2m range")
+                    return
+
+        self._active_drainage_spans[layer_pos_key] = {
+            'layer': pipe_layer_name,
+            'start': cur_s_abs,
+            'end': cur_e_abs,
+            'side': str(ref_side).lower(),
+            'mode': str(ref_mode).lower(),
+            'lane': str(ref_lane).lower(),
+            'shift': float(axis_z_shift)
+        }
+        # ===== VEDANT CHANGE drainage_2m_proximity_check END | 11-11-2026 12:15 =====
         # ===== VEDANT CHANGE shoulder_dims_toe_pipe_pieces_and_select_all START | 27-10-2026 =====
         # Check shoulder drain custom length, base width, and depth from embankment_drain_network
         emb_net = drainage_data.get('embankment_drain_network') or (drainage_data.get('open_drainage_configuration') or {}).get('embankment_drain_network') or {}
@@ -50367,9 +64019,12 @@ class PointCloudViewer(ApplicationUI):
 
         # ===== VEDANT CHANGE simplified_drainage_json_reading START | 29-10-2026 =====
         # 5. Physical and trench parameters from simplified drainage JSON schema (with legacy fallback)
-        dia_mm = float(drainage_data.get('pipe_diameter_mm') or drainage_data.get('diameter_mm') or (drainage_data.get('pipe') or {}).get('internal_diameter_mm') or (drainage_data.get('pipe_specifications') or {}).get('internal_nominal_diameter_mm', 1200.0))
-        thick_mm = float(drainage_data.get('pipe_thickness_mm') or drainage_data.get('thickness_mm') or (drainage_data.get('pipe') or {}).get('wall_thickness_mm') or (drainage_data.get('pipe_specifications') or {}).get('wall_thickness_mm', 100.0))
-        outer_dia_mm = float(drainage_data.get('pipe_outer_diameter_bc_mm') or (drainage_data.get('pipe') or {}).get('outer_diameter_mm') or (drainage_data.get('pipe_specifications') or {}).get('outer_diameter_bc_mm', dia_mm + 2.0 * thick_mm))
+        # ===== VEDANT CHANGE sync_pipe_diameter_and_thickness_update START | 11-11-2026 14:40 prioritize pipe config for diameter and thickness =====
+        p_sec = drainage_data.get('pipe') or {}
+        dia_mm = float(p_sec.get('internal_diameter_mm') or drainage_data.get('pipe_diameter_mm') or drainage_data.get('diameter_mm') or (drainage_data.get('pipe_specifications') or {}).get('internal_nominal_diameter_mm', 1200.0))
+        thick_mm = float(p_sec.get('wall_thickness_mm') or drainage_data.get('pipe_thickness_mm') or drainage_data.get('thickness_mm') or (drainage_data.get('pipe_specifications') or {}).get('wall_thickness_mm', 100.0))
+        outer_dia_mm = float(p_sec.get('outer_diameter_mm') or drainage_data.get('pipe_outer_diameter_bc_mm') or (drainage_data.get('pipe_specifications') or {}).get('outer_diameter_bc_mm', dia_mm + 2.0 * thick_mm))
+        # ===== VEDANT CHANGE sync_pipe_diameter_and_thickness_update END | 11-11-2026 14:40 =====
 
         r_out = (outer_dia_mm / 2.0) / 1000.0
         r_in = (dia_mm / 2.0) / 1000.0
@@ -50400,9 +64055,10 @@ class PointCloudViewer(ApplicationUI):
             sh_pcc_th = float(sh_pcc.get('lining_thickness_mm') or sh_cfg.get('lining_thickness_mm') or 0.0)
             if sh_pcc_th > 0.0:
                 tb_m = sh_pcc_th / 1000.0
+            # ===== VEDANT CHANGE embankment_pipe_dimensions_and_removal_options START | 11-11-2026 15:10 read shoulder pipe diameter and thickness =====
             sh_pipe = sh_cfg.get('pipeline') or {}
-            sh_p_dia = float(sh_pipe.get('pipe_diameter_mm') or sh_pipe.get('pipe_dia_mm') or sh_cfg.get('pipe_diameter_mm') or 0.0)
-            sh_p_th = float(sh_pipe.get('pipe_thickness_mm') or sh_cfg.get('pipe_thickness_mm') or 0.0)
+            sh_p_dia = float(sh_pipe.get('internal_diameter_mm') or sh_pipe.get('pipe_diameter_mm') or sh_pipe.get('pipe_dia_mm') or sh_cfg.get('pipe_diameter_mm') or 0.0)
+            sh_p_th = float(sh_pipe.get('wall_thickness_mm') or sh_pipe.get('pipe_thickness_mm') or sh_cfg.get('pipe_thickness_mm') or 0.0)
             if sh_p_dia > 0.0:
                 dia_mm = sh_p_dia
                 thick_mm = sh_p_th if sh_p_th > 0.0 else (dia_mm * 0.08)
@@ -50411,14 +64067,35 @@ class PointCloudViewer(ApplicationUI):
                 r_in = (dia_mm / 2.0) / 1000.0
                 bc_m = outer_dia_mm / 1000.0
             hc_m = max(0.10, hd_m - bc_m - tb_m)
+            # ===== VEDANT CHANGE embankment_pipe_dimensions_and_removal_options END | 11-11-2026 15:10 =====
         # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit END | 03-11-2026 10:55 =====
 
-        # ===== VEDANT CHANGE simplified_drainage_json_reading START | 29-10-2026 =====
-        # Extract pipe segment length, cap interval, and material from simplified drainage JSON schema
-        seg_len = float(drainage_data.get('segment_length_m') or drainage_data.get('segment_length') or (drainage_data.get('pipe') or {}).get('segment_length_m') or (drainage_data.get('chainage_and_alignment') or {}).get('target_segment_length_m', 2.5))
-        cap_dist = float(drainage_data.get('manhole_interval_m') or drainage_data.get('cap_distance') or (drainage_data.get('manhole') or {}).get('interval_m') or (drainage_data.get('chainage_and_alignment') or {}).get('intermediate_catch_pit_interval_m', 30.0))
-        material_str = str(drainage_data.get('pipe_material') or drainage_data.get('material') or (drainage_data.get('pipe') or {}).get('material') or (drainage_data.get('pipe_specifications') or {}).get('material_type', 'Reinforced Concrete'))
-        # ===== VEDANT CHANGE simplified_drainage_json_reading END | 29-10-2026 =====
+        # ===== VEDANT CHANGE shoulder_toe_pipe_edit_sync START | 07-11-2026 13:13 read segment length, cap interval, and material from shoulder pipeline if present
+        sh_pipe_sec = sh_cfg.get('pipeline') or {}
+        seg_len = float(
+            sh_pipe_sec.get('pipe_segment_length_m')
+            or sh_pipe_sec.get('pipe_length_m')
+            or sh_pipe_sec.get('segment_length_m')
+            or drainage_data.get('segment_length_m')
+            or drainage_data.get('segment_length')
+            or (drainage_data.get('pipe') or {}).get('segment_length_m')
+            or (drainage_data.get('chainage_and_alignment') or {}).get('target_segment_length_m', 2.5)
+        )
+        cap_dist = float(
+            sh_pipe_sec.get('manhole_interval_m')
+            or drainage_data.get('manhole_interval_m')
+            or drainage_data.get('cap_distance')
+            or (drainage_data.get('manhole') or {}).get('interval_m')
+            or (drainage_data.get('chainage_and_alignment') or {}).get('intermediate_catch_pit_interval_m', 30.0)
+        )
+        material_str = str(
+            sh_pipe_sec.get('pipe_material')
+            or drainage_data.get('pipe_material')
+            or drainage_data.get('material')
+            or (drainage_data.get('pipe') or {}).get('material')
+            or (drainage_data.get('pipe_specifications') or {}).get('material_type', 'Reinforced Concrete')
+        )
+        # // VEDANT CHANGE shoulder_toe_pipe_edit_sync END | 07-11-2026 13:13
         # ===== VEDANT CHANGE fix_mat_name_undefined START | 14-10-2026 =====
         # Define mat_name from material_str to prevent undefined NameError in component tagging
         mat_name = material_str
@@ -50446,7 +64123,9 @@ class PointCloudViewer(ApplicationUI):
             show_manholes = _check_comp(['manhole', 'manholes', 'step_11_manholes'], ('manhole_and_catch_pit_details' in drainage_data or 'drainage_caps' in drainage_data or 'manhole' in drainage_data))
             show_drainage_cover = _check_comp(['top_rcc_cover', 'drainage_cover', 'top_cover'], bool((drainage_data.get('drainage_cover_details') or drainage_data.get('top_cover') or {}).get('enabled', False)))
             show_encasement = _check_comp(['concrete_encasement', 'concrete_cradle', 'step_12_concrete_cradle'], bool((drainage_data.get('concrete_encasement_details') or drainage_data.get('concrete_encasement') or {}).get('enabled', False)))
-            show_embankment = _check_comp(['embankment'], bool((drainage_data.get('embankment_details') or drainage_data.get('embankment_drain_network') or {}).get('enabled', False)))
+            # VEDANT CHANGE fix_embankment_checkbox_sync START | 06-11-2026 14:46 prioritize embankment_network key
+            show_embankment = _check_comp(['embankment_network', 'embankment'], bool((drainage_data.get('embankment_details') or drainage_data.get('embankment_drain_network') or {}).get('enabled', False)))
+            # VEDANT CHANGE fix_embankment_checkbox_sync END | 06-11-2026 14:46
             show_inlets = _check_comp(['inlets', 'water_mouths'], ('road_surface_water_mouth_details' in drainage_data or 'inflow_pipe_distance' in drainage_data or 'water_mouths' in drainage_data))
             show_shoring = _check_comp(['shoring', 'step_5_shoring'], False)
             # ===== VEDANT CHANGE clean_json_component_visibility END | 29-10-2026 15:55 =====
@@ -50491,6 +64170,39 @@ class PointCloudViewer(ApplicationUI):
             show_shoring = False
             # ===== VEDANT CHANGE clean_json_component_fallback END | 29-10-2026 15:55 =====
 
+        # VEDANT CHANGE fix_embankment_unwanted_creation START | 06-11-2026 14:46 strictly check whether embankment drainage is enabled by user
+        # In embankment drainage system, manholes are strictly not allowed — replaced by Catch Pits
+        emb_net_check = drainage_data.get('embankment_drain_network') or (drainage_data.get('open_drainage_configuration') or {}).get('embankment_drain_network') or {}
+        _sc_active = drainage_data.get('selected_components') or drainage_data.get('components_enabled') or {}
+        if _sc_active.get('embankment_network') is False and not emb_net_check.get('enabled', False) and not (drainage_data.get('open_drain') or {}).get('has_embankment', False):
+            has_emb_active = False
+        else:
+            has_emb_active = bool(
+                emb_net_check.get('enabled', False) or
+                _sc_active.get('embankment_network', False) or
+                (drainage_data.get('open_drainage_configuration') or {}).get('has_embankment', False) or
+                (drainage_data.get('open_drain') or {}).get('has_embankment', False) or
+                (show_embankment and bool(emb_net_check))
+            )
+        # VEDANT CHANGE fix_embankment_unwanted_creation END | 06-11-2026 14:46
+        if has_emb_active:
+            show_manholes = False
+            # VEDANT CHANGE shoulder_pipe_and_components_sync START | 06-11-2026 14:05 synchronize shoulder drain pipeline and components when embankment is active
+            sh_pipe_cfg = sh_cfg.get('pipeline') or {}
+            if bool(sh_pipe_cfg.get('enabled', False)) or bool((drainage_data.get('open_drain') or {}).get('shoulder_pipe_wanted', False)):
+                show_pipe = True
+                show_jointing = True
+            if bool(sh_cfg.get('excavation')):
+                show_excavation = True
+            if bool((sh_cfg.get('pcc_bedding') or {}).get('enabled', False)):
+                show_bedding = True
+            if bool((sh_cfg.get('rcc') or {}).get('enabled', False)):
+                show_rebar_cage = True
+            if bool((sh_cfg.get('top_cover') or {}).get('enabled', False)):
+                show_drainage_cover = True
+            # // VEDANT CHANGE shoulder_pipe_and_components_sync END | 06-11-2026 14:05
+        #VEDANT CHANGE fix_embankment_unwanted_creation END | 06-11-2026 11:48
+
         is_below_road = (ref_mode == 'below_road')
         road_outer_edge = 0.0
         sign = 1.0
@@ -50504,7 +64216,11 @@ class PointCloudViewer(ApplicationUI):
         else:
             is_left = 'left' in str(ref_side).lower()
             sign = 1.0 if is_left else -1.0
+            # ===== VEDANT CHANGE drainage_culvert_side_specific_json_and_actor_sync START | 04-11-2026 11:58 =====
             road_outer_edge = 0.0
+            carriageway_outer_edge = 0.0
+            has_shoulder = False
+            sh_w = 0.0
             try:
                 from json_manager import DesignConstructionManager
                 lm = DesignConstructionManager.get_lane_marking(design_folder)
@@ -50517,33 +64233,39 @@ class PointCloudViewer(ApplicationUI):
                         prefix = f"{'Left' if is_left else 'Right'} Lane {i}"
                         w = float(cfg.get(f"{prefix} Width", cfg.get(f"{prefix} width", 3.5)))
                         curr += w
+                    carriageway_outer_edge = curr
                     if cfg.get('hard_shoulder_' + ('left' if is_left else 'right'), False):
+                        has_shoulder = True
                         sh_w = float(cfg.get(f"{'Left' if is_left else 'Right'} shoulder lane width", cfg.get(f"{'Left' if is_left else 'Right'} shoulder lane Width", 2.5)))
                         curr += sh_w
                     road_outer_edge = curr
             except Exception:
                 pass
+            # ===== VEDANT CHANGE drainage_culvert_side_specific_json_and_actor_sync END | 04-11-2026 11:58 ===== 
 
-            # Fallback to actual road surface baseline width if lane markings are not configured
-            if road_outer_edge <= 0.0:
-                for bl_key in ['road_surface_baseline', 'road_surface', 'surface_baseline', 'construction_baseline']:
-                    try:
-                        from json_manager import DesignConstructionManager
-                        bl_data = DesignConstructionManager.load_baseline_from_unified(design_folder, bl_key)
-                        if bl_data and isinstance(bl_data, dict):
-                            total_w = float(bl_data.get('width_meters', 0.0))
-                            if total_w <= 0.0 and 'polylines' in bl_data:
-                                for poly in bl_data.get('polylines', []):
-                                    for pt in poly.get('points', []):
-                                        total_w = max(total_w, float(pt.get('width_m', 0.0)))
-                            if total_w > 0.0:
-                                road_outer_edge = total_w / 2.0
-                                break
-                    except Exception:
-                        pass
+            # ===== VEDANT CHANGE side_of_road_drainage_top_width_connect_road_edge START | 04-11-2026 12:28 =====
+            # Ensure road_outer_edge matches the full rendered road surface baseline width (e.g. 15.0m for 30m baseline)
+            bl_road_w = 0.0
+            for bl_key in ['road_surface_baseline', 'road_surface', 'surface_baseline', 'construction_baseline']:
+                try:
+                    from json_manager import DesignConstructionManager
+                    bl_data = DesignConstructionManager.load_baseline_from_unified(design_folder, bl_key)
+                    if bl_data and isinstance(bl_data, dict):
+                        total_w = float(bl_data.get('width_meters', 0.0))
+                        if total_w <= 0.0 and 'polylines' in bl_data:
+                            for poly in bl_data.get('polylines', []):
+                                for pt in poly.get('points', []):
+                                    total_w = max(total_w, float(pt.get('width_m', 0.0)))
+                        if total_w > 0.0:
+                            bl_road_w = total_w / 2.0
+                            break
+                except Exception:
+                    pass
 
+            road_outer_edge = max(road_outer_edge, bl_road_w)
             if road_outer_edge <= 0.0:
                 road_outer_edge = 10.0
+            # ===== VEDANT CHANGE side_of_road_drainage_top_width_connect_road_edge END | 04-11-2026 12:28 ===== 
         # ===== VEDANT CHANGE pipeline_drainage_road_edge_offset END | 28-10-2026 =====
 
             # ===== VEDANT CHANGE excavation_top_edge_attach_road_surface START | 16-10-2026 =====
@@ -50562,14 +64284,17 @@ class PointCloudViewer(ApplicationUI):
             exc_base_w = float(sh_exc.get('base_width_m') or sh_cfg.get('base_width_m') or exc_details.get('base_width_m') or bd_m)
             half_base_w = exc_base_w / 2.0
 
+            # ===== VEDANT CHANGE side_of_road_drainage_top_width_connect_road_edge START | 04-11-2026 12:08 =====
+            # Connect drainage top width inner edge flush with road surface width last edge
             if is_sloped_trench or is_channel_exc:
                 z_slope = float(sh_exc.get('side_slope') or sh_cfg.get('side_slope') or exc_details.get('trench_side_slope_ratio') or (1.0 if is_channel_exc else 0.50))
                 margin_w = z_slope * hd_m
             else:
                 z_slope = 0.0
-                margin_w = 0.30  # Safety clearance beyond road outer edge for vertical box trench
+                margin_w = 0.0
 
             offset = sign * (road_outer_edge + margin_w + half_base_w)
+            # ===== VEDANT CHANGE side_of_road_drainage_top_width_connect_road_edge END | 04-11-2026 12:08 ===== 
             # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit END | 03-11-2026 10:55 =====
 
         # ===== VEDANT CHANGE drain_cap_surface_asset_height START | 02-10-2026 =====
@@ -50952,7 +64677,12 @@ class PointCloudViewer(ApplicationUI):
         ref_c_center, _, _, ref_road_surf_z = get_road_frame_at(ref_origin_ch)
         # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit START | 03-11-2026 10:55 =====
         # Set bed top and invert matching exact excavation depth Hd without extra subterranean excavation
-        if sh_cfg or hd_m > (bc_m + tb_m):
+        # ===== VEDANT CHANGE drainage_form_on_construction_base START | 11-11-2026 13:36 align drainage base flush with construction layer bottom face =====
+        is_construction_base = 'construction' in str(target_baseline_key).lower()
+        if is_construction_base:
+            ref_bed_bot_z = ref_road_surf_z - axis_z_shift
+            ref_bed_top_z = ref_bed_bot_z + tb_m
+        elif sh_cfg or hd_m > (bc_m + tb_m):
             ref_bed_top_z = ref_road_surf_z - hd_m + tb_m
         else:
             ref_bed_top_z = ref_road_surf_z - hc_m - bc_m
@@ -50960,31 +64690,46 @@ class PointCloudViewer(ApplicationUI):
 
         for ch in sample_chs:
             c_center, pk, dk, surf_z = get_road_frame_at(ch)
-            # Top of drainage stays at road surface elevation so no space/gap appears between road and drainage
-            surface_pts.append(c_center)
-
-            if custom_bed_slope_active and slope_pct > 0.0:
-                if 'end' in ref_type:
-                    bed_top_z = ref_bed_top_z + (ref_origin_ch - ch) * (slope_pct / 100.0)
+            if is_construction_base:
+                const_base_z = surf_z - axis_z_shift
+                if custom_bed_slope_active and slope_pct > 0.0:
+                    if 'end' in ref_type:
+                        bed_bot_z = ref_bed_bot_z + (ref_origin_ch - ch) * (slope_pct / 100.0)
+                    else:
+                        bed_bot_z = ref_bed_bot_z - (ch - ref_origin_ch) * (slope_pct / 100.0)
                 else:
-                    bed_top_z = ref_bed_top_z - (ch - ref_origin_ch) * (slope_pct / 100.0)
+                    bed_bot_z = const_base_z
+                bed_top_z = bed_bot_z + tb_m
+                pipe_axis_z = bed_top_z + bc_m - r_out
+                # Connect top of drainage flush with top of trench cut in construction
+                surface_pts.append(np.array([c_center[0], c_center[1], bed_bot_z + hd_m]))
             else:
-                # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit START | 03-11-2026 10:55 =====
-                # Exact excavation invert bottom matching specified depth
-                if sh_cfg or hd_m > (bc_m + tb_m):
-                    bed_top_z = surf_z - hd_m + tb_m
-                else:
-                    bed_top_z = surf_z - hc_m - bc_m
-                # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit END | 03-11-2026 10:55 =====
+                # Top of drainage stays at road surface elevation so no space/gap appears between road and drainage
+                surface_pts.append(c_center)
 
-            bed_bot_z = bed_top_z - tb_m
-            pipe_axis_z = bed_top_z + bc_m - r_out
+                if custom_bed_slope_active and slope_pct > 0.0:
+                    if 'end' in ref_type:
+                        bed_top_z = ref_bed_top_z + (ref_origin_ch - ch) * (slope_pct / 100.0)
+                    else:
+                        bed_top_z = ref_bed_top_z - (ch - ref_origin_ch) * (slope_pct / 100.0)
+                else:
+                    # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit START | 03-11-2026 10:55 =====
+                    # Exact excavation invert bottom matching specified depth
+                    if sh_cfg or hd_m > (bc_m + tb_m):
+                        bed_top_z = surf_z - hd_m + tb_m
+                    else:
+                        bed_top_z = surf_z - hc_m - bc_m
+                    # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit END | 03-11-2026 10:55 =====
+
+                bed_bot_z = bed_top_z - tb_m
+                pipe_axis_z = bed_top_z + bc_m - r_out
 
             axis_pts.append(np.array([c_center[0], c_center[1], pipe_axis_z]))
             bed_top_pts.append(np.array([c_center[0], c_center[1], bed_top_z]))
             bed_bot_pts.append(np.array([c_center[0], c_center[1], bed_bot_z]))
             perps.append(pk)
             dirs.append(dk)
+        # ===== VEDANT CHANGE drainage_form_on_construction_base END | 11-11-2026 13:36 =====
         # ===== VEDANT CHANGE dynamic_drainage_slope_and_material END | 21-10-2026 =====
 
         # ===== VEDANT CHANGE realistic_concrete_interlocking_pipe START | 08-10-2026 =====
@@ -51010,6 +64755,10 @@ class PointCloudViewer(ApplicationUI):
             actor.GetProperty().SetDiffuse(diffuse)
             actor.GetProperty().SetSpecular(specular)
             actor.GetProperty().SetSpecularPower(spec_power)
+            # ===== VEDANT CHANGE hollow_drainage_actors_two_sided_rendering START | 05-11-2026 12:45 =====
+            # Disable backface culling so all hollow inner water passages are fully visible and shaded
+            actor.GetProperty().BackfaceCullingOff()
+            # ===== VEDANT CHANGE hollow_drainage_actors_two_sided_rendering END | 05-11-2026 12:45 =====
             # ===== VEDANT CHANGE remove_old_drainage_actors_on_update START | 05-10-2026 =====
             actor._is_drainage_actor = True
             # ===== VEDANT CHANGE remove_old_drainage_actors_on_update END | 05-10-2026 =====
@@ -51115,39 +64864,134 @@ class PointCloudViewer(ApplicationUI):
             pit_positions = [(start_ch_rel + end_ch_rel) / 2.0]
         # ===== VEDANT CHANGE manhole_inside_excavation_bounds END | 16-10-2026 =====
 
+        # ===== VEDANT CHANGE asset_quick_config_dialog_and_series_shift START | 04-11-2026 10:48 =====
+        # ===== VEDANT CHANGE manhole_flush_pipe_connection START | 04-11-2026 15:36 =====
+        # ===== VEDANT CHANGE eliminate_manhole_clash_and_clean_pipe_connection START | 04-11-2026 17:25 =====
+        # Calculate true external manhole boundary and pipe runs so pipes terminate flush at outer walls without chamber intrusion
+        def _get_manhole_half_len_at(pch_val, idx_val=None):
+            for ec in reversed(drainage_data.get('edited_components', [])):
+                sp = ec.get('span')
+                ch = ec.get('chainage')
+                nm = ec.get('component_name', '')
+                if (idx_val is not None and nm == f"Manhole Inspection Chamber Pit {idx_val + 1}") or                    (sp and abs(sp[0] - pch_val) < 1.2) or (ch is not None and abs(ch - pch_val) < 1.2):
+                    aid = str(ec.get('asset_id', '')).upper()
+                    ev = ec.get('edited_values', {})
+                    if aid in ('DR-MNH-006', 'DR-MNH-007', 'DR-MNH-008', 'DR-MNH-009') or 'cylindrical' in nm.lower() or 'circular' in nm.lower():
+                        dia = float(ev.get('chamber_diameter_m') or 1.5)
+                        return dia / 2.0
+                    # ===== VEDANT CHANGE chnage_manhole_to_look_like_real START | 05-11-2026 11:35 =====
+                    # chnage manhole to look like real
+                    tw = float(ev.get('wall_thickness_mm', 150.0)) / 1000.0
+                    l_v = float(ev.get('chamber_external_length_m') or (float(ev.get('chamber_length_m', l_int)) + 2.0 * tw))
+                    return l_v / 2.0
+            series_mh = drainage_data.get('manhole', {})
+            aid = str(series_mh.get('asset_id', '')).upper()
+            if aid in ('DR-MNH-006', 'DR-MNH-007', 'DR-MNH-008', 'DR-MNH-009') or 'cylindrical' in str(series_mh.get('asset_name', '')).lower() or 'circular' in str(series_mh.get('chamber_shape', '')).lower():
+                dia = float(series_mh.get('chamber_diameter_m') or 1.5)
+                return dia / 2.0
+            tw_s = float(series_mh.get('wall_thickness_mm', 150.0)) / 1000.0
+            l_v = float(series_mh.get('chamber_external_length_m') or (float(series_mh.get('chamber_length_m', l_int)) + 2.0 * tw_s))
+            return l_v / 2.0
+            # ===== VEDANT CHANGE chnage_manhole_to_look_like_real END | 05-11-2026 11:35 =====
+        # ===== VEDANT CHANGE eliminate_manhole_clash_and_clean_pipe_connection END | 04-11-2026 17:25 =====
+
         def _calculate_pipe_segment_runs(eff_len):
+            edited_components = drainage_data.get('edited_components', [])
+            edited_pipes = [e for e in edited_components if e.get('type') == 'pipe' or 'pipe' in e.get('component_name', '').lower()]
+
             if not (show_manholes and pit_positions):
                 bounds = []
                 cur_s = start_ch_rel
                 while cur_s < end_ch_rel - 0.05:
-                    nxt_s = min(cur_s + eff_len, end_ch_rel)
+                    this_len = eff_len
+                    for ep in edited_pipes:
+                        sp = ep.get('span')
+                        ch = ep.get('chainage')
+                        if (sp and abs(sp[0] - cur_s) < 0.6) or (ch is not None and abs(ch - cur_s) < 0.6):
+                            if 'segment_length_m' in ep.get('edited_values', {}):
+                                this_len = float(ep['edited_values']['segment_length_m'])
+                            break
+                    nxt_s = min(cur_s + this_len, end_ch_rel)
                     if nxt_s - cur_s >= 0.20:
                         bounds.append((cur_s, nxt_s))
                     cur_s = nxt_s
                 return bounds if bounds else [(start_ch_rel, end_ch_rel)]
 
-            # Sliced cleanly between manholes: pipes connect through circular openings to inner chamber walls
+            # Sliced cleanly between manholes: pipes terminate flush at exterior outer chamber walls
             sorted_p = sorted(list(set(pit_positions)))
             pipe_runs = []
-            if start_ch_rel < sorted_p[0] - half_l_in - 0.20:
-                pipe_runs.append((start_ch_rel, sorted_p[0] - half_l_in))
+            
+            # Pipe run before first manhole
+            mh0_hl = _get_manhole_half_len_at(sorted_p[0], 0)
+            if start_ch_rel < sorted_p[0] - mh0_hl - 0.25:
+                pipe_runs.append((start_ch_rel, sorted_p[0] - mh0_hl))
+                
+            # Intermediate runs between consecutive manholes
             for pi in range(len(sorted_p) - 1):
-                p_a = sorted_p[pi] + half_l_in
-                p_b = sorted_p[pi + 1] - half_l_in
+                cur_hl = _get_manhole_half_len_at(sorted_p[pi], pi)
+                nxt_hl = _get_manhole_half_len_at(sorted_p[pi + 1], pi + 1)
+                p_a = sorted_p[pi] + cur_hl
+                p_b = sorted_p[pi + 1] - nxt_hl
                 if p_b - p_a >= 0.20:
                     pipe_runs.append((p_a, p_b))
-            if end_ch_rel > sorted_p[-1] + half_l_in + 0.20:
-                pipe_runs.append((sorted_p[-1] + half_l_in, end_ch_rel))
+                    
+            # Pipe run after last manhole
+            mhn_hl = _get_manhole_half_len_at(sorted_p[-1], len(sorted_p) - 1)
+            if end_ch_rel > sorted_p[-1] + mhn_hl + 0.25:
+                pipe_runs.append((sorted_p[-1] + mhn_hl, end_ch_rel))
 
+                        # ===== VEDANT CHANGE calculate_clear_distance_and_flush_pipe_connection START | 04-11-2026 16:22 =====
+            # Civil engineering formula: Calculate clear inner distance between manhole outer walls, full pipe count, flush cut piece, and save to json
             bounds = []
+            typical_clear = 0.0
             for r_a, r_b in pipe_runs:
+                clear_dist = r_b - r_a
+                if clear_dist < 0.20:
+                    continue
+                if typical_clear <= 0.0:
+                    typical_clear = round(clear_dist, 3)
+                p_len = eff_len
+                for ep in edited_pipes:
+                    sp = ep.get('span')
+                    ch = ep.get('chainage')
+                    if (sp and r_a - 0.5 <= sp[0] <= r_b + 0.5) or (ch is not None and r_a - 0.5 <= ch <= r_b + 0.5):
+                        if 'segment_length_m' in ep.get('edited_values', {}):
+                            p_len = float(ep['edited_values']['segment_length_m'])
+                        break
+
+                p_len = max(0.80, p_len)
+                num_full_pipes = int(clear_dist // p_len)
+                rem_dist = clear_dist - (num_full_pipes * p_len)
+
                 cur_s = r_a
-                while cur_s < r_b - 0.05:
-                    nxt_s = min(cur_s + eff_len, r_b)
-                    if nxt_s - cur_s >= 0.20:
-                        bounds.append((cur_s, nxt_s))
+                for _ in range(num_full_pipes):
+                    nxt_s = cur_s + p_len
+                    bounds.append((cur_s, nxt_s))
                     cur_s = nxt_s
+
+                # Remainder cut piece connecting flush into manhole wall without intruding into chamber
+                if rem_dist >= 0.15:
+                    bounds.append((cur_s, r_b))
+                elif rem_dist > 0.001 and bounds:
+                    last_b, _ = bounds[-1]
+                    bounds[-1] = (last_b, r_b)
+
+            # Persist calculated clear distances and full/cut pipe counts into JSON config
+            if typical_clear > 0.0:
+                p_cfg = drainage_data.setdefault('pipe', {})
+                p_cfg['clear_distance_between_manholes_m'] = typical_clear
+                p_cfg['full_pipes_per_span'] = int(typical_clear // eff_len) if eff_len > 0 else 0
+                p_cfg['flush_cut_pipe_length_m'] = round(typical_clear - (p_cfg['full_pipes_per_span'] * eff_len), 3) if eff_len > 0 else 0.0
+                p_cfg['total_pipe_segments_count'] = len(bounds)
+
+                m_cfg = drainage_data.setdefault('manhole', {})
+                m_cfg['clear_span_between_chambers_m'] = typical_clear
+                m_cfg['effective_center_to_center_distance_m'] = round(cap_dist, 3)
+
             return bounds if bounds else [(start_ch_rel, end_ch_rel)]
+            # ===== VEDANT CHANGE calculate_clear_distance_and_flush_pipe_connection END | 04-11-2026 16:22 ===== 
+        # ===== VEDANT CHANGE manhole_flush_pipe_connection END | 04-11-2026 15:36 =====
+        # ===== VEDANT CHANGE asset_quick_config_dialog_and_series_shift END | 04-11-2026 10:48 =====
         # ===== VEDANT CHANGE realistic_manhole_and_pipe_connection END | 16-10-2026 =====
 
         pipe_segment_actors = []
@@ -51198,10 +65042,11 @@ class PointCloudViewer(ApplicationUI):
                 seg_pipe_polys = vtk.vtkCellArray()
                 ring_count = 0
 
+                # ===== VEDANT CHANGE hollow_pipe_actors_water_flow START | 05-11-2026 12:45 =====
+                # Render annular hollow concrete pipe segment with open inner bore for water flow capacity
                 def insert_seg_ring(ch_val, radius_val):
                     nonlocal ring_count
                     c_ctr, pk_v, dk_v, surf_z_v = get_road_frame_at(ch_val)
-                    # ===== VEDANT CHANGE dynamic_drainage_slope_and_material START | 21-10-2026 =====
                     if custom_bed_slope_active and slope_pct > 0.0:
                         if 'end' in ref_type:
                             cur_bed_top_z = ref_bed_top_z + (ref_origin_ch - ch_val) * (slope_pct / 100.0)
@@ -51211,23 +65056,36 @@ class PointCloudViewer(ApplicationUI):
                     else:
                         p_axis_z = surf_z_v - hc_m - r_out
                     c_pt_v = np.array([c_ctr[0], c_ctr[1], p_axis_z])
-                    # ===== VEDANT CHANGE dynamic_drainage_slope_and_material END | 21-10-2026 =====
+                    # Outer surface ring
                     for ca_v, sa_v in zip(cos_a, sin_a):
                         p_v = c_pt_v + pk_v * (radius_val * ca_v) + up * (radius_val * sa_v)
                         seg_pipe_pts.InsertNextPoint(p_v[0], p_v[1], p_v[2])
+                    # Inner hollow bore ring
+                    r_in_val = max(0.04, radius_val - t_wall_m)
+                    for ca_v, sa_v in zip(cos_a, sin_a):
+                        p_in = c_pt_v + pk_v * (r_in_val * ca_v) + up * (r_in_val * sa_v)
+                        seg_pipe_pts.InsertNextPoint(p_in[0], p_in[1], p_in[2])
                     ring_count += 1
 
                 def connect_seg_rings(r1_idx, r2_idx):
-                    b1 = r1_idx * n_sides
-                    b2 = r2_idx * n_sides
+                    b1 = r1_idx * 2 * n_sides
+                    b2 = r2_idx * 2 * n_sides
                     for i_side in range(n_sides):
                         ni_side = (i_side + 1) % n_sides
-                        q_cell = vtk.vtkQuad()
-                        q_cell.GetPointIds().SetId(0, b1 + i_side)
-                        q_cell.GetPointIds().SetId(1, b1 + ni_side)
-                        q_cell.GetPointIds().SetId(2, b2 + ni_side)
-                        q_cell.GetPointIds().SetId(3, b2 + i_side)
-                        seg_pipe_polys.InsertNextCell(q_cell)
+                        # Outer tube quads
+                        q_out = vtk.vtkQuad()
+                        q_out.GetPointIds().SetId(0, b1 + i_side)
+                        q_out.GetPointIds().SetId(1, b1 + ni_side)
+                        q_out.GetPointIds().SetId(2, b2 + ni_side)
+                        q_out.GetPointIds().SetId(3, b2 + i_side)
+                        seg_pipe_polys.InsertNextCell(q_out)
+                        # Inner tube quads (facing inward into water passage)
+                        q_in = vtk.vtkQuad()
+                        q_in.GetPointIds().SetId(0, b2 + n_sides + i_side)
+                        q_in.GetPointIds().SetId(1, b2 + n_sides + ni_side)
+                        q_in.GetPointIds().SetId(2, b1 + n_sides + ni_side)
+                        q_in.GetPointIds().SetId(3, b1 + n_sides + i_side)
+                        seg_pipe_polys.InsertNextCell(q_in)
 
                 l_col = min(0.28, max(0.18, s_span * 0.10))
                 l_tap = min(0.08, max(0.04, s_span * 0.035))
@@ -51250,34 +65108,169 @@ class PointCloudViewer(ApplicationUI):
                 insert_seg_ring(ch_tap_beg, r_bar)
                 connect_seg_rings(ring_count - 2, ring_count - 1)
 
-                insert_seg_ring(ch_col_beg, r_col)
+                # Maintain barrel radius if segment terminates at manhole knockout opening
+                is_mnh_term = any(abs(s_fin - (p - _get_manhole_half_len_at(p))) < 0.15 for p in pit_positions) if (show_manholes and pit_positions) else False
+                r_term_col = r_bar if is_mnh_term else r_col
+                insert_seg_ring(ch_col_beg, r_term_col)
                 connect_seg_rings(ring_count - 2, ring_count - 1)
 
-                insert_seg_ring(s_fin, r_col)
+                insert_seg_ring(s_fin, r_term_col)
                 connect_seg_rings(ring_count - 2, ring_count - 1)
 
-                # End caps for this segment
-                cap_f = vtk.vtkPolygon()
-                cap_f.GetPointIds().SetNumberOfIds(n_sides)
+                # Annular end caps (open bore for unobstructed water flow)
                 for i_side in range(n_sides):
-                    cap_f.GetPointIds().SetId(i_side, n_sides - 1 - i_side)
-                seg_pipe_polys.InsertNextCell(cap_f)
+                    ni_side = (i_side + 1) % n_sides
+                    q_f = vtk.vtkQuad()
+                    q_f.GetPointIds().SetId(0, i_side)
+                    q_f.GetPointIds().SetId(1, n_sides + i_side)
+                    q_f.GetPointIds().SetId(2, n_sides + ni_side)
+                    q_f.GetPointIds().SetId(3, ni_side)
+                    seg_pipe_polys.InsertNextCell(q_f)
 
-                cap_b = vtk.vtkPolygon()
-                cap_b.GetPointIds().SetNumberOfIds(n_sides)
-                last_base = (ring_count - 1) * n_sides
-                for i_side in range(n_sides):
-                    cap_b.GetPointIds().SetId(i_side, last_base + i_side)
-                seg_pipe_polys.InsertNextCell(cap_b)
+                    last_b = (ring_count - 1) * 2 * n_sides
+                    q_b = vtk.vtkQuad()
+                    q_b.GetPointIds().SetId(0, last_b + i_side)
+                    q_b.GetPointIds().SetId(1, last_b + ni_side)
+                    q_b.GetPointIds().SetId(2, last_b + n_sides + ni_side)
+                    q_b.GetPointIds().SetId(3, last_b + n_sides + i_side)
+                    seg_pipe_polys.InsertNextCell(q_b)
+                # ===== VEDANT CHANGE hollow_pipe_actors_water_flow END | 05-11-2026 12:45 =====
 
                 seg_pipe_pd = vtk.vtkPolyData()
                 seg_pipe_pd.SetPoints(seg_pipe_pts)
                 seg_pipe_pd.SetPolys(seg_pipe_polys)
 
-                seg_act = make_actor(seg_pipe_pd, pipe_color, opacity=1.0, ambient=ambient_val, diffuse=diff_val, specular=spec_val, spec_power=spec_pow)
-                seg_act._drainage_component_name = f"Pipeline Culvert Pipe Segment {seg_idx + 1}"
-                seg_act._drainage_component_details = f"Pipe Piece {seg_idx + 1}: Span {s_span:.2f} m ({s_beg:.1f}m - {s_fin:.1f}m), Dia: {dia_mm:.0f} mm, Wall: {thick_mm:.0f} mm, Material: {material_str.upper()}"
+                # ===== VEDANT CHANGE side_of_road_drainage_top_width_connect_road_edge START | 04-11-2026 12:28 =====
+                # ===== VEDANT CHANGE library_asset_3d_actor_generators START | 04-11-2026 12:50 =====
+                # Prioritize latest edit in reverse order and create authentic library asset actor if configured
+                cur_seg_name = f"Pipeline Culvert Pipe Segment {seg_idx + 1}"
+                custom_spec = None
+                # ===== VEDANT CHANGE modify_two_actor_load_after_add_compont START | 05-11-2026 10:00 =====
+                # Match edited component for pipe segment only if it is a pipe to prevent loading extra manhole actors
+                for ec in reversed(drainage_data.get('edited_components', [])):
+                    ec_t = str(ec.get('type', '')).lower()
+                    ec_n = str(ec.get('component_name', '')).lower()
+                    if ec_t and ec_t != 'pipe' and not ('pipe' in ec_n or ec.get('component_name') == cur_seg_name):
+                        continue
+                    sp = ec.get('span')
+                    ch = ec.get('chainage')
+                    if ec.get('component_name') == cur_seg_name or (sp and abs(sp[0] - s_beg) < 1.2) or (ch is not None and abs(ch - s_beg) < 1.2):
+                        custom_spec = ec
+                        break
+                # ===== VEDANT CHANGE modify_two_actor_load_after_add_compont END | 05-11-2026 10:00 =====
+
+                # ===== VEDANT CHANGE hud_edit_value_series_flow START | 04-11-2026 15:07 =====
+                # Fallback to series-wide pipe asset if no individual override exists
+                series_pipe_aid = (drainage_data.get('pipe') or {}).get('asset_id')
+                if not custom_spec and series_pipe_aid:
+                    custom_spec = {
+                        'asset_id': series_pipe_aid,
+                        'asset_name': (drainage_data.get('pipe') or {}).get('asset_name', cur_seg_name),
+                        'edited_values': drainage_data.get('pipe', {})
+                    }
+                # ===== VEDANT CHANGE hud_edit_value_series_flow END | 04-11-2026 15:07 =====
+
+                if custom_spec and custom_spec.get('asset_id'):
+                    try:
+                        from assetslibrary import create_library_asset_actor
+                        c_mid_ch = (s_beg + s_fin) / 2.0
+                        c_pt_mid, pk_mid, dk_mid, surf_z_mid = get_road_frame_at(c_mid_ch)
+                        # ===== VEDANT CHANGE fix_pipe_dimensions_and_cylindrical_manhole_cap START | 04-11-2026 14:38 =====
+
+                        # Compute exact segment center axis Z without referencing unassigned bench_axis_z
+
+                        if custom_bed_slope_active and slope_pct > 0.0:
+
+                            if 'end' in ref_type:
+
+                                cur_bed_mid_z = ref_bed_top_z + (ref_origin_ch - c_mid_ch) * (slope_pct / 100.0)
+
+                            else:
+
+                                cur_bed_mid_z = ref_bed_top_z - (c_mid_ch - ref_origin_ch) * (slope_pct / 100.0)
+
+                            p_axis_mid_z = cur_bed_mid_z + bc_m - r_out
+
+                        else:
+
+                            p_axis_mid_z = surf_z_mid - hc_m - r_out
+
+                        seg_center = np.array([c_pt_mid[0], c_pt_mid[1], p_axis_mid_z])
+
+                        # ===== VEDANT CHANGE fix_pipe_dimensions_and_cylindrical_manhole_cap END | 04-11-2026 14:38 ===== 
+                        # ===== VEDANT CHANGE manhole_flush_pipe_connection START | 04-11-2026 15:36 =====
+                        # Enforce exact sliced physical span length so library pipe actor never overshoots into manhole chambers
+                        c_len = float(s_span)
+                        # ===== VEDANT CHANGE manhole_flush_pipe_connection END | 04-11-2026 15:36 =====
+                        c_dia = float(custom_spec.get('edited_values', {}).get('internal_diameter_mm', dia_mm))
+                        lib_act = create_library_asset_actor(
+                            custom_spec['asset_id'],
+                            seg_center,
+                            dk_mid,
+                            pk_mid,
+                            up,
+                            spec=custom_spec,
+                            length=c_len,
+                            dia_mm=c_dia,
+                            # ===== VEDANT CHANGE fix_depth_m_and_p_center_name_error START | 04-11-2026 14:08 =====
+                            # Pass excavation depth hd_m to library asset actor
+                            depth_m=hd_m
+                            # ===== VEDANT CHANGE fix_depth_m_and_p_center_name_error END | 04-11-2026 14:08 =====
+                        )
+                        if lib_act:
+                            cur_name = custom_spec.get('asset_name', cur_seg_name)
+                            lib_act._drainage_component_name = cur_name
+                            lib_act._drainage_component_details = f"{cur_name}: Span {s_span:.2f}m ({s_beg:.1f}m - {s_fin:.1f}m)"
+                            lib_act._drainage_line_id = "shoulder_main_pipe"
+                            lib_act._pipe_span = (float(s_beg), float(s_fin))
+                            lib_act._drainage_chainage = float(s_beg)
+                            lib_act._slot_orig_comp_name = cur_seg_name
+                            lib_act._is_edited_component = True
+                            pipe_segment_actors.append(lib_act)
+                            continue
+                    except Exception as e:
+                        print(f"Error creating library asset actor for pipe: {e}")
+                # ===== VEDANT CHANGE library_asset_3d_actor_generators END | 04-11-2026 12:50 ===== 
+
+                cur_color = pipe_color
+                cur_amb, cur_diff, cur_spec, cur_pow = ambient_val, diff_val, spec_val, spec_pow
+                cur_name = cur_seg_name
+                cur_details = f"Pipe Piece {seg_idx + 1}: Span {s_span:.2f} m ({s_beg:.1f}m - {s_fin:.1f}m), Dia: {dia_mm:.0f} mm, Wall: {thick_mm:.0f} mm, Material: {material_str.upper()}"
+
+                if custom_spec:
+                    c_name_val = custom_spec.get('asset_name', 'Configured Pipe')
+                    c_vals = custom_spec.get('edited_values', {})
+                    c_mat = str(c_vals.get('material') or custom_spec.get('asset_id') or c_name_val).lower()
+                    cur_name = c_name_val
+                    # ===== VEDANT CHANGE sync_pipe_diameter_and_thickness_update START | 11-11-2026 14:40 include Dia and Wall in details =====
+                    c_seg_dia = float(c_vals.get('internal_diameter_mm', dia_mm))
+                    c_seg_thick = float(c_vals.get('wall_thickness_mm', thick_mm))
+                    cur_details = f"{c_name_val}: Span {s_span:.2f} m ({s_beg:.1f}m - {s_fin:.1f}m), Dia: {c_seg_dia:.0f} mm, Wall: {c_seg_thick:.0f} mm, Material: {c_mat.upper()}"
+                    # ===== VEDANT CHANGE sync_pipe_diameter_and_thickness_update END | 11-11-2026 14:40 =====
+                    if any(k in c_mat for k in ['upvc', 'pvc', 'terracotta', 'dr-pip-004']):
+                        cur_color, cur_amb, cur_diff, cur_spec, cur_pow = (0.78, 0.35, 0.18), 0.35, 0.85, 0.30, 15.0
+                    elif any(k in c_mat for k in ['hdpe', 'blue', 'dr-pip-002']):
+                        cur_color, cur_amb, cur_diff, cur_spec, cur_pow = (0.10, 0.45, 0.85), 0.35, 0.80, 0.40, 20.0
+                    elif any(k in c_mat for k in ['steel', 'carbon', 'dr-pip-005']):
+                        cur_color, cur_amb, cur_diff, cur_spec, cur_pow = (0.28, 0.30, 0.33), 0.30, 0.85, 0.65, 30.0
+                    elif any(k in c_mat for k in ['cmp', 'corrugat', 'dr-pip-003']):
+                        cur_color, cur_amb, cur_diff, cur_spec, cur_pow = (0.62, 0.66, 0.70), 0.30, 0.85, 0.70, 35.0
+                    elif any(k in c_mat for k in ['grp', 'fiber', 'dr-pip-006']):
+                        cur_color, cur_amb, cur_diff, cur_spec, cur_pow = (0.85, 0.82, 0.65), 0.35, 0.80, 0.25, 12.0
+                    elif any(k in c_mat for k in ['box', 'dr-pip-008']):
+                        cur_color, cur_amb, cur_diff, cur_spec, cur_pow = (0.75, 0.75, 0.75), 0.38, 0.80, 0.10, 8.0
+                    elif 'brick' in c_mat:
+                        cur_color, cur_amb, cur_diff, cur_spec, cur_pow = (0.72, 0.28, 0.18), 0.35, 0.85, 0.15, 6.0
+
+                seg_act = make_actor(seg_pipe_pd, cur_color, opacity=1.0, ambient=cur_amb, diffuse=cur_diff, specular=cur_spec, spec_power=cur_pow)
+                seg_act._drainage_component_name = cur_name
+                seg_act._drainage_component_details = cur_details
+                seg_act._drainage_line_id = "shoulder_main_pipe"
+                seg_act._pipe_span = (float(s_beg), float(s_fin))
+                seg_act._drainage_chainage = float(s_beg)
+                seg_act._is_edited_component = bool(custom_spec)
                 pipe_segment_actors.append(seg_act)
+                # ===== VEDANT CHANGE side_of_road_drainage_top_width_connect_road_edge END | 04-11-2026 12:28 ===== 
         else:
             eff_seg_len = seg_len if seg_len >= 0.8 else 6.0
             segment_bounds = _calculate_pipe_segment_runs(eff_seg_len)
@@ -51331,36 +65324,56 @@ class PointCloudViewer(ApplicationUI):
                 seg_pipe_pts = vtk.vtkPoints()
                 seg_pipe_polys = vtk.vtkCellArray()
 
+                # ===== VEDANT CHANGE hollow_pipe_actors_water_flow START | 05-11-2026 12:45 =====
+                # Render annular hollow conduit for non-RCC materials
+                t_wall_sub = max(0.015, thick_mm / 1000.0)
                 for k, ch in enumerate(sub_chs):
                     c_ctr, pk_v, dk_v, surf_z_v = get_road_frame_at(ch)
                     c_pt = np.array([c_ctr[0], c_ctr[1], surf_z_v - hc_m - r_out])
                     r_cur = r_out + (0.022 * np.sin(2.0 * np.pi * (ch - start_ch_rel) / 0.15) if is_cmp else 0.0)
+                    r_in_cur = max(0.04, r_cur - t_wall_sub)
                     for ca, sa in zip(cos_a, sin_a):
                         p = c_pt + pk_v * (r_cur * ca) + up * (r_cur * sa)
                         seg_pipe_pts.InsertNextPoint(p[0], p[1], p[2])
+                    for ca, sa in zip(cos_a, sin_a):
+                        p_in = c_pt + pk_v * (r_in_cur * ca) + up * (r_in_cur * sa)
+                        seg_pipe_pts.InsertNextPoint(p_in[0], p_in[1], p_in[2])
 
                 for k in range(n_sub - 1):
-                    o1 = k * n_sides
-                    o2 = (k + 1) * n_sides
+                    o1 = k * 2 * n_sides
+                    o2 = (k + 1) * 2 * n_sides
                     for i in range(n_sides):
                         ni = (i + 1) % n_sides
-                        q = vtk.vtkQuad()
-                        q.GetPointIds().SetId(0, o1 + i)
-                        q.GetPointIds().SetId(1, o1 + ni)
-                        q.GetPointIds().SetId(2, o2 + ni)
-                        q.GetPointIds().SetId(3, o2 + i)
-                        seg_pipe_polys.InsertNextCell(q)
+                        q_out = vtk.vtkQuad()
+                        q_out.GetPointIds().SetId(0, o1 + i)
+                        q_out.GetPointIds().SetId(1, o1 + ni)
+                        q_out.GetPointIds().SetId(2, o2 + ni)
+                        q_out.GetPointIds().SetId(3, o2 + i)
+                        seg_pipe_polys.InsertNextCell(q_out)
+                        q_in = vtk.vtkQuad()
+                        q_in.GetPointIds().SetId(0, o2 + n_sides + i)
+                        q_in.GetPointIds().SetId(1, o2 + n_sides + ni)
+                        q_in.GetPointIds().SetId(2, o1 + n_sides + ni)
+                        q_in.GetPointIds().SetId(3, o1 + n_sides + i)
+                        seg_pipe_polys.InsertNextCell(q_in)
 
-                cap_f = vtk.vtkPolygon()
-                cap_f.GetPointIds().SetNumberOfIds(n_sides)
-                for i in range(n_sides): cap_f.GetPointIds().SetId(i, n_sides - 1 - i)
-                seg_pipe_polys.InsertNextCell(cap_f)
+                for i in range(n_sides):
+                    ni = (i + 1) % n_sides
+                    q_f = vtk.vtkQuad()
+                    q_f.GetPointIds().SetId(0, i)
+                    q_f.GetPointIds().SetId(1, n_sides + i)
+                    q_f.GetPointIds().SetId(2, n_sides + ni)
+                    q_f.GetPointIds().SetId(3, ni)
+                    seg_pipe_polys.InsertNextCell(q_f)
 
-                cap_b = vtk.vtkPolygon()
-                cap_b.GetPointIds().SetNumberOfIds(n_sides)
-                last_base = (n_sub - 1) * n_sides
-                for i in range(n_sides): cap_b.GetPointIds().SetId(i, last_base + i)
-                seg_pipe_polys.InsertNextCell(cap_b)
+                    last_b = (n_sub - 1) * 2 * n_sides
+                    q_b = vtk.vtkQuad()
+                    q_b.GetPointIds().SetId(0, last_b + i)
+                    q_b.GetPointIds().SetId(1, last_b + ni)
+                    q_b.GetPointIds().SetId(2, last_b + n_sides + ni)
+                    q_b.GetPointIds().SetId(3, last_b + n_sides + i)
+                    seg_pipe_polys.InsertNextCell(q_b)
+                # ===== VEDANT CHANGE hollow_pipe_actors_water_flow END | 05-11-2026 12:45 =====
 
                 seg_pipe_pd = vtk.vtkPolyData()
                 seg_pipe_pd.SetPoints(seg_pipe_pts)
@@ -51368,7 +65381,9 @@ class PointCloudViewer(ApplicationUI):
 
                 seg_act = make_actor(seg_pipe_pd, pipe_color, opacity=1.0, ambient=ambient_val, diffuse=diff_val, specular=spec_val, spec_power=spec_pow)
                 seg_act._drainage_component_name = f"Pipeline Culvert Pipe Segment {seg_idx + 1}"
-                seg_act._drainage_component_details = f"Pipe Piece {seg_idx + 1}: Span {s_span:.2f} m ({s_beg:.1f}m - {s_fin:.1f}m), Dia: {dia_mm:.0f} mm, Material: {material_str.upper()}"
+                # ===== VEDANT CHANGE sync_pipe_diameter_and_thickness_update START | 11-11-2026 14:40 include Wall in details =====
+                seg_act._drainage_component_details = f"Pipe Piece {seg_idx + 1}: Span {s_span:.2f} m ({s_beg:.1f}m - {s_fin:.1f}m), Dia: {dia_mm:.0f} mm, Wall: {thick_mm:.0f} mm, Material: {material_str.upper()}"
+                # ===== VEDANT CHANGE sync_pipe_diameter_and_thickness_update END | 11-11-2026 14:40 =====
                 # ===== VEDANT CHANGE connected_pipe_clash_of_clans_selection START | 30-10-2026 16:42 =====
                 # Tag shoulder drain line identity and physical span for series connectivity traversal
                 seg_act._drainage_line_id = "shoulder_main_pipe"
@@ -51425,11 +65440,17 @@ class PointCloudViewer(ApplicationUI):
             j_spec, j_pow = 0.10, 5.0
         # ===== VEDANT CHANGE realistic_concrete_interlocking_pipe END | 08-10-2026 =====
 
-        while cur_ch < end_ch_rel - 0.5:
-            # Skip joints that fall inside any manhole inspection chamber
-            if show_manholes and pit_positions and any(abs(cur_ch - pch) < (half_l + 0.05) for pch in pit_positions):
-                cur_ch += seg_len
-                continue
+                # ===== VEDANT CHANGE calculate_clear_distance_and_flush_pipe_connection START | 04-11-2026 16:22 =====
+        # Couplers placed strictly at adjacent pipe segment joints, never inside or on manhole chambers
+        joint_stations = []
+        for b_idx in range(len(segment_bounds) - 1):
+            s_joint = segment_bounds[b_idx][1]
+            if abs(segment_bounds[b_idx + 1][0] - s_joint) < 0.05:
+                if show_manholes and pit_positions and any(abs(s_joint - pch) <= (_get_manhole_half_len_at(pch) + 0.15) for pch in pit_positions):
+                    continue
+                joint_stations.append(s_joint)
+
+        for cur_ch in joint_stations:
             c_center, pk, dk, surf_z = get_road_frame_at(cur_ch)
             # ===== VEDANT CHANGE dynamic_drainage_slope_and_material START | 21-10-2026 =====
             # Center interlocking joint collar on the sloped pipe axis
@@ -51518,7 +65539,7 @@ class PointCloudViewer(ApplicationUI):
                 joint_polys.InsertNextCell(q_b)
 
             joint_count += 1
-            cur_ch += seg_len
+        # ===== VEDANT CHANGE calculate_clear_distance_and_flush_pipe_connection END | 04-11-2026 16:22 =====
 
         # ===== VEDANT CHANGE work_sequence_component_selection START | 14-10-2026 =====
         # Selectively render joints based on user component selection and tag metadata
@@ -51577,18 +65598,33 @@ class PointCloudViewer(ApplicationUI):
                 surf_z_road = get_actual_road_surface_z(c_xy[0], c_xy[1], surf_z, pk[:2], offset)
                 surf_z = max(surf_z_road, surf_z - hc_m + 0.10)
             # ===== VEDANT CHANGE dynamic_drainage_slope_and_material START | 21-10-2026 =====
-            if custom_bed_slope_active and slope_pct > 0.0:
+            # ===== VEDANT CHANGE drainage_form_on_construction_base START | 11-11-2026 13:36 align manhole base flush with construction layer bottom face =====
+            if is_construction_base:
+                const_base_pch = surf_z - axis_z_shift
+                if custom_bed_slope_active and slope_pct > 0.0:
+                    if 'end' in ref_type:
+                        b_bot_z = ref_bed_bot_z + (ref_origin_ch - pch) * (slope_pct / 100.0)
+                    else:
+                        b_bot_z = ref_bed_bot_z - (pch - ref_origin_ch) * (slope_pct / 100.0)
+                else:
+                    b_bot_z = const_base_pch
+                cur_bed_top = b_bot_z + tb_m
+                bench_axis_z = cur_bed_top + bc_m - r_out
+                z_top = b_bot_z + hd_m + extra_h
+            elif custom_bed_slope_active and slope_pct > 0.0:
                 if 'end' in ref_type:
                     cur_bed_top = ref_bed_top_z + (ref_origin_ch - pch) * (slope_pct / 100.0)
                 else:
                     cur_bed_top = ref_bed_top_z - (pch - ref_origin_ch) * (slope_pct / 100.0)
                 b_bot_z = cur_bed_top - tb_m
                 bench_axis_z = cur_bed_top + bc_m - r_out
+                z_top = surf_z + extra_h
             else:
                 b_bot_z = surf_z - hc_m - bc_m - tb_m
                 bench_axis_z = surf_z - hc_m
+                z_top = surf_z + extra_h
+            # ===== VEDANT CHANGE drainage_form_on_construction_base END | 11-11-2026 13:36 =====
             # ===== VEDANT CHANGE dynamic_drainage_slope_and_material END | 21-10-2026 =====
-            z_top = surf_z + extra_h
             t_base_slab = 0.15
             z_floor_in = b_bot_z + t_base_slab
 
@@ -51622,16 +65658,74 @@ class PointCloudViewer(ApplicationUI):
 
             quad_faces = [
                 # 4 Outer side faces
-                (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7),
+                (0, 1, 5, 4), (2, 3, 7, 6),
                 # Bottom foundation slab exterior
                 (0, 3, 2, 1),
                 # 4 Inner cavity wall faces
-                (9, 8, 12, 13), (10, 9, 13, 14), (11, 10, 14, 15), (8, 11, 15, 12),
+                (9, 8, 12, 13), (11, 10, 14, 15),
                 # Interior floor slab
                 (8, 9, 10, 11),
                 # Top wall rim showing precast wall thickness
                 (7, 4, 12, 15), (4, 5, 13, 12), (5, 6, 14, 13), (6, 7, 15, 14)
             ]
+            # VEDANT CHANGE preserve_closed_manhole_walls START | 06-11-2026 16:39 retain intact end walls when no configured pipe port fits the chamber
+            port_clearance = min(half_w, half_w_in, bench_axis_z - b_bot_z, bench_axis_z - z_floor_in, z_top - bench_axis_z)
+            if not show_pipe or r_out <= 0.0 or port_clearance <= r_out:
+                quad_faces.extend(((1, 2, 6, 5), (3, 0, 4, 7), (10, 9, 13, 14), (8, 11, 15, 12)))
+            # VEDANT CHANGE preserve_closed_manhole_walls END | 06-11-2026 16:39
+            # VEDANT CHANGE manhole_pipe_axis_wall_ports START | 06-11-2026 16:39 replace solid pipe-axis wall panels with circular openings sized from the configured pipe radius
+            if show_pipe and r_out > 0.0:
+                port_sides = ((-half_l, half_w, b_bot_z, z_top), (half_l, half_w, b_bot_z, z_top),
+                              (-half_l_in, half_w_in, z_floor_in, z_top), (half_l_in, half_w_in, z_floor_in, z_top))
+                for port_s, port_half_w, port_bottom, port_top in port_sides:
+                    lower_clear = bench_axis_z - port_bottom
+                    upper_clear = port_top - bench_axis_z
+                    if min(port_half_w, lower_clear, upper_clear) <= r_out:
+                        continue
+                    n_port = 32
+                    port_center = np.array([c_xy[0], c_xy[1], bench_axis_z]) + dk * port_s
+                    port_base = pit_pts_i.GetNumberOfPoints()
+                    for port_i in range(n_port):
+                        angle = (2.0 * math.pi * port_i) / n_port
+                        ca, sa = math.cos(angle), math.sin(angle)
+                        max_r = min(port_half_w / max(abs(ca), 1e-9),
+                                    (upper_clear / sa) if sa > 1e-9 else float('inf'),
+                                    (lower_clear / -sa) if sa < -1e-9 else float('inf'))
+                        for radius in (r_out, max_r):
+                            port_pt = port_center + pk * (radius * ca) + up * (radius * sa)
+                            pit_pts_i.InsertNextPoint(port_pt[0], port_pt[1], port_pt[2])
+                    for port_i in range(n_port):
+                        nxt = (port_i + 1) % n_port
+                        ring_quad = vtk.vtkQuad()
+                        ring_quad.GetPointIds().SetId(0, port_base + 2 * port_i)
+                        ring_quad.GetPointIds().SetId(1, port_base + 2 * nxt)
+                        ring_quad.GetPointIds().SetId(2, port_base + 2 * nxt + 1)
+                        ring_quad.GetPointIds().SetId(3, port_base + 2 * port_i + 1)
+                        pit_polys_i.InsertNextCell(ring_quad)
+            # VEDANT CHANGE manhole_pipe_axis_wall_ports END | 06-11-2026 16:39
+            # VEDANT CHANGE hollow_pipe_through_manhole START | 06-11-2026 16:39 show the JSON sized hollow pipe barrel through the chamber between its inlet and outlet ports
+            if show_pipe and r_out > r_in > 0.0:
+                sleeve_base = pit_pts_i.GetNumberOfPoints()
+                for sleeve_s in (-half_l, half_l):
+                    sleeve_center = np.array([c_xy[0], c_xy[1], bench_axis_z]) + dk * sleeve_s
+                    for sleeve_r in (r_out, r_in):
+                        for sleeve_i in range(n_sides):
+                            sleeve_p = sleeve_center + pk * (sleeve_r * cos_a[sleeve_i]) + up * (sleeve_r * sin_a[sleeve_i])
+                            pit_pts_i.InsertNextPoint(sleeve_p[0], sleeve_p[1], sleeve_p[2])
+                for sleeve_i in range(n_sides):
+                    sleeve_n = (sleeve_i + 1) % n_sides
+                    for ring_offset, reverse in ((0, False), (n_sides, True)):
+                        q = vtk.vtkQuad()
+                        ids = (sleeve_base + ring_offset + sleeve_i,
+                               sleeve_base + ring_offset + sleeve_n,
+                               sleeve_base + 2 * n_sides + ring_offset + sleeve_n,
+                               sleeve_base + 2 * n_sides + ring_offset + sleeve_i)
+                        if reverse:
+                            ids = tuple(reversed(ids))
+                        for q_idx, pt_idx in enumerate(ids):
+                            q.GetPointIds().SetId(q_idx, pt_idx)
+                        pit_polys_i.InsertNextCell(q)
+            # VEDANT CHANGE hollow_pipe_through_manhole END | 06-11-2026 16:39
             for f in quad_faces:
                 q = vtk.vtkQuad()
                 q.GetPointIds().SetId(0, f[0]); q.GetPointIds().SetId(1, f[1]); q.GetPointIds().SetId(2, f[2]); q.GetPointIds().SetId(3, f[3])
@@ -51661,7 +65755,9 @@ class PointCloudViewer(ApplicationUI):
             # Cast-iron mat grate for this individual pit
             grate_pts_i = vtk.vtkPoints()
             grate_polys_i = vtk.vtkCellArray()
-            g_center = np.array([c_xy[0], c_xy[1], surf_z + extra_h + 0.02])
+            # ===== VEDANT CHANGE drainage_form_on_construction_base START | 11-11-2026 11:35 grate aligns flush with chamber top =====
+            g_center = np.array([c_xy[0], c_xy[1], z_top + 0.02])
+            # ===== VEDANT CHANGE drainage_form_on_construction_base END | 11-11-2026 11:35 =====
             span_l = half_l * 2.0
             span_w = half_w * 2.0
             fw = 0.10
@@ -51681,17 +65777,143 @@ class PointCloudViewer(ApplicationUI):
             for bx in [-inner_span_l * 0.28, 0.0, inner_span_l * 0.28]:
                 make_grate_box(grate_pts_i, grate_polys_i, g_center + dk * bx, [0.035, inner_span_w, 0.025], dk, pk, up)
 
-            if show_manholes:
+            # ===== VEDANT CHANGE formula_calculate_pipe_count_subtract_manhole_width START | 04-11-2026 15:58 =====
+            # Match manhole slot edits without confusing nearby pipe edits as replacing this manhole
+            cur_pit_name = f"Manhole Inspection Chamber Pit {idx + 1}"
+            cur_grate_name = f"Cast Iron Manhole Cover & Grate {idx + 1}"
+            custom_mh = None
+            for ec in reversed(drainage_data.get('edited_components', [])):
+                ec_type = str(ec.get('type', '')).lower()
+                ec_name = str(ec.get('component_name', '')).lower()
+                is_mh_entry = ec_type in ('manhole', 'chamber', 'pit', 'mouth') or any(k in ec_name for k in ['manhole', 'chamber', 'pit', 'grate', 'mouth']) or ec.get('component_name') in (cur_pit_name, cur_grate_name)
+                if ec.get('component_name') in (cur_pit_name, cur_grate_name) or (is_mh_entry and ((ec.get('span') and abs(ec['span'][0] - pch) < 1.2) or (ec.get('chainage') is not None and abs(ec['chainage'] - pch) < 1.2))):
+                    custom_mh = ec
+                    break
+            # ===== VEDANT CHANGE formula_calculate_pipe_count_subtract_manhole_width END | 04-11-2026 15:58 =====
+
+            # ===== VEDANT CHANGE manhole_change_to_real START | 11-11-2026 13:36 load authentic library manhole for rectangular and circular chambers =====
+            # Fallback to series-wide manhole asset or authentic library asset if no individual override exists
+            series_mh = drainage_data.get('manhole') or {}
+            series_mh_aid = series_mh.get('asset_id')
+            if not series_mh_aid:
+                sh_val = str(series_mh.get('chamber_shape', '')).lower()
+                nm_val = str(series_mh.get('asset_name', '')).lower()
+                if 'circular' in sh_val or 'cylind' in sh_val or 'circular' in nm_val or 'cylind' in nm_val:
+                    series_mh_aid = 'DR-MNH-006'
+                elif show_manholes:
+                    series_mh_aid = 'DR-MNH-001'
+            if not custom_mh and series_mh_aid:
+                custom_mh = {
+                    'asset_id': series_mh_aid,
+                    'asset_name': series_mh.get('asset_name', cur_pit_name),
+                    'edited_values': series_mh
+                }
+
+            mh_actor_rendered = False
+            if custom_mh and custom_mh.get('asset_id'):
+                try:
+                    from assetslibrary import create_library_asset_actor
+                    # Compute pit 3D center and depth for library asset actor
+                    p_mh_center = np.array([c_xy[0], c_xy[1], (b_bot_z + z_top) / 2.0])
+                    mh_depth_m = max(1.0, float(z_top - b_bot_z))
+                    mh_ext_len = _get_manhole_half_len_at(pch, idx) * 2.0
+                    mh_act = create_library_asset_actor(
+                        custom_mh['asset_id'],
+                        p_mh_center,
+                        dk,
+                        pk,
+                        up,
+                        spec=custom_mh,
+                        length=mh_ext_len,
+                        dia_mm=dia_mm,
+                        depth_m=mh_depth_m
+                    )
+                    if mh_act:
+                        mh_act._drainage_component_name = custom_mh.get('asset_name', cur_pit_name)
+                        mh_act._drainage_component_details = f"{custom_mh.get('asset_name', 'Manhole')} placed at chainage {pch:.1f}m"
+                        if hasattr(mh_act, 'GetProperty') and mh_act.GetProperty():
+                            mh_act.GetProperty().BackfaceCullingOff()
+                        mh_act._is_edited_component = True
+                        mh_act._drainage_chainage = float(pch)
+                        mh_act._slot_position = (float(c_xy[0]), float(c_xy[1]), float(surf_z))
+                        mh_act._pipe_axis_z = float(bench_axis_z)
+                        mh_act._drainage_pos_key = pos_key
+                        mh_act._slot_orig_comp_name = cur_pit_name
+                        self.renderer.AddActor(mh_act)
+                        current_actors.append(mh_act)
+                        mh_actor_rendered = True
+
+                        # Add cast iron inspection cover/grate on top of precast manhole chamber
+                        if show_manholes:
+                            grate_pd_i = vtk.vtkPolyData()
+                            grate_pd_i.SetPoints(grate_pts_i)
+                            grate_pd_i.SetPolys(grate_polys_i)
+                            grate_actor_i = make_actor(grate_pd_i, (0.74, 0.76, 0.80), opacity=0.95, ambient=0.25, diffuse=0.75, specular=0.85, spec_power=35.0)
+                            if idx == 0:
+                                grate_actor_i._is_drainage_info_button = True
+                                grate_actor_i._drainage_pos_key = pos_key
+                            grate_actor_i._drainage_component_name = cur_grate_name
+                            grate_actor_i._drainage_component_details = f"Heavy-Duty cast iron slotted inspection grate at Ch {pch:.1f}m"
+                            grate_actor_i._drainage_chainage = float(pch)
+                            grate_actor_i._slot_position = (float(c_xy[0]), float(c_xy[1]), float(surf_z))
+                            grate_actor_i._slot_orig_comp_name = cur_grate_name
+                            self.renderer.AddActor(grate_actor_i)
+                            current_actors.append(grate_actor_i)
+                except Exception as e:
+                    print(f"Error creating library asset actor for manhole: {e}")
+            # ===== VEDANT CHANGE manhole_change_to_real END | 11-11-2026 13:36 =====
+
+            # ===== VEDANT CHANGE formula_calculate_pipe_count_subtract_manhole_width START | 04-11-2026 15:58 =====
+            # Only render through-pipe if this slot was explicitly a manhole replacement, never from a pipe edit
+            if custom_mh and custom_mh.get('type') == 'pipe' and custom_mh.get('component_name') in (cur_pit_name, cur_grate_name):
+                # Slot was replaced by a pipe: render continuous pipe cylinder through this position
+            # ===== VEDANT CHANGE formula_calculate_pipe_count_subtract_manhole_width END | 04-11-2026 15:58 =====
+                c_p_name = custom_mh.get('asset_name', 'RCC Reinforced Concrete Spun Pipe')
+                pipe_thru_pts = vtk.vtkPoints()
+                pipe_thru_polys = vtk.vtkCellArray()
+                sub_chs = np.linspace(pch - half_l, pch + half_l, 6)
+                for p_sub_ch in sub_chs:
+                    c_pt_s, pk_s, dk_s, surf_z_s = get_road_frame_at(p_sub_ch)
+                    p_center_s = np.array([c_pt_s[0], c_pt_s[1], bench_axis_z])
+                    for ca, sa in zip(cos_a, sin_a):
+                        p_ring = p_center_s + pk_s * (r_out * ca) + up * (r_out * sa)
+                        pipe_thru_pts.InsertNextPoint(p_ring[0], p_ring[1], p_ring[2])
+                for r_i in range(len(sub_chs) - 1):
+                    b1 = r_i * n_sides
+                    b2 = (r_i + 1) * n_sides
+                    for s_i in range(n_sides):
+                        q = vtk.vtkQuad()
+                        q.GetPointIds().SetId(0, b1 + s_i)
+                        q.GetPointIds().SetId(1, b1 + (s_i + 1) % n_sides)
+                        q.GetPointIds().SetId(2, b2 + (s_i + 1) % n_sides)
+                        q.GetPointIds().SetId(3, b2 + s_i)
+                        pipe_thru_polys.InsertNextCell(q)
+                pipe_thru_pd = vtk.vtkPolyData()
+                pipe_thru_pd.SetPoints(pipe_thru_pts)
+                pipe_thru_pd.SetPolys(pipe_thru_polys)
+                pipe_thru_act = make_actor(pipe_thru_pd, pipe_color, opacity=1.0, ambient=ambient_val, diffuse=diff_val, specular=spec_val, spec_power=spec_pow)
+                pipe_thru_act._drainage_component_name = c_p_name
+                pipe_thru_act._drainage_component_details = f"Configured {c_p_name} placed in former pit {idx + 1}"
+                pipe_thru_act._is_edited_component = True
+                self.renderer.AddActor(pipe_thru_act)
+                current_actors.append(pipe_thru_act)
+            elif show_manholes and not mh_actor_rendered:
                 pit_pd_i = vtk.vtkPolyData()
                 pit_pd_i.SetPoints(pit_pts_i)
                 pit_pd_i.SetPolys(pit_polys_i)
                 pit_actor_i = make_actor(pit_pd_i, (0.72, 0.74, 0.75), opacity=1.0, ambient=0.38, diffuse=0.76, specular=0.15, spec_power=10.0)
                 pit_actor_i.GetProperty().BackfaceCullingOff()
-                pit_actor_i._drainage_component_name = f"Manhole Inspection Chamber Pit {idx + 1}"
+                pit_actor_i._drainage_component_name = cur_pit_name
                 pit_actor_i._drainage_component_details = f"Chamber {idx + 1} at Ch {pch:.1f}m: {l_ext:.2f}m x {w_ext:.2f}m, Wall: {t_wall*1000:.0f}mm"
+                # ===== VEDANT CHANGE eliminate_manhole_clash_and_clean_pipe_connection START | 04-11-2026 17:25 =====
+                # Store relative chainage, 3D slot position, and original name on pit actor for accurate HUD edits
+                pit_actor_i._drainage_chainage = float(pch)
+                pit_actor_i._slot_position = (float(c_xy[0]), float(c_xy[1]), float(surf_z))
+                pit_actor_i._drainage_pos_key = pos_key
+                pit_actor_i._slot_orig_comp_name = cur_pit_name
+                # ===== VEDANT CHANGE eliminate_manhole_clash_and_clean_pipe_connection END | 04-11-2026 17:25 =====
                 self.renderer.AddActor(pit_actor_i)
                 current_actors.append(pit_actor_i)
-        # ===== VEDANT CHANGE realistic_manhole_and_pipe_connection END | 16-10-2026 =====
 
                 grate_pd_i = vtk.vtkPolyData()
                 grate_pd_i.SetPoints(grate_pts_i)
@@ -51700,10 +65922,17 @@ class PointCloudViewer(ApplicationUI):
                 if idx == 0:
                     grate_actor_i._is_drainage_info_button = True
                     grate_actor_i._drainage_pos_key = pos_key
-                grate_actor_i._drainage_component_name = f"Cast Iron Manhole Cover & Grate {idx + 1}"
+                grate_actor_i._drainage_component_name = cur_grate_name
                 grate_actor_i._drainage_component_details = f"Heavy-Duty cast iron slotted inspection grate at Ch {pch:.1f}m"
+                # ===== VEDANT CHANGE eliminate_manhole_clash_and_clean_pipe_connection START | 04-11-2026 17:25 =====
+                # Store relative chainage and 3D slot position on grate actor
+                grate_actor_i._drainage_chainage = float(pch)
+                grate_actor_i._slot_position = (float(c_xy[0]), float(c_xy[1]), float(surf_z))
+                grate_actor_i._slot_orig_comp_name = cur_grate_name
+                # ===== VEDANT CHANGE eliminate_manhole_clash_and_clean_pipe_connection END | 04-11-2026 17:25 =====
                 self.renderer.AddActor(grate_actor_i)
                 current_actors.append(grate_actor_i)
+            # ===== VEDANT CHANGE side_of_road_drainage_top_width_connect_road_edge END | 04-11-2026 12:28 ===== 
         # ===== VEDANT CHANGE individual_component_selection_highlight END | 14-10-2026 =====
 
             # ===== VEDANT CHANGE interactive_manhole_button_single START | 13-10-2026 =====
@@ -51716,7 +65945,10 @@ class PointCloudViewer(ApplicationUI):
                 if is_below_road and extra_h_0 <= 0.0:
                     surf_z_road_0 = get_actual_road_surface_z(c_center_0[0], c_center_0[1], surf_z_0, pk_0[:2], offset)
                     surf_z_0 = max(surf_z_road_0, surf_z_0 - hc_m + 0.10)
-                btn_center = np.array([c_center_0[0], c_center_0[1], surf_z_0 + extra_h_0 + 0.08])
+                # ===== VEDANT CHANGE drainage_form_on_construction_base START | 11-11-2026 13:36 button dome on top of manhole cover =====
+                const_base_0 = surf_z_0 - axis_z_shift
+                btn_center = np.array([c_center_0[0], c_center_0[1], (const_base_0 + hd_m + extra_h_0 + 0.08) if is_construction_base else (surf_z_0 + extra_h_0 + 0.08)])
+                # ===== VEDANT CHANGE drainage_form_on_construction_base END | 11-11-2026 13:36 =====
 
                 # 1. 3D Cylindrical Button Disc
                 cyl_src = vtk.vtkCylinderSource()
@@ -52089,14 +66321,17 @@ class PointCloudViewer(ApplicationUI):
             # ===== VEDANT CHANGE realistic_deformed_tmt_rebar_actor END | 16-10-2026 =====
 
             # ===== VEDANT CHANGE keep_material_strictly_outside_drainage_and_merge_rebars START | 31-10-2026 15:24 =====
-            # Render continuous 3D cylindrical TMT vertical U-stirrups merged into single high-performance actor
-            u_append = vtk.vtkAppendPolyData()
+            # VEDANT CHANGE fast_rebar_mesh_generation START | 06-11-2026 15:22 single-pass continuous points and cells for instant lag-free actor generation
+            u_pts = vtk.vtkPoints()
+            u_lines = vtk.vtkCellArray()
             total_u_wt = 0.0
             total_u_cut_len = 0.0
             cur_rb_ch = start_ch_rel + 0.15
             u_count = 0
             while cur_rb_ch <= end_ch_rel - 0.10:
-                in_pit = any(abs(cur_rb_ch - pch) < (half_l + 0.05) for pch in pit_positions) if (pit_positions and show_manholes) else False
+                # ===== VEDANT CHANGE eliminate_manhole_clash_and_clean_pipe_connection START | 04-11-2026 17:25 =====
+                in_pit = any(abs(cur_rb_ch - pch) < (_get_manhole_half_len_at(pch) + 0.05) for pch in pit_positions) if (pit_positions and show_manholes) else False
+                # ===== VEDANT CHANGE eliminate_manhole_clash_and_clean_pipe_connection END | 04-11-2026 17:25 =====
                 if not in_pit:
                     u_count += 1
                     c_center, h_pk, h_dk, h_surf_z = get_road_frame_at(cur_rb_ch)
@@ -52125,47 +66360,36 @@ class PointCloudViewer(ApplicationUI):
 
                     # Continuous structural U-stirrup polyline with standard IRC 112 10d top hooks
                     hook_m = min(0.15, max(0.08, 10.0 * d_val_m))
-                    u_pts = vtk.vtkPoints()
-                    u_lines = vtk.vtkCellArray()
+                    stirrup_nodes = [
+                        np.array([p_top_l[0] + pk_unit[0] * hook_m, p_top_l[1] + pk_unit[1] * hook_m, z_t]),
+                        np.array([p_top_l[0], p_top_l[1], z_t]),
+                        np.array([p_bot_l[0], p_bot_l[1], z_b]),
+                        np.array([p_bot_r[0], p_bot_r[1], z_b]),
+                        np.array([p_top_r[0], p_top_r[1], z_t]),
+                        np.array([p_top_r[0] - pk_unit[0] * hook_m, p_top_r[1] - pk_unit[1] * hook_m, z_t])
+                    ]
+
+                    base_pt_idx = u_pts.GetNumberOfPoints()
                     u_line = vtk.vtkPolyLine()
-
-                    stirrup_nodes = []
-                    # Top-left inward hook
-                    stirrup_nodes.append(np.array([p_top_l[0] + pk_unit[0] * hook_m, p_top_l[1] + pk_unit[1] * hook_m, z_t]))
-                    # Top-left corner
-                    stirrup_nodes.append(np.array([p_top_l[0], p_top_l[1], z_t]))
-                    # Bottom-left invert corner
-                    stirrup_nodes.append(np.array([p_bot_l[0], p_bot_l[1], z_b]))
-                    # Bottom-right invert corner
-                    stirrup_nodes.append(np.array([p_bot_r[0], p_bot_r[1], z_b]))
-                    # Top-right corner
-                    stirrup_nodes.append(np.array([p_top_r[0], p_top_r[1], z_t]))
-                    # Top-right inward hook
-                    stirrup_nodes.append(np.array([p_top_r[0] - pk_unit[0] * hook_m, p_top_r[1] - pk_unit[1] * hook_m, z_t]))
-
                     u_line.GetPointIds().SetNumberOfIds(len(stirrup_nodes))
                     for i_sn, sn in enumerate(stirrup_nodes):
                         u_pts.InsertNextPoint(sn[0], sn[1], sn[2])
-                        u_line.GetPointIds().SetId(i_sn, i_sn)
+                        u_line.GetPointIds().SetId(i_sn, base_pt_idx + i_sn)
                     u_lines.InsertNextCell(u_line)
-
-                    u_pd = vtk.vtkPolyData()
-                    u_pd.SetPoints(u_pts)
-                    u_pd.SetLines(u_lines)
 
                     u_cut_len = leg_l + leg_r + w_bed + (2.0 * hook_m)
                     u_wt_kg = u_cut_len * unit_wt_main
-
-                    u_append.AddInputData(u_pd)
                     total_u_wt += u_wt_kg
                     total_u_cut_len += u_cut_len
 
                 cur_rb_ch += rebar_spacing_m
 
-            if u_count > 0 and u_append.GetNumberOfInputConnections(0) > 0:
-                u_append.Update()
+            if u_count > 0 and u_pts.GetNumberOfPoints() > 0:
+                u_pd = vtk.vtkPolyData()
+                u_pd.SetPoints(u_pts)
+                u_pd.SetLines(u_lines)
                 act_u = _build_cylindrical_rebar_actor(
-                    u_append.GetOutput(), r_bar, COLOR_UBAR_MAIN,
+                    u_pd, r_bar, COLOR_UBAR_MAIN,
                     f"VMB-01~{u_count:02d}", "Vertical Main Stirrup U-Bars",
                     bar_dia_mm, rebar_spacing_m * 1000.0, total_u_cut_len, unit_wt_main, total_u_wt, steel_grade,
                     f"REBAR VMB: {u_count} Vertical U-Stirrups (D{bar_dia_mm:.0f})",
@@ -52175,6 +66399,7 @@ class PointCloudViewer(ApplicationUI):
                 self.renderer.AddActor(act_u)
                 current_actors.append(act_u)
                 rebar_actors_list.append(act_u)
+            # VEDANT CHANGE fast_rebar_mesh_generation END | 06-11-2026 15:22
             # ===== VEDANT CHANGE keep_material_strictly_outside_drainage_and_merge_rebars END | 31-10-2026 15:24 =====
 
             # 2. Longitudinal Distribution Rebars (Bottom bed, sloped walls, and top ties)
@@ -52182,7 +66407,9 @@ class PointCloudViewer(ApplicationUI):
             cur_run = []
             for k in bed_idx_list:
                 ch_k = sample_chs[k]
-                in_pit = any(abs(ch_k - pch) < (half_l + 0.05) for pch in pit_positions) if (pit_positions and show_manholes) else False
+                # ===== VEDANT CHANGE eliminate_manhole_clash_and_clean_pipe_connection START | 04-11-2026 17:25 =====
+                in_pit = any(abs(ch_k - pch) < (_get_manhole_half_len_at(pch) + 0.05) for pch in pit_positions) if (pit_positions and show_manholes) else False
+                # ===== VEDANT CHANGE eliminate_manhole_clash_and_clean_pipe_connection END | 04-11-2026 17:25 =====
                 if not in_pit:
                     cur_run.append(k)
                 else:
@@ -52196,18 +66423,21 @@ class PointCloudViewer(ApplicationUI):
             # ===== VEDANT CHANGE realistic_vertical_rebar_mesh_and_axis_calculation END | 16-10-2026 =====
 
             # ===== VEDANT CHANGE keep_material_strictly_outside_drainage_and_merge_rebars START | 31-10-2026 15:24 =====
-            # Group longitudinal distribution bars, wall bars, tie bars, and pipe hoops into merged high-performance actors
-            d_append = vtk.vtkAppendPolyData()
+            # VEDANT CHANGE fast_rebar_mesh_generation START | 06-11-2026 15:22 single-pass continuous points and cells for instant lag-free actor generation
+            d_pts = vtk.vtkPoints()
+            d_lines = vtk.vtkCellArray()
             total_d_wt = 0.0
             total_d_cut_len = 0.0
             d_count = 0
 
-            w_append = vtk.vtkAppendPolyData()
+            w_pts = vtk.vtkPoints()
+            w_lines = vtk.vtkCellArray()
             total_w_wt = 0.0
             total_w_cut_len = 0.0
             w_count = 0
 
-            t_append = vtk.vtkAppendPolyData()
+            t_pts = vtk.vtkPoints()
+            t_lines = vtk.vtkCellArray()
             total_t_wt = 0.0
             total_t_cut_len = 0.0
             t_count = 0
@@ -52229,8 +66459,7 @@ class PointCloudViewer(ApplicationUI):
 
                 for offset_val in bot_offsets:
                     d_count += 1
-                    d_pts = vtk.vtkPoints()
-                    d_lines = vtk.vtkCellArray()
+                    base_idx = d_pts.GetNumberOfPoints()
                     d_line = vtk.vtkPolyLine()
                     d_line.GetPointIds().SetNumberOfIds(len(run_indices))
                     for i_r, k in enumerate(run_indices):
@@ -52244,15 +66473,11 @@ class PointCloudViewer(ApplicationUI):
                         p_d = p_xy + pk[:2] * (rel_off * b_w_eff)
                         z_b = z_bot + cover_m
                         d_pts.InsertNextPoint(p_d[0], p_d[1], z_b)
-                        d_line.GetPointIds().SetId(i_r, i_r)
+                        d_line.GetPointIds().SetId(i_r, base_idx + i_r)
                     d_lines.InsertNextCell(d_line)
-                    d_pd = vtk.vtkPolyData()
-                    d_pd.SetPoints(d_pts)
-                    d_pd.SetLines(d_lines)
 
                     d_cut = run_len_m + (50.0 * (bot_dia_mm / 1000.0))
                     d_wt_kg = d_cut * unit_wt_bot
-                    d_append.AddInputData(d_pd)
                     total_d_wt += d_wt_kg
                     total_d_cut_len += d_cut
 
@@ -52265,8 +66490,7 @@ class PointCloudViewer(ApplicationUI):
 
                     for h_idx, h_frac in enumerate(h_fractions, 1):
                         w_count += 1
-                        w_pts = vtk.vtkPoints()
-                        w_lines = vtk.vtkCellArray()
+                        base_idx = w_pts.GetNumberOfPoints()
                         w_line = vtk.vtkPolyLine()
                         w_line.GetPointIds().SetNumberOfIds(len(run_indices))
                         for i_r, k in enumerate(run_indices):
@@ -52284,23 +66508,18 @@ class PointCloudViewer(ApplicationUI):
                             w_lateral = b_w_eff + h_frac * (t_w_eff - b_w_eff)
                             p_w = p_xy + pk[:2] * (wall_side * w_lateral)
                             w_pts.InsertNextPoint(p_w[0], p_w[1], z_w)
-                            w_line.GetPointIds().SetId(i_r, i_r)
+                            w_line.GetPointIds().SetId(i_r, base_idx + i_r)
                         w_lines.InsertNextCell(w_line)
-                        w_pd = vtk.vtkPolyData()
-                        w_pd.SetPoints(w_pts)
-                        w_pd.SetLines(w_lines)
 
                         w_cut = run_len_m + (50.0 * (wall_dia_mm / 1000.0))
                         w_wt_kg = w_cut * unit_wt_wall
-                        w_append.AddInputData(w_pd)
                         total_w_wt += w_wt_kg
                         total_w_cut_len += w_cut
 
                 # C. Top Corner Longitudinal Tie Bars: continuous bars tying stirrups into a rigid basket
                 for tie_side, tie_label in [(-1.0, "Left Top Tie"), (1.0, "Right Top Tie")]:
                     t_count += 1
-                    t_pts = vtk.vtkPoints()
-                    t_lines = vtk.vtkCellArray()
+                    base_idx = t_pts.GetNumberOfPoints()
                     t_line = vtk.vtkPolyLine()
                     t_line.GetPointIds().SetNumberOfIds(len(run_indices))
                     for i_r, k in enumerate(run_indices):
@@ -52313,22 +66532,20 @@ class PointCloudViewer(ApplicationUI):
                         z_t = z_top - cover_m
                         p_tie = p_xy + pk[:2] * (tie_side * t_w_eff)
                         t_pts.InsertNextPoint(p_tie[0], p_tie[1], z_t)
-                        t_line.GetPointIds().SetId(i_r, i_r)
+                        t_line.GetPointIds().SetId(i_r, base_idx + i_r)
                     t_lines.InsertNextCell(t_line)
-                    t_pd = vtk.vtkPolyData()
-                    t_pd.SetPoints(t_pts)
-                    t_pd.SetLines(t_lines)
 
                     t_cut = run_len_m + (50.0 * (wall_dia_mm / 1000.0))
                     t_wt_kg = t_cut * unit_wt_wall
-                    t_append.AddInputData(t_pd)
                     total_t_wt += t_wt_kg
                     total_t_cut_len += t_cut
 
-            if d_count > 0 and d_append.GetNumberOfInputConnections(0) > 0:
-                d_append.Update()
+            if d_count > 0 and d_pts.GetNumberOfPoints() > 0:
+                d_pd = vtk.vtkPolyData()
+                d_pd.SetPoints(d_pts)
+                d_pd.SetLines(d_lines)
                 d_act = _build_cylindrical_rebar_actor(
-                    d_append.GetOutput(), r_bot, COLOR_BOT_DIST,
+                    d_pd, r_bot, COLOR_BOT_DIST,
                     f"DB-01~{d_count:02d}", "Bottom Bed Distribution Rebars",
                     bot_dia_mm, bot_spacing_m * 1000.0, total_d_cut_len, unit_wt_bot, total_d_wt, steel_grade,
                     f"REBAR DB: {d_count} Base Bed Dist Bars (D{bot_dia_mm:.0f})",
@@ -52339,10 +66556,12 @@ class PointCloudViewer(ApplicationUI):
                 current_actors.append(d_act)
                 rebar_actors_list.append(d_act)
 
-            if w_count > 0 and w_append.GetNumberOfInputConnections(0) > 0:
-                w_append.Update()
+            if w_count > 0 and w_pts.GetNumberOfPoints() > 0:
+                w_pd = vtk.vtkPolyData()
+                w_pd.SetPoints(w_pts)
+                w_pd.SetLines(w_lines)
                 w_act = _build_cylindrical_rebar_actor(
-                    w_append.GetOutput(), r_wall, COLOR_WALL_DIST,
+                    w_pd, r_wall, COLOR_WALL_DIST,
                     f"WB-01~{w_count:02d}", "Wall Distribution Bars",
                     wall_dia_mm, wall_spacing_m * 1000.0, total_w_cut_len, unit_wt_wall, total_w_wt, steel_grade,
                     f"REBAR WB: {w_count} Wall Dist Bars (D{wall_dia_mm:.0f})",
@@ -52353,10 +66572,12 @@ class PointCloudViewer(ApplicationUI):
                 current_actors.append(w_act)
                 rebar_actors_list.append(w_act)
 
-            if t_count > 0 and t_append.GetNumberOfInputConnections(0) > 0:
-                t_append.Update()
+            if t_count > 0 and t_pts.GetNumberOfPoints() > 0:
+                t_pd = vtk.vtkPolyData()
+                t_pd.SetPoints(t_pts)
+                t_pd.SetLines(t_lines)
                 t_act = _build_cylindrical_rebar_actor(
-                    t_append.GetOutput(), r_wall, COLOR_TOP_TIE,
+                    t_pd, r_wall, COLOR_TOP_TIE,
                     f"TB-01~{t_count:02d}", "Top Corner Longitudinal Tie Bars",
                     wall_dia_mm, wall_spacing_m * 1000.0, total_t_cut_len, unit_wt_wall, total_t_wt, steel_grade,
                     f"REBAR TB: {t_count} Top Tie Bars (D{wall_dia_mm:.0f})",
@@ -52365,6 +66586,7 @@ class PointCloudViewer(ApplicationUI):
                 self.renderer.AddActor(t_act)
                 current_actors.append(t_act)
                 rebar_actors_list.append(t_act)
+                # VEDANT CHANGE fast_rebar_mesh_generation END | 06-11-2026 15:22
 
             # 3. Circular pipe reinforcement cage around pipe barrel (if pipe is present)
             if show_pipe and r_out > 0.05:
@@ -52988,7 +67210,9 @@ class PointCloudViewer(ApplicationUI):
         # Embankment Slope: side of road excavation connecting road edge and drainage with dark fill soil
         # ===== VEDANT CHANGE shoulder_drain_excavation_shape_and_concrete_fit START | 03-11-2026 10:55 =====
         # Connect dynamic user-configured embankment slope ratio directly to shoulder excavation outer boundary
-        if show_embankment and not is_below_road and len(bed_idx_list) > 1:
+        # VEDANT CHANGE no_extra_mound_on_embankment_network START | 06-11-2026 14:05 do not generate extra solid soil mound when embankment network has its own shoulder drain
+        if show_embankment and not has_emb_active and not is_below_road and len(bed_idx_list) > 1:
+        # // VEDANT CHANGE no_extra_mound_on_embankment_network END | 06-11-2026 14:05
             emb_z = float(
                 (drainage_data.get('embankment_details') or {}).get('slope_ratio_h_v')
                 or (drainage_data.get('excavation_details') or {}).get('embankment_slope_ratio_h_v')
@@ -53443,16 +67667,24 @@ class PointCloudViewer(ApplicationUI):
             print(f"Error rendering embankment chute and toe drain actors: {emb_act_err}")
         # ===== VEDANT CHANGE chute_and_toe_drain_actors END | 17-10-2026 =====
 
+        # ===== VEDANT CHANGE proper_actor_load_for_angle_and_branch_pipe START | 05-11-2026 16:55 =====
+        # Render 3D actors for all lateral branch pipes and directional angle fittings saved in JSON
+        try:
+            self._visualize_lateral_branch_pipes(drainage_data, layer_folder, layer_pos_key, current_actors)
+        except Exception as br_act_err:
+            print(f"Error rendering lateral branch pipe actors: {br_act_err}")
+        # ===== VEDANT CHANGE proper_actor_load_for_angle_and_branch_pipe END | 05-11-2026 16:55 =====
+
         # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence START | 03-11-2026 14:45 =====
+        # ===== VEDANT CHANGE persistent_object_removal_across_layer_reload START | 04-11-2026 09:55 =====
+        # Filter out permanently removed components so they cannot reload automatically
+        current_actors = self._filter_removed_drainage_actors(current_actors, drainage_data, layer_folder, layer_pos_key, pipe_layer_name)
+        # ===== VEDANT CHANGE persistent_object_removal_across_layer_reload END | 04-11-2026 09:55 =====
         # 8. Register Actors strictly by layer_pos_key for multi-pipeline-layer coexistence & replacement
         self.drainage_culvert_actors_by_pos[layer_pos_key] = current_actors
         self.drainage_culvert_actors = [act for group in self.drainage_culvert_actors_by_pos.values() for act in group]
         # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence END | 03-11-2026 14:45 =====
-        # ===== VEDANT CHANGE auto_remove_red_dot_on_object_placement START | 03-11-2026 16:46 =====
-        # Automatically remove any red dot whose position is occupied by a newly placed/filled object
-        if hasattr(self, 'remove_red_dots_at_positions'):
-            self.remove_red_dots_at_positions(current_actors)
-        # ===== VEDANT CHANGE auto_remove_red_dot_on_object_placement END | 03-11-2026 16:46 =====
+# Retain red dot slots across closed drainage layer reload
 
         # ===== VEDANT CHANGE tag_drainage_actors_with_pos_key START | 14-10-2026 =====
         # Tag position key on each actor for position asset replacement system, per-layer eye tracking, and 3D mouse click selection
@@ -53501,14 +67733,14 @@ class PointCloudViewer(ApplicationUI):
         self._drainage_ram_cache[layer_pos_key] = {"sig": data_sig}
         # ===== VEDANT CHANGE pipeline_multi_layer_eye_coexistence END | 03-11-2026 14:45 =====
 
-        # ===== VEDANT CHANGE drainage_manhole_pole_avoidance START | 08-10-2026 =====
-        # Refresh any existing street light poles so they shift away from newly created drainage manholes
+        #VEDANT CHANGE protect_street_light_poles_on_pipeline_refresh START | 06-11-2026 11:16 pass resolved design layer path to avoid clearing poles
         try:
             if hasattr(self, 'pole_actors') and self.pole_actors:
-                self._refresh_all_pole_actors(layer_folder)
+                target_p_folder = getattr(self, 'current_design_layer_path', None) or layer_folder
+                self._refresh_all_pole_actors(target_p_folder)
         except Exception:
             pass
-        # ===== VEDANT CHANGE drainage_manhole_pole_avoidance END | 08-10-2026 =====
+        #VEDANT CHANGE protect_street_light_poles_on_pipeline_refresh END | 06-11-2026 11:16
     # ===== VEDANT CHANGE drainage_culvert_actor_visualization END | 01-10-2026 =====
 
     # ===== VEDANT CHANGE design_layer_camera_animated_zoom START | 02-10-2026 =====
@@ -53550,18 +67782,19 @@ class PointCloudViewer(ApplicationUI):
             unit_perp = np.array([-unit_tan[1], unit_tan[0], 0.0])
             start_z = float(getattr(self, 'zero_start_z', start_pt[2]))
 
-            # ===== VEDANT CHANGE design_eye_cleanup_and_camera_side_view START | 02-10-2026 =====
-            # Target position: side of road perspective at initial chainage (lateral oblique view, not front)
+            # ===== VEDANT CHANGE fix_ref_side_undefined_and_restore_animated_zoom START | 04-11-2026 12:02 =====
+            # Centered road view along road alignment: User Right Hand = Design Right Hand, User Left Hand = Design Left Hand
             target_focal = np.array([
-                start_pt[0] + unit_tan[0] * 18.0,
-                start_pt[1] + unit_tan[1] * 18.0,
+                start_pt[0] + unit_tan[0] * 25.0,
+                start_pt[1] + unit_tan[1] * 25.0,
                 start_z + 1.2
             ])
             target_pos = np.array([
-                start_pt[0] + unit_tan[0] * 6.0 + unit_perp[0] * 24.0,
-                start_pt[1] + unit_tan[1] * 6.0 + unit_perp[1] * 24.0,
-                start_z + 7.5
+                start_pt[0] - unit_tan[0] * 12.0,
+                start_pt[1] - unit_tan[1] * 12.0,
+                start_z + 6.5
             ])
+            # ===== VEDANT CHANGE fix_ref_side_undefined_and_restore_animated_zoom END | 04-11-2026 12:02 ===== 
 
             # Current camera position as animation origin
             curr_pos = np.array(camera.GetPosition(), dtype=float)

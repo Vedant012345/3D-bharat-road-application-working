@@ -22328,9 +22328,13 @@ class PipeDrainageConfigDialog(QDialog):
         crf_emb_l.setSpacing(10)
 
         # 1. Shoulder Drain Rebar Frame
+        # // VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:20 independent shoulder and toe reinforcement and concrete customization
         f_sh_rcc = QFrame(); f_sh_rcc.setStyleSheet(subframe_style)
         f_sh_rcc_l = QGridLayout(f_sh_rcc)
-        f_sh_rcc_l.addWidget(QLabel("<b style='color: #0369a1;'>🛣️ 1. Shoulder Catchment Drain Reinforcement & Concrete</b>"), 0, 0, 1, 4)
+        self.chk_emb_sh_rcc = QCheckBox("Enable Shoulder Catchment Drain Reinforcement & Concrete")
+        self.chk_emb_sh_rcc.setChecked(True)
+        self.chk_emb_sh_rcc.setStyleSheet("font-weight: bold; color: #0369a1; font-size: 12px;")
+        f_sh_rcc_l.addWidget(self.chk_emb_sh_rcc, 0, 0, 1, 4)
         f_sh_rcc_l.addWidget(QLabel("Main Rebar Dia:"), 1, 0)
         self.emb_sh_rebar_dia = QDoubleSpinBox(); self.emb_sh_rebar_dia.setRange(6.0, 32.0); self.emb_sh_rebar_dia.setValue(12.0); self.emb_sh_rebar_dia.setSuffix(" mm")
         f_sh_rcc_l.addWidget(self.emb_sh_rebar_dia, 1, 1)
@@ -22343,6 +22347,7 @@ class PipeDrainageConfigDialog(QDialog):
         f_sh_rcc_l.addWidget(QLabel("Concrete Mix Grade:"), 2, 2)
         self.emb_sh_conc_mix = QComboBox(); self.emb_sh_conc_mix.addItems(["M25 Structural Concrete", "M30 Design Mix Concrete", "M20 Plain Concrete"])
         f_sh_rcc_l.addWidget(self.emb_sh_conc_mix, 2, 3)
+        self.chk_emb_sh_rcc.toggled.connect(lambda en: [w.setEnabled(en) for w in (self.emb_sh_rebar_dia, self.emb_sh_rebar_spacing, self.emb_sh_tie_dia, self.emb_sh_conc_mix)])
         crf_emb_l.addWidget(f_sh_rcc)
 
         # 2. Chute Drain Rebar Frame
@@ -22366,7 +22371,10 @@ class PipeDrainageConfigDialog(QDialog):
         # 3. Toe Drain Rebar Frame
         f_toe_rcc = QFrame(); f_toe_rcc.setStyleSheet(subframe_style)
         f_toe_rcc_l = QGridLayout(f_toe_rcc)
-        f_toe_rcc_l.addWidget(QLabel("<b style='color: #0369a1;'>🚜 3. Longitudinal Toe Drain Reinforcement & Concrete Foundation</b>"), 0, 0, 1, 4)
+        self.chk_emb_toe_rcc = QCheckBox("Enable Longitudinal Toe Drain Reinforcement & Concrete Foundation")
+        self.chk_emb_toe_rcc.setChecked(True)
+        self.chk_emb_toe_rcc.setStyleSheet("font-weight: bold; color: #0369a1; font-size: 12px;")
+        f_toe_rcc_l.addWidget(self.chk_emb_toe_rcc, 0, 0, 1, 4)
         f_toe_rcc_l.addWidget(QLabel("Main Rebar Dia:"), 1, 0)
         self.emb_toe_rebar_dia = QDoubleSpinBox(); self.emb_toe_rebar_dia.setRange(6.0, 32.0); self.emb_toe_rebar_dia.setValue(12.0); self.emb_toe_rebar_dia.setSuffix(" mm")
         f_toe_rcc_l.addWidget(self.emb_toe_rebar_dia, 1, 1)
@@ -22379,7 +22387,9 @@ class PipeDrainageConfigDialog(QDialog):
         f_toe_rcc_l.addWidget(QLabel("Concrete Mix Grade:"), 2, 2)
         self.emb_toe_conc_mix = QComboBox(); self.emb_toe_conc_mix.addItems(["M25 Structural Concrete", "M30 Design Mix Concrete", "M20 Plain Concrete"])
         f_toe_rcc_l.addWidget(self.emb_toe_conc_mix, 2, 3)
+        self.chk_emb_toe_rcc.toggled.connect(lambda en: [w.setEnabled(en) for w in (self.emb_toe_rebar_dia, self.emb_toe_rebar_spacing, self.emb_toe_dist_dia, self.emb_toe_conc_mix)])
         crf_emb_l.addWidget(f_toe_rcc)
+        # // VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:20
 
         crf_l.addWidget(self.card_rcc_embankment, 1, 0, 1, 4)
         self.card_rcc_embankment.setVisible(False)
@@ -22544,10 +22554,14 @@ class PipeDrainageConfigDialog(QDialog):
         f_cp_l.addWidget(self.emb_cp_spacing, 3, 1)
         cpm_emb_l.addWidget(f_cp)
 
+        # // VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:21 independent shoulder and toe pipeline customization
         # 2. Shoulder Drain Pipeline Conduit & Inspection Chambers Frame
         f_sh_p = QFrame(); f_sh_p.setStyleSheet(subframe_style)
         f_sh_p_l = QGridLayout(f_sh_p)
-        f_sh_p_l.addWidget(QLabel("<b style='color: #0369a1;'>🛣️ 2. Shoulder Catchment Drain Pipeline Conduit & Inspection Chambers</b>"), 0, 0, 1, 4)
+        self.chk_emb_sh_pipe = QCheckBox("Enable Shoulder Catchment Drain Pipeline Conduit")
+        self.chk_emb_sh_pipe.setChecked(True)
+        self.chk_emb_sh_pipe.setStyleSheet("font-weight: bold; color: #0369a1; font-size: 12px;")
+        f_sh_p_l.addWidget(self.chk_emb_sh_pipe, 0, 0, 1, 4)
         f_sh_p_l.addWidget(QLabel("Pipe Material:"), 1, 0)
         self.emb_sh_pipe_mat = QComboBox(); self.emb_sh_pipe_mat.addItems(["RCC IS 458 Class NP3", "Plastic Conduit (HDPE / PE100)", "Unplasticized PVC (uPVC)"])
         f_sh_p_l.addWidget(self.emb_sh_pipe_mat, 1, 1)
@@ -22572,12 +22586,16 @@ class PipeDrainageConfigDialog(QDialog):
         self.emb_sh_pipe_len.setToolTip("Modular length of each single shoulder drain pipe section (e.g. 2.50m or 6.0m).")
         f_sh_p_l.addWidget(self.emb_sh_pipe_len, 3, 1)
         # ===== VEDANT CHANGE embankment_pipe_length_fields END | 27-10-2026 =====
+        self.chk_emb_sh_pipe.toggled.connect(lambda en: [w.setEnabled(en) for w in (self.emb_sh_pipe_mat, self.emb_sh_pipe_dia, self.emb_sh_pipe_thick, self.emb_sh_mh_dist, self.emb_sh_pipe_len)])
         cpm_emb_l.addWidget(f_sh_p)
 
         # 3. Toe Drain Pipeline Conduit & Outfall Chambers Frame
         f_toe_p = QFrame(); f_toe_p.setStyleSheet(subframe_style)
         f_toe_p_l = QGridLayout(f_toe_p)
-        f_toe_p_l.addWidget(QLabel("<b style='color: #0369a1;'>🚜 3. Longitudinal Toe Drain Pipeline Conduit & Outfall Chambers</b>"), 0, 0, 1, 4)
+        self.chk_emb_toe_pipe = QCheckBox("Enable Longitudinal Toe Drain Pipeline Conduit")
+        self.chk_emb_toe_pipe.setChecked(True)
+        self.chk_emb_toe_pipe.setStyleSheet("font-weight: bold; color: #0369a1; font-size: 12px;")
+        f_toe_p_l.addWidget(self.chk_emb_toe_pipe, 0, 0, 1, 4)
         f_toe_p_l.addWidget(QLabel("Pipe Material:"), 1, 0)
         self.emb_toe_pipe_mat = QComboBox(); self.emb_toe_pipe_mat.addItems(["Perforated RCC Sub-Drain", "Perforated HDPE Corrugated", "Solid RCC Outfall Conduit"])
         f_toe_p_l.addWidget(self.emb_toe_pipe_mat, 1, 1)
@@ -22602,7 +22620,9 @@ class PipeDrainageConfigDialog(QDialog):
         self.emb_toe_pipe_len.setToolTip("Modular length of each single toe drain pipe section (e.g. 2.50m or 6.0m).")
         f_toe_p_l.addWidget(self.emb_toe_pipe_len, 3, 1)
         # ===== VEDANT CHANGE embankment_pipe_length_fields END | 27-10-2026 =====
+        self.chk_emb_toe_pipe.toggled.connect(lambda en: [w.setEnabled(en) for w in (self.emb_toe_pipe_mat, self.emb_toe_pipe_dia, self.emb_toe_pipe_thick, self.emb_toe_mh_dist, self.emb_toe_pipe_len)])
         cpm_emb_l.addWidget(f_toe_p)
+        # // VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:21
 
         # 4. Notice Banner for Chute Drain (No Pipe)
         lbl_ch_pipe_notice = QLabel("ℹ️ <b>Chute Drain:</b> Open hydraulic high-velocity slope flume — pipeline conduit is not applicable per highway drainage engineering standards.")
@@ -23555,6 +23575,12 @@ class PipeDrainageConfigDialog(QDialog):
                     sh_pipe = sh_d.get("pipeline") if isinstance(sh_d.get("pipeline"), dict) else {}
                     sh_cov = sh_d.get("top_cover") if isinstance(sh_d.get("top_cover"), dict) else {}
 
+                    # // VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:23 restore shoulder sub-drain rcc and pipeline checkboxes
+                    if hasattr(self, 'chk_emb_sh_rcc'):
+                        self.chk_emb_sh_rcc.setChecked(bool(sh_rcc.get("enabled", True)))
+                    if hasattr(self, 'chk_emb_sh_pipe'):
+                        self.chk_emb_sh_pipe.setChecked(bool(sh_pipe.get("enabled", True)))
+                    # // VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:23
                     # Excavation fields
                     sh_exc_type_val = sh_exc.get("excavation_type") or sh_d.get("excavation_type")
                     if sh_exc_type_val and hasattr(self, 'emb_sh_exc_type_combo'):
@@ -23689,6 +23715,12 @@ class PipeDrainageConfigDialog(QDialog):
                     toe_pipe = toe_d.get("pipeline") if isinstance(toe_d.get("pipeline"), dict) else {}
                     toe_cov = toe_d.get("top_cover") if isinstance(toe_d.get("top_cover"), dict) else {}
 
+                    # // VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:24 restore toe sub-drain rcc and pipeline checkboxes
+                    if hasattr(self, 'chk_emb_toe_rcc'):
+                        self.chk_emb_toe_rcc.setChecked(bool(toe_rcc.get("enabled", True)))
+                    if hasattr(self, 'chk_emb_toe_pipe'):
+                        self.chk_emb_toe_pipe.setChecked(bool(toe_pipe.get("enabled", True)))
+                    # // VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:24
                     tbw = toe_exc.get("base_width_m") if toe_exc.get("base_width_m") is not None else toe_d.get("base_width_m")
                     if hasattr(self, 'emb_toe_w') and tbw is not None:
                         self.emb_toe_w.setValue(float(tbw))
@@ -24059,6 +24091,11 @@ class PipeDrainageConfigDialog(QDialog):
             self.card_pipe_normal.setVisible(not is_emb)
         if hasattr(self, 'card_pipe_embankment'):
             self.card_pipe_embankment.setVisible(is_emb)
+        # ===== VEDANT CHANGE embankment_catchpit_instead_of_manhole START | 05-11-2026 10:24 =====
+        # Update component checkbox text: embankment uses Catch Pit Drop Inlets instead of manholes
+        if hasattr(self, 'chk_pipe_and_manhole'):
+            self.chk_pipe_and_manhole.setText("4. Pipeline & Catch Pit (Conduit & Drop Inlet Chamber)" if is_emb else "4. Pipeline & Catch Pit / Manhole (Conduit & Inspection Chambers)")
+        # ===== VEDANT CHANGE embankment_catchpit_instead_of_manhole END | 05-11-2026 10:24 =====
 
         # Toggle Card 5: Top Cover
         if hasattr(self, 'card_cover_normal'):
@@ -27377,6 +27414,177 @@ class PipeDrainageConfigDialog(QDialog):
         # Generate complete standardized drainage system JSON specification
         self.result_data = self.to_drainage_system_json()
         # ===== VEDANT CHANGE drainage_culvert_json_storage END | 01-10-2026 =====
+
+        # ===== VEDANT CHANGE drainage_2m_proximity_check START | 11-11-2026 12:05 2m rule between different pipeline layers, same layer replaces old actor =====
+        # Check if another drainage is already present within 2m distance across different pipeline layers
+        def _parse_ch_num(km, ch):
+            try:
+                km_val = float(km) if km is not None else 0.0
+                ch_clean = str(ch).replace('+', '')
+                return km_val * 1000.0 + (float(ch_clean) if ch_clean else 0.0)
+            except Exception:
+                return 0.0
+
+        new_sys = self.result_data.get('drainage_system_type', 'closed_drainage')
+        new_mode = self.result_data.get('reference_mode') or (self.result_data.get('road_reference') or {}).get('reference_mode') or (self.result_data.get('formation_reference') or {}).get('reference_mode', 'side_of_road' if new_sys == 'open_drainage' else 'below_road')
+        new_lane = str(self.result_data.get('reference_lane') or (self.result_data.get('road_reference') or {}).get('reference_lane') or (self.result_data.get('formation_reference') or {}).get('selected_lane', 'main')).strip().lower()
+        new_side = str(self.result_data.get('reference_side') or (self.result_data.get('road_reference') or {}).get('reference_side') or (self.result_data.get('formation_reference') or {}).get('selected_side', 'Left')).strip().lower()
+
+        new_f_km = self.result_data.get('from_km')
+        if new_f_km is None and 'alignment' in self.result_data:
+            new_f_km = self.result_data['alignment'].get('from_km')
+        new_f_ch = self.result_data.get('from_chainage') or self.result_data.get('from_chainage_m')
+        if new_f_ch is None and 'alignment' in self.result_data:
+            new_f_ch = self.result_data['alignment'].get('from_chainage_m')
+        new_t_km = self.result_data.get('to_km')
+        if new_t_km is None and 'alignment' in self.result_data:
+            new_t_km = self.result_data['alignment'].get('to_km')
+        new_t_ch = self.result_data.get('to_chainage') or self.result_data.get('to_chainage_m')
+        if new_t_ch is None and 'alignment' in self.result_data:
+            new_t_ch = self.result_data['alignment'].get('to_chainage_m')
+
+        new_s_abs = min(_parse_ch_num(new_f_km, new_f_ch), _parse_ch_num(new_t_km, new_t_ch))
+        new_e_abs = max(_parse_ch_num(new_f_km, new_f_ch), _parse_ch_num(new_t_km, new_t_ch))
+
+        sel_pipe_path = self.get_selected_pipeline_layer_path()
+        ws_folder = None
+        if sel_pipe_path:
+            p_curr = sel_pipe_path
+            for _ in range(4):
+                p_parent = os.path.dirname(p_curr)
+                if not p_parent or p_parent == p_curr:
+                    break
+                if os.path.basename(p_parent).lower() in ["pipeline", "pipelines", "designs", "construction"]:
+                    ws_folder = os.path.dirname(p_parent)
+                    break
+                if os.path.exists(os.path.join(p_parent, "worksheet_config.txt")):
+                    ws_folder = p_parent
+                    break
+                p_curr = p_parent
+
+        all_pipe_paths = []
+        if sel_pipe_path and os.path.exists(sel_pipe_path):
+            all_pipe_paths.append(sel_pipe_path)
+        if ws_folder and os.path.exists(ws_folder):
+            for sub_p in ["pipeline", "pipelines"]:
+                sp_dir = os.path.join(ws_folder, sub_p)
+                if os.path.exists(sp_dir):
+                    for d_sub in os.listdir(sp_dir):
+                        cp = os.path.join(sp_dir, d_sub)
+                        if os.path.isdir(cp) and cp not in all_pipe_paths:
+                            all_pipe_paths.append(cp)
+
+        def _get_pipe_shift(folder):
+            if not folder or not os.path.exists(folder):
+                return 0.0
+            shift = 0.0
+            cur = folder
+            vis = set()
+            while cur and cur not in vis and len(vis) < 6:
+                vis.add(cur)
+                cfg_d = {}
+                for cf in ["pipeline_material_config.json", "pipeline_construction_config.json", "design_layer_config.txt"]:
+                    fp = os.path.join(cur, cf)
+                    if os.path.exists(fp) and os.path.getsize(fp) > 0:
+                        try:
+                            with open(fp, 'r', encoding='utf-8') as fcf:
+                                cfg_d = json.load(fcf)
+                            if cfg_d:
+                                break
+                        except Exception:
+                            pass
+                if not cfg_d:
+                    break
+                d_val = float(cfg_d.get("pipeline_offset_distance_m", 0.0) or 0.0)
+                p_dir = str(cfg_d.get("pipeline_relative_position", "Down")).strip().lower()
+                shift += d_val if p_dir == "up" else -d_val
+                parent_name = str(cfg_d.get("selected_pipe_layer") or cfg_d.get("pipeline_pipe_layer") or "").strip()
+                if not parent_name or parent_name.lower() in ["first pipeline", "none", "", "road_surface", "road surface"]:
+                    break
+                cand_p = None
+                if ws_folder:
+                    for sub_dir in ["pipeline", "pipelines", ""]:
+                        t_p = os.path.join(ws_folder, sub_dir, parent_name) if sub_dir else os.path.join(ws_folder, parent_name)
+                        if os.path.exists(t_p):
+                            cand_p = t_p
+                            break
+                cur = cand_p
+            return shift
+
+        is_clash = False
+        try:
+            import math
+            from json_manager import DesignConstructionManager
+            for pp in all_pipe_paths:
+                # Same pipeline layer is an update/replacement: skip checking against itself so user can edit type/details
+                if pp == sel_pipe_path or (sel_pipe_path and os.path.basename(str(pp)).lower() == os.path.basename(str(sel_pipe_path)).lower()):
+                    continue
+                cand_drains = DesignConstructionManager.get_drainage_culvert(pp)
+                if not cand_drains:
+                    continue
+                d_list = cand_drains if isinstance(cand_drains, list) else [cand_drains]
+                for ex_item in d_list:
+                    if not isinstance(ex_item, dict):
+                        continue
+                    ex_f_km = ex_item.get('from_km')
+                    if ex_f_km is None and 'alignment' in ex_item:
+                        ex_f_km = ex_item['alignment'].get('from_km')
+                    ex_f_ch = ex_item.get('from_chainage') or ex_item.get('from_chainage_m')
+                    if ex_f_ch is None and 'alignment' in ex_item:
+                        ex_f_ch = ex_item['alignment'].get('from_chainage_m')
+                    ex_t_km = ex_item.get('to_km')
+                    if ex_t_km is None and 'alignment' in ex_item:
+                        ex_t_km = ex_item['alignment'].get('to_km')
+                    ex_t_ch = ex_item.get('to_chainage') or ex_item.get('to_chainage_m')
+                    if ex_t_ch is None and 'alignment' in ex_item:
+                        ex_t_ch = ex_item['alignment'].get('to_chainage_m')
+                    ex_s = min(_parse_ch_num(ex_f_km, ex_f_ch), _parse_ch_num(ex_t_km, ex_t_ch))
+                    ex_e = max(_parse_ch_num(ex_f_km, ex_f_ch), _parse_ch_num(ex_t_km, ex_t_ch))
+
+                    ex_sys = ex_item.get('drainage_system_type', 'closed_drainage')
+                    ex_mode = ex_item.get('reference_mode') or (ex_item.get('road_reference') or {}).get('reference_mode') or (ex_item.get('formation_reference') or {}).get('reference_mode', 'side_of_road' if ex_sys == 'open_drainage' else 'below_road')
+                    ex_lane = str(ex_item.get('reference_lane') or (ex_item.get('road_reference') or {}).get('reference_lane') or (ex_item.get('formation_reference') or {}).get('selected_lane', 'main')).strip().lower()
+                    ex_side = str(ex_item.get('reference_side') or (ex_item.get('road_reference') or {}).get('reference_side') or (ex_item.get('formation_reference') or {}).get('selected_side', 'Left')).strip().lower()
+
+                    same_side = False
+                    if new_mode == 'side_of_road' and ex_mode == 'side_of_road':
+                        same_side = (('left' in new_side and 'left' in ex_side) or ('right' in new_side and 'right' in ex_side))
+                    elif new_mode == 'below_road' and ex_mode == 'below_road':
+                        same_side = (new_lane == ex_lane) or (('left' in new_lane and 'left' in ex_lane) or ('right' in new_lane and 'right' in ex_lane))
+                    else:
+                        same_side = (('left' in new_side and 'left' in ex_side) or ('right' in new_side and 'right' in ex_side))
+
+                    if same_side:
+                        if new_e_abs < ex_s:
+                            gap_ch = ex_s - new_e_abs
+                        elif ex_e < new_s_abs:
+                            gap_ch = new_s_abs - ex_e
+                        else:
+                            gap_ch = 0.0
+
+                        # Calculate 3D clear distance including vertical axis separation between the 2 pipeline layers
+                        shift_new = _get_pipe_shift(sel_pipe_path)
+                        shift_ex = _get_pipe_shift(pp)
+                        vert_dist = abs(shift_new - shift_ex)
+                        clear_3d = math.hypot(gap_ch, vert_dist)
+
+                        if clear_3d < 2.0:
+                            is_clash = True
+                            break
+                if is_clash:
+                    break
+        except Exception as prox_err:
+            print(f"Error checking drainage proximity: {prox_err}")
+
+        if is_clash:
+            QMessageBox.warning(self, "Drainage Proximity Warning", "Already drainage present in 2m range")
+            if hasattr(self, 'parent') and self.parent():
+                p = self.parent()
+                if hasattr(p, 'message_text') and p.message_text:
+                    p.message_text.append("⚠ Already drainage present in 2m range")
+            return
+        # ===== VEDANT CHANGE drainage_2m_proximity_check END | 11-11-2026 12:05 =====
+
         # ===== VEDANT CHANGE final_material_bom_in_material_config START | 05-10-2026 =====
         # Save updated material filling BOM into material_construction_config.json
         self.save_updated_material_filling_bom_to_construction_config()
@@ -27714,6 +27922,12 @@ class PipeDrainageConfigDialog(QDialog):
 
         # Determine drainage system mode (closed vs open)
         is_open_sys = bool(getattr(self, 'drainage_system_type_combo', None) and self.drainage_system_type_combo.currentIndex() == 1)
+        # VEDANT CHANGE fix_embankment_checkbox_sync START | 06-11-2026 14:46 determine has_emb strictly from user embankment checkbox
+        has_emb = bool(
+            (hasattr(self, 'chk_embankment') and self.chk_embankment.isChecked()) or
+            (hasattr(self, 'chk_open_has_embankment') and self.chk_open_has_embankment.isChecked())
+        )
+        # VEDANT CHANGE fix_embankment_checkbox_sync END | 06-11-2026 14:46
         if is_open_sys:
             ref_mode = "side_of_road"
             ref_side = self.open_drain_side_combo.currentData() if (hasattr(self, 'open_drain_side_combo') and self.open_drain_side_combo.currentData()) else ("Left" if "left" in (self.open_drain_side_combo.currentText().lower() if hasattr(self, 'open_drain_side_combo') else "left") else "Right")
@@ -27746,7 +27960,10 @@ class PipeDrainageConfigDialog(QDialog):
             "drainage_cover": self.chk_top_cover_combined.isChecked() if hasattr(self, 'chk_top_cover_combined') else False,
             "inlets": self.chk_road_mouth.isChecked() if hasattr(self, 'chk_road_mouth') else False,
             "water_mouths": self.chk_road_mouth.isChecked() if hasattr(self, 'chk_road_mouth') else False,
-            "embankment": self.chk_excavation_embankment.isChecked() if hasattr(self, 'chk_excavation_embankment') else False,
+            # VEDANT CHANGE fix_embankment_checkbox_sync START | 06-11-2026 14:46 tie embankment strictly to user embankment checkbox
+            "embankment": has_emb,
+            "embankment_network": has_emb,
+            # VEDANT CHANGE fix_embankment_checkbox_sync END | 06-11-2026 14:46
         }
 
         # ===== VEDANT CHANGE drainage_type_restrictions_and_coupler START | 03-11-2026 15:58 =====
@@ -27757,10 +27974,12 @@ class PipeDrainageConfigDialog(QDialog):
         cur_d_type = str(self.drainage_type_combo.currentText() if hasattr(self, 'drainage_type_combo') else "Stormwater Drainage").lower()
         if "storm" not in cur_d_type:
             sel_comp["embankment"] = False
+            sel_comp["embankment_network"] = False
             sel_comp["inlets"] = False
             sel_comp["water_mouths"] = False
         if "water" in cur_d_type and "storm" not in cur_d_type:
             sel_comp["embankment"] = False
+            sel_comp["embankment_network"] = False
             sel_comp["inlets"] = False
             sel_comp["water_mouths"] = False
             sel_comp["top_cover"] = False
@@ -27775,6 +27994,7 @@ class PipeDrainageConfigDialog(QDialog):
             sel_comp["manholes"] = has_mh and sel_comp.get("pipe", True)
         elif any(k in cur_d_type for k in ("petroleum", "chemical", "gas", "lateral")):
             sel_comp["embankment"] = False
+            sel_comp["embankment_network"] = False
             sel_comp["manhole"] = False
             sel_comp["manholes"] = False
             sel_comp["inlets"] = False
@@ -27787,6 +28007,24 @@ class PipeDrainageConfigDialog(QDialog):
             sel_comp["concrete_filling"] = False
             sel_comp["concrete_encasement"] = False
         # ===== VEDANT CHANGE drainage_type_restrictions_and_coupler END | 03-11-2026 15:58 =====
+        # ===== VEDANT CHANGE embankment_catchpit_instead_of_manhole START | 05-11-2026 10:24 =====
+        # Embankment Drainage System strictly uses Catch Pits instead of manholes; normal drainage strictly uses manholes
+        # VEDANT CHANGE fix_embankment_checkbox_sync START | 06-11-2026 14:46 base is_emb_active_calc strictly on has_emb
+        is_emb_active_calc = bool(has_emb)
+        if is_emb_active_calc:
+            sel_comp["manhole"] = False
+            sel_comp["manholes"] = False
+            sel_comp["catch_pit"] = self.chk_pipe_and_manhole.isChecked() if hasattr(self, 'chk_pipe_and_manhole') else True
+            sel_comp["embankment"] = True
+            sel_comp["embankment_network"] = True
+        else:
+            sel_comp["manhole"] = self.chk_pipe_and_manhole.isChecked() if hasattr(self, 'chk_pipe_and_manhole') else True
+            sel_comp["manholes"] = sel_comp["manhole"]
+            sel_comp["catch_pit"] = False
+            sel_comp["embankment"] = False
+            sel_comp["embankment_network"] = False
+        # VEDANT CHANGE fix_embankment_checkbox_sync END | 06-11-2026 14:46
+        # ===== VEDANT CHANGE embankment_catchpit_instead_of_manhole END | 05-11-2026 10:24 =====
 
         # Excavation dimensions in meters
         excav_depth_m = round(float(self.excavation_depth_spin.value() if hasattr(self, 'excavation_depth_spin') else (hd_mm / 1000.0)), 3)
@@ -27996,13 +28234,21 @@ class PipeDrainageConfigDialog(QDialog):
             "ult_fail_tons_m": float(struct.get("ult_fail_tons_m", 0.0))
         }
 
+        # // VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:26 serialize user-defined sub-drain enabled flags
+        sh_rcc_en = bool(self.chk_rebar_and_filling.isChecked() and (self.chk_emb_sh_rcc.isChecked() if hasattr(self, 'chk_emb_sh_rcc') else True))
+        sh_pipe_en = bool(self.chk_pipe_and_manhole.isChecked() and (self.chk_emb_sh_pipe.isChecked() if hasattr(self, 'chk_emb_sh_pipe') else True))
+        toe_rcc_en = bool(self.chk_rebar_and_filling.isChecked() and (self.chk_emb_toe_rcc.isChecked() if hasattr(self, 'chk_emb_toe_rcc') else True))
+        toe_pipe_en = bool(self.chk_pipe_and_manhole.isChecked() and (self.chk_emb_toe_pipe.isChecked() if hasattr(self, 'chk_emb_toe_pipe') else True))
+        # // VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:26
+
         # 15. Embankment Drain Network (Shoulder Drain, Chute Drain, Toe Drain)
+        # // VEDANT CHANGE fix_embankment_unwanted_creation START | 06-11-2026 11:30 base has_emb strictly on user checkbox selection
         has_emb = bool(
             (hasattr(self, 'chk_embankment') and self.chk_embankment.isChecked()) or
-            (hasattr(self, 'chk_open_has_embankment') and self.chk_open_has_embankment.isChecked()) or
-            is_open_sys
+            (hasattr(self, 'chk_open_has_embankment') and self.chk_open_has_embankment.isChecked())
         )
-        if has_emb or is_open_sys:
+        if has_emb:
+        # // VEDANT CHANGE fix_embankment_unwanted_creation END | 06-11-2026 11:30
             # ===== VEDANT CHANGE embankment_separate_pipe_fields START | 29-10-2026 17:05 =====
             # ===== VEDANT CHANGE embankment_drainage_sequenced_json START | 02-11-2026 10:15 =====
             # Save embankment drain network in exact dialog box input sequence: excavation -> pcc_bedding -> rcc (with standard rebar_cage) -> pipeline -> top_cover
@@ -28087,12 +28333,13 @@ class PipeDrainageConfigDialog(QDialog):
                         "lining_thickness_mm": sh_pcc_thick,
                         "concrete_mix": sh_pcc_mix
                     },
+                    # // VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:27 serialize user-defined shoulder rcc and pipeline enabled
                     # 3. Shoulder Drain RCC & Standard Rebar Cage
                     "rcc": {
-                        "enabled": True,
+                        "enabled": sh_rcc_en,
                         "concrete_mix": sh_rcc_mix,
                         "rebar_cage": {
-                            "enabled": True,
+                            "enabled": sh_rcc_en,
                             "main_bar_dia_mm": sh_rebar_dia,
                             "spacing_mm": sh_rebar_sp,
                             "distribution_bar_dia_mm": sh_tie_dia,
@@ -28106,7 +28353,7 @@ class PipeDrainageConfigDialog(QDialog):
                     },
                     # 4. Shoulder Drain Pipeline Conduit & Chambers
                     "pipeline": {
-                        "enabled": True,
+                        "enabled": sh_pipe_en,
                         "pipe_material": sh_p_mat,
                         "pipe_diameter_mm": sh_p_dia,
                         "pipe_dia_mm": sh_p_dia,
@@ -28115,6 +28362,7 @@ class PipeDrainageConfigDialog(QDialog):
                         "pipe_length_m": sh_p_len,
                         "manhole_interval_m": sh_mh_dist
                     },
+                    # // VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:27
                     # 5. Shoulder Drain Top Cover
                     "top_cover": {
                         "enabled": True,
@@ -28217,12 +28465,13 @@ class PipeDrainageConfigDialog(QDialog):
                         "lining_thickness_mm": toe_pcc_thick,
                         "concrete_mix": toe_pcc_mix
                     },
+                    # // VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:28 serialize user-defined toe rcc and pipeline enabled
                     # 3. Toe Drain RCC & Standard Rebar Cage
                     "rcc": {
-                        "enabled": True,
+                        "enabled": toe_rcc_en,
                         "concrete_mix": toe_rcc_mix,
                         "rebar_cage": {
-                            "enabled": True,
+                            "enabled": toe_rcc_en,
                             "main_bar_dia_mm": toe_rebar_dia,
                             "spacing_mm": toe_rebar_sp,
                             "distribution_bar_dia_mm": toe_dist_dia,
@@ -28236,7 +28485,7 @@ class PipeDrainageConfigDialog(QDialog):
                     },
                     # 4. Toe Drain Pipeline Conduit & Chambers
                     "pipeline": {
-                        "enabled": True,
+                        "enabled": toe_pipe_en,
                         "pipe_material": toe_p_mat,
                         "pipe_diameter_mm": toe_p_dia,
                         "pipe_dia_mm": toe_p_dia,
@@ -28245,6 +28494,7 @@ class PipeDrainageConfigDialog(QDialog):
                         "pipe_length_m": toe_p_len,
                         "manhole_interval_m": toe_mh_dist
                     },
+                    # // VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:28
                     # 5. Toe Drain Top Cover
                     "top_cover": {
                         "enabled": True,
@@ -28283,15 +28533,40 @@ class PipeDrainageConfigDialog(QDialog):
                     "catch_pit_interval_m": float(self.emb_cp_spacing.value()) if hasattr(self, 'emb_cp_spacing') else 30.0
                 }
             }
+            # ===== VEDANT CHANGE embankment_catchpit_instead_of_manhole START | 05-11-2026 10:24 =====
+            # When embankment is active, expose catch_pit directly in system_json and disable manhole
+            if has_emb or (is_open_sys and system_json.get("open_drain", {}).get("has_embankment")):
+                if "embankment_drain_network" in system_json and "catch_pit" in system_json["embankment_drain_network"]:
+                    system_json["catch_pit"] = dict(system_json["embankment_drain_network"]["catch_pit"])
+                    system_json["catch_pit"]["enabled"] = sel_comp.get("catch_pit", True)
+                if "manhole" in system_json:
+                    system_json["manhole"]["enabled"] = False
+            # ===== VEDANT CHANGE embankment_catchpit_instead_of_manhole END | 05-11-2026 10:24 =====
             # ===== VEDANT CHANGE embankment_drainage_sequenced_json END | 02-11-2026 10:15 =====
             # ===== VEDANT CHANGE embankment_separate_pipe_fields END | 29-10-2026 17:05 =====
+        else:
+            # VEDANT CHANGE fix_embankment_checkbox_sync START | 06-11-2026 14:46 ensure embankment network purged when embankment disabled
+            if "embankment_drain_network" in system_json:
+                del system_json["embankment_drain_network"]
+            if "catch_pit" in system_json:
+                del system_json["catch_pit"]
+            if "manhole" in system_json:
+                system_json["manhole"]["enabled"] = sel_comp.get("manhole", True)
+            # VEDANT CHANGE fix_embankment_checkbox_sync END | 06-11-2026 14:46
 
         # 16. If Open Drainage is selected, add open drain configuration section
+        # // VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:32 save open_drain with sub-drain pipe and concrete wanted flags
         if is_open_sys:
             has_cov = self.chk_open_has_cover.isChecked() if hasattr(self, 'chk_open_has_cover') else False
+            open_pipe_wanted = bool(self.chk_pipe_and_manhole.isChecked()) if hasattr(self, 'chk_pipe_and_manhole') else False
             system_json["open_drain"] = {
                 "side_of_road_shoulder": ref_side,
                 "has_embankment": has_emb,
+                "pipe_wanted": open_pipe_wanted,
+                "shoulder_pipe_wanted": sh_pipe_en,
+                "toe_pipe_wanted": toe_pipe_en,
+                "shoulder_concrete_wanted": sh_rcc_en,
+                "toe_concrete_wanted": toe_rcc_en,
                 "concrete_type": self.open_std_concrete_combo.currentText() if hasattr(self, 'open_std_concrete_combo') else "M20 Reinforced Concrete (RCC)",
                 "base_width_m": self.open_std_base_width_spin.value() if hasattr(self, 'open_std_base_width_spin') else 0.60,
                 "depth_m": self.open_std_depth_spin.value() if hasattr(self, 'open_std_depth_spin') else 0.80,
@@ -28306,6 +28581,11 @@ class PipeDrainageConfigDialog(QDialog):
             system_json["open_drainage_configuration"] = {
                 "side_of_road_shoulder": ref_side,
                 "has_embankment": has_emb,
+                "pipe_wanted": open_pipe_wanted,
+                "shoulder_pipe_wanted": sh_pipe_en,
+                "toe_pipe_wanted": toe_pipe_en,
+                "shoulder_concrete_wanted": sh_rcc_en,
+                "toe_concrete_wanted": toe_rcc_en,
                 "drainage_cover": {
                     "has_cover": has_cov,
                     "cover_type": self.open_cover_type_combo.currentText() if has_cov and hasattr(self, 'open_cover_type_combo') else "None",
@@ -28320,6 +28600,7 @@ class PipeDrainageConfigDialog(QDialog):
                     "drain_length_m": self.open_std_length_spin.value() if hasattr(self, 'open_std_length_spin') else total_len
                 }
             }
+        # // VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:32
 
         # ===== VEDANT CHANGE excavation_details_alias START | 29-10-2026 16:41 =====
         # Provide excavation_details alias for seamless cross-version compatibility
@@ -59221,9 +59502,13 @@ class PipeDrainageConfigDialog(QDialog):
         crf_emb_l.setSpacing(10)
 
         # 1. Shoulder Drain Rebar Frame
+        # // VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:20 independent shoulder and toe reinforcement and concrete customization
         f_sh_rcc = QFrame(); f_sh_rcc.setStyleSheet(subframe_style)
         f_sh_rcc_l = QGridLayout(f_sh_rcc)
-        f_sh_rcc_l.addWidget(QLabel("<b style='color: #0369a1;'>🛣️ 1. Shoulder Catchment Drain Reinforcement & Concrete</b>"), 0, 0, 1, 4)
+        self.chk_emb_sh_rcc = QCheckBox("Enable Shoulder Catchment Drain Reinforcement & Concrete")
+        self.chk_emb_sh_rcc.setChecked(True)
+        self.chk_emb_sh_rcc.setStyleSheet("font-weight: bold; color: #0369a1; font-size: 12px;")
+        f_sh_rcc_l.addWidget(self.chk_emb_sh_rcc, 0, 0, 1, 4)
         f_sh_rcc_l.addWidget(QLabel("Main Rebar Dia:"), 1, 0)
         self.emb_sh_rebar_dia = QDoubleSpinBox(); self.emb_sh_rebar_dia.setRange(6.0, 32.0); self.emb_sh_rebar_dia.setValue(12.0); self.emb_sh_rebar_dia.setSuffix(" mm")
         f_sh_rcc_l.addWidget(self.emb_sh_rebar_dia, 1, 1)
@@ -59236,6 +59521,7 @@ class PipeDrainageConfigDialog(QDialog):
         f_sh_rcc_l.addWidget(QLabel("Concrete Mix Grade:"), 2, 2)
         self.emb_sh_conc_mix = QComboBox(); self.emb_sh_conc_mix.addItems(["M25 Structural Concrete", "M30 Design Mix Concrete", "M20 Plain Concrete"])
         f_sh_rcc_l.addWidget(self.emb_sh_conc_mix, 2, 3)
+        self.chk_emb_sh_rcc.toggled.connect(lambda en: [w.setEnabled(en) for w in (self.emb_sh_rebar_dia, self.emb_sh_rebar_spacing, self.emb_sh_tie_dia, self.emb_sh_conc_mix)])
         crf_emb_l.addWidget(f_sh_rcc)
 
         # 2. Chute Drain Rebar Frame
@@ -59259,7 +59545,10 @@ class PipeDrainageConfigDialog(QDialog):
         # 3. Toe Drain Rebar Frame
         f_toe_rcc = QFrame(); f_toe_rcc.setStyleSheet(subframe_style)
         f_toe_rcc_l = QGridLayout(f_toe_rcc)
-        f_toe_rcc_l.addWidget(QLabel("<b style='color: #0369a1;'>🚜 3. Longitudinal Toe Drain Reinforcement & Concrete Foundation</b>"), 0, 0, 1, 4)
+        self.chk_emb_toe_rcc = QCheckBox("Enable Longitudinal Toe Drain Reinforcement & Concrete Foundation")
+        self.chk_emb_toe_rcc.setChecked(True)
+        self.chk_emb_toe_rcc.setStyleSheet("font-weight: bold; color: #0369a1; font-size: 12px;")
+        f_toe_rcc_l.addWidget(self.chk_emb_toe_rcc, 0, 0, 1, 4)
         f_toe_rcc_l.addWidget(QLabel("Main Rebar Dia:"), 1, 0)
         self.emb_toe_rebar_dia = QDoubleSpinBox(); self.emb_toe_rebar_dia.setRange(6.0, 32.0); self.emb_toe_rebar_dia.setValue(12.0); self.emb_toe_rebar_dia.setSuffix(" mm")
         f_toe_rcc_l.addWidget(self.emb_toe_rebar_dia, 1, 1)
@@ -59272,7 +59561,9 @@ class PipeDrainageConfigDialog(QDialog):
         f_toe_rcc_l.addWidget(QLabel("Concrete Mix Grade:"), 2, 2)
         self.emb_toe_conc_mix = QComboBox(); self.emb_toe_conc_mix.addItems(["M25 Structural Concrete", "M30 Design Mix Concrete", "M20 Plain Concrete"])
         f_toe_rcc_l.addWidget(self.emb_toe_conc_mix, 2, 3)
+        self.chk_emb_toe_rcc.toggled.connect(lambda en: [w.setEnabled(en) for w in (self.emb_toe_rebar_dia, self.emb_toe_rebar_spacing, self.emb_toe_dist_dia, self.emb_toe_conc_mix)])
         crf_emb_l.addWidget(f_toe_rcc)
+        # // VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:20
 
         crf_l.addWidget(self.card_rcc_embankment, 1, 0, 1, 4)
         self.card_rcc_embankment.setVisible(False)
@@ -59437,10 +59728,14 @@ class PipeDrainageConfigDialog(QDialog):
         f_cp_l.addWidget(self.emb_cp_spacing, 3, 1)
         cpm_emb_l.addWidget(f_cp)
 
+        # // VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:21 independent shoulder and toe pipeline customization
         # 2. Shoulder Drain Pipeline Conduit & Inspection Chambers Frame
         f_sh_p = QFrame(); f_sh_p.setStyleSheet(subframe_style)
         f_sh_p_l = QGridLayout(f_sh_p)
-        f_sh_p_l.addWidget(QLabel("<b style='color: #0369a1;'>🛣️ 2. Shoulder Catchment Drain Pipeline Conduit & Inspection Chambers</b>"), 0, 0, 1, 4)
+        self.chk_emb_sh_pipe = QCheckBox("Enable Shoulder Catchment Drain Pipeline Conduit")
+        self.chk_emb_sh_pipe.setChecked(True)
+        self.chk_emb_sh_pipe.setStyleSheet("font-weight: bold; color: #0369a1; font-size: 12px;")
+        f_sh_p_l.addWidget(self.chk_emb_sh_pipe, 0, 0, 1, 4)
         f_sh_p_l.addWidget(QLabel("Pipe Material:"), 1, 0)
         self.emb_sh_pipe_mat = QComboBox(); self.emb_sh_pipe_mat.addItems(["RCC IS 458 Class NP3", "Plastic Conduit (HDPE / PE100)", "Unplasticized PVC (uPVC)"])
         f_sh_p_l.addWidget(self.emb_sh_pipe_mat, 1, 1)
@@ -59465,12 +59760,16 @@ class PipeDrainageConfigDialog(QDialog):
         self.emb_sh_pipe_len.setToolTip("Modular length of each single shoulder drain pipe section (e.g. 2.50m or 6.0m).")
         f_sh_p_l.addWidget(self.emb_sh_pipe_len, 3, 1)
         # ===== VEDANT CHANGE embankment_pipe_length_fields END | 27-10-2026 =====
+        self.chk_emb_sh_pipe.toggled.connect(lambda en: [w.setEnabled(en) for w in (self.emb_sh_pipe_mat, self.emb_sh_pipe_dia, self.emb_sh_pipe_thick, self.emb_sh_mh_dist, self.emb_sh_pipe_len)])
         cpm_emb_l.addWidget(f_sh_p)
 
         # 3. Toe Drain Pipeline Conduit & Outfall Chambers Frame
         f_toe_p = QFrame(); f_toe_p.setStyleSheet(subframe_style)
         f_toe_p_l = QGridLayout(f_toe_p)
-        f_toe_p_l.addWidget(QLabel("<b style='color: #0369a1;'>🚜 3. Longitudinal Toe Drain Pipeline Conduit & Outfall Chambers</b>"), 0, 0, 1, 4)
+        self.chk_emb_toe_pipe = QCheckBox("Enable Longitudinal Toe Drain Pipeline Conduit")
+        self.chk_emb_toe_pipe.setChecked(True)
+        self.chk_emb_toe_pipe.setStyleSheet("font-weight: bold; color: #0369a1; font-size: 12px;")
+        f_toe_p_l.addWidget(self.chk_emb_toe_pipe, 0, 0, 1, 4)
         f_toe_p_l.addWidget(QLabel("Pipe Material:"), 1, 0)
         self.emb_toe_pipe_mat = QComboBox(); self.emb_toe_pipe_mat.addItems(["Perforated RCC Sub-Drain", "Perforated HDPE Corrugated", "Solid RCC Outfall Conduit"])
         f_toe_p_l.addWidget(self.emb_toe_pipe_mat, 1, 1)
@@ -59495,7 +59794,9 @@ class PipeDrainageConfigDialog(QDialog):
         self.emb_toe_pipe_len.setToolTip("Modular length of each single toe drain pipe section (e.g. 2.50m or 6.0m).")
         f_toe_p_l.addWidget(self.emb_toe_pipe_len, 3, 1)
         # ===== VEDANT CHANGE embankment_pipe_length_fields END | 27-10-2026 =====
+        self.chk_emb_toe_pipe.toggled.connect(lambda en: [w.setEnabled(en) for w in (self.emb_toe_pipe_mat, self.emb_toe_pipe_dia, self.emb_toe_pipe_thick, self.emb_toe_mh_dist, self.emb_toe_pipe_len)])
         cpm_emb_l.addWidget(f_toe_p)
+        # // VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:21
 
         # 4. Notice Banner for Chute Drain (No Pipe)
         lbl_ch_pipe_notice = QLabel("ℹ️ <b>Chute Drain:</b> Open hydraulic high-velocity slope flume — pipeline conduit is not applicable per highway drainage engineering standards.")
@@ -60448,6 +60749,12 @@ class PipeDrainageConfigDialog(QDialog):
                     sh_pipe = sh_d.get("pipeline") if isinstance(sh_d.get("pipeline"), dict) else {}
                     sh_cov = sh_d.get("top_cover") if isinstance(sh_d.get("top_cover"), dict) else {}
 
+                    # // VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:23 restore shoulder sub-drain rcc and pipeline checkboxes
+                    if hasattr(self, 'chk_emb_sh_rcc'):
+                        self.chk_emb_sh_rcc.setChecked(bool(sh_rcc.get("enabled", True)))
+                    if hasattr(self, 'chk_emb_sh_pipe'):
+                        self.chk_emb_sh_pipe.setChecked(bool(sh_pipe.get("enabled", True)))
+                    # // VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:23
                     # Excavation fields
                     sh_exc_type_val = sh_exc.get("excavation_type") or sh_d.get("excavation_type")
                     if sh_exc_type_val and hasattr(self, 'emb_sh_exc_type_combo'):
@@ -60582,6 +60889,12 @@ class PipeDrainageConfigDialog(QDialog):
                     toe_pipe = toe_d.get("pipeline") if isinstance(toe_d.get("pipeline"), dict) else {}
                     toe_cov = toe_d.get("top_cover") if isinstance(toe_d.get("top_cover"), dict) else {}
 
+                    # // VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:24 restore toe sub-drain rcc and pipeline checkboxes
+                    if hasattr(self, 'chk_emb_toe_rcc'):
+                        self.chk_emb_toe_rcc.setChecked(bool(toe_rcc.get("enabled", True)))
+                    if hasattr(self, 'chk_emb_toe_pipe'):
+                        self.chk_emb_toe_pipe.setChecked(bool(toe_pipe.get("enabled", True)))
+                    # // VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:24
                     tbw = toe_exc.get("base_width_m") if toe_exc.get("base_width_m") is not None else toe_d.get("base_width_m")
                     if hasattr(self, 'emb_toe_w') and tbw is not None:
                         self.emb_toe_w.setValue(float(tbw))
@@ -60952,6 +61265,11 @@ class PipeDrainageConfigDialog(QDialog):
             self.card_pipe_normal.setVisible(not is_emb)
         if hasattr(self, 'card_pipe_embankment'):
             self.card_pipe_embankment.setVisible(is_emb)
+        # ===== VEDANT CHANGE embankment_catchpit_instead_of_manhole START | 05-11-2026 10:24 =====
+        # Update component checkbox text: embankment uses Catch Pit Drop Inlets instead of manholes
+        if hasattr(self, 'chk_pipe_and_manhole'):
+            self.chk_pipe_and_manhole.setText("4. Pipeline & Catch Pit (Conduit & Drop Inlet Chamber)" if is_emb else "4. Pipeline & Catch Pit / Manhole (Conduit & Inspection Chambers)")
+        # ===== VEDANT CHANGE embankment_catchpit_instead_of_manhole END | 05-11-2026 10:24 =====
 
         # Toggle Card 5: Top Cover
         if hasattr(self, 'card_cover_normal'):
@@ -64270,6 +64588,177 @@ class PipeDrainageConfigDialog(QDialog):
         # Generate complete standardized drainage system JSON specification
         self.result_data = self.to_drainage_system_json()
         # ===== VEDANT CHANGE drainage_culvert_json_storage END | 01-10-2026 =====
+
+        # ===== VEDANT CHANGE drainage_2m_proximity_check START | 11-11-2026 12:05 2m rule between different pipeline layers, same layer replaces old actor =====
+        # Check if another drainage is already present within 2m distance across different pipeline layers
+        def _parse_ch_num(km, ch):
+            try:
+                km_val = float(km) if km is not None else 0.0
+                ch_clean = str(ch).replace('+', '')
+                return km_val * 1000.0 + (float(ch_clean) if ch_clean else 0.0)
+            except Exception:
+                return 0.0
+
+        new_sys = self.result_data.get('drainage_system_type', 'closed_drainage')
+        new_mode = self.result_data.get('reference_mode') or (self.result_data.get('road_reference') or {}).get('reference_mode') or (self.result_data.get('formation_reference') or {}).get('reference_mode', 'side_of_road' if new_sys == 'open_drainage' else 'below_road')
+        new_lane = str(self.result_data.get('reference_lane') or (self.result_data.get('road_reference') or {}).get('reference_lane') or (self.result_data.get('formation_reference') or {}).get('selected_lane', 'main')).strip().lower()
+        new_side = str(self.result_data.get('reference_side') or (self.result_data.get('road_reference') or {}).get('reference_side') or (self.result_data.get('formation_reference') or {}).get('selected_side', 'Left')).strip().lower()
+
+        new_f_km = self.result_data.get('from_km')
+        if new_f_km is None and 'alignment' in self.result_data:
+            new_f_km = self.result_data['alignment'].get('from_km')
+        new_f_ch = self.result_data.get('from_chainage') or self.result_data.get('from_chainage_m')
+        if new_f_ch is None and 'alignment' in self.result_data:
+            new_f_ch = self.result_data['alignment'].get('from_chainage_m')
+        new_t_km = self.result_data.get('to_km')
+        if new_t_km is None and 'alignment' in self.result_data:
+            new_t_km = self.result_data['alignment'].get('to_km')
+        new_t_ch = self.result_data.get('to_chainage') or self.result_data.get('to_chainage_m')
+        if new_t_ch is None and 'alignment' in self.result_data:
+            new_t_ch = self.result_data['alignment'].get('to_chainage_m')
+
+        new_s_abs = min(_parse_ch_num(new_f_km, new_f_ch), _parse_ch_num(new_t_km, new_t_ch))
+        new_e_abs = max(_parse_ch_num(new_f_km, new_f_ch), _parse_ch_num(new_t_km, new_t_ch))
+
+        sel_pipe_path = self.get_selected_pipeline_layer_path()
+        ws_folder = None
+        if sel_pipe_path:
+            p_curr = sel_pipe_path
+            for _ in range(4):
+                p_parent = os.path.dirname(p_curr)
+                if not p_parent or p_parent == p_curr:
+                    break
+                if os.path.basename(p_parent).lower() in ["pipeline", "pipelines", "designs", "construction"]:
+                    ws_folder = os.path.dirname(p_parent)
+                    break
+                if os.path.exists(os.path.join(p_parent, "worksheet_config.txt")):
+                    ws_folder = p_parent
+                    break
+                p_curr = p_parent
+
+        all_pipe_paths = []
+        if sel_pipe_path and os.path.exists(sel_pipe_path):
+            all_pipe_paths.append(sel_pipe_path)
+        if ws_folder and os.path.exists(ws_folder):
+            for sub_p in ["pipeline", "pipelines"]:
+                sp_dir = os.path.join(ws_folder, sub_p)
+                if os.path.exists(sp_dir):
+                    for d_sub in os.listdir(sp_dir):
+                        cp = os.path.join(sp_dir, d_sub)
+                        if os.path.isdir(cp) and cp not in all_pipe_paths:
+                            all_pipe_paths.append(cp)
+
+        def _get_pipe_shift(folder):
+            if not folder or not os.path.exists(folder):
+                return 0.0
+            shift = 0.0
+            cur = folder
+            vis = set()
+            while cur and cur not in vis and len(vis) < 6:
+                vis.add(cur)
+                cfg_d = {}
+                for cf in ["pipeline_material_config.json", "pipeline_construction_config.json", "design_layer_config.txt"]:
+                    fp = os.path.join(cur, cf)
+                    if os.path.exists(fp) and os.path.getsize(fp) > 0:
+                        try:
+                            with open(fp, 'r', encoding='utf-8') as fcf:
+                                cfg_d = json.load(fcf)
+                            if cfg_d:
+                                break
+                        except Exception:
+                            pass
+                if not cfg_d:
+                    break
+                d_val = float(cfg_d.get("pipeline_offset_distance_m", 0.0) or 0.0)
+                p_dir = str(cfg_d.get("pipeline_relative_position", "Down")).strip().lower()
+                shift += d_val if p_dir == "up" else -d_val
+                parent_name = str(cfg_d.get("selected_pipe_layer") or cfg_d.get("pipeline_pipe_layer") or "").strip()
+                if not parent_name or parent_name.lower() in ["first pipeline", "none", "", "road_surface", "road surface"]:
+                    break
+                cand_p = None
+                if ws_folder:
+                    for sub_dir in ["pipeline", "pipelines", ""]:
+                        t_p = os.path.join(ws_folder, sub_dir, parent_name) if sub_dir else os.path.join(ws_folder, parent_name)
+                        if os.path.exists(t_p):
+                            cand_p = t_p
+                            break
+                cur = cand_p
+            return shift
+
+        is_clash = False
+        try:
+            import math
+            from json_manager import DesignConstructionManager
+            for pp in all_pipe_paths:
+                # Same pipeline layer is an update/replacement: skip checking against itself so user can edit type/details
+                if pp == sel_pipe_path or (sel_pipe_path and os.path.basename(str(pp)).lower() == os.path.basename(str(sel_pipe_path)).lower()):
+                    continue
+                cand_drains = DesignConstructionManager.get_drainage_culvert(pp)
+                if not cand_drains:
+                    continue
+                d_list = cand_drains if isinstance(cand_drains, list) else [cand_drains]
+                for ex_item in d_list:
+                    if not isinstance(ex_item, dict):
+                        continue
+                    ex_f_km = ex_item.get('from_km')
+                    if ex_f_km is None and 'alignment' in ex_item:
+                        ex_f_km = ex_item['alignment'].get('from_km')
+                    ex_f_ch = ex_item.get('from_chainage') or ex_item.get('from_chainage_m')
+                    if ex_f_ch is None and 'alignment' in ex_item:
+                        ex_f_ch = ex_item['alignment'].get('from_chainage_m')
+                    ex_t_km = ex_item.get('to_km')
+                    if ex_t_km is None and 'alignment' in ex_item:
+                        ex_t_km = ex_item['alignment'].get('to_km')
+                    ex_t_ch = ex_item.get('to_chainage') or ex_item.get('to_chainage_m')
+                    if ex_t_ch is None and 'alignment' in ex_item:
+                        ex_t_ch = ex_item['alignment'].get('to_chainage_m')
+                    ex_s = min(_parse_ch_num(ex_f_km, ex_f_ch), _parse_ch_num(ex_t_km, ex_t_ch))
+                    ex_e = max(_parse_ch_num(ex_f_km, ex_f_ch), _parse_ch_num(ex_t_km, ex_t_ch))
+
+                    ex_sys = ex_item.get('drainage_system_type', 'closed_drainage')
+                    ex_mode = ex_item.get('reference_mode') or (ex_item.get('road_reference') or {}).get('reference_mode') or (ex_item.get('formation_reference') or {}).get('reference_mode', 'side_of_road' if ex_sys == 'open_drainage' else 'below_road')
+                    ex_lane = str(ex_item.get('reference_lane') or (ex_item.get('road_reference') or {}).get('reference_lane') or (ex_item.get('formation_reference') or {}).get('selected_lane', 'main')).strip().lower()
+                    ex_side = str(ex_item.get('reference_side') or (ex_item.get('road_reference') or {}).get('reference_side') or (ex_item.get('formation_reference') or {}).get('selected_side', 'Left')).strip().lower()
+
+                    same_side = False
+                    if new_mode == 'side_of_road' and ex_mode == 'side_of_road':
+                        same_side = (('left' in new_side and 'left' in ex_side) or ('right' in new_side and 'right' in ex_side))
+                    elif new_mode == 'below_road' and ex_mode == 'below_road':
+                        same_side = (new_lane == ex_lane) or (('left' in new_lane and 'left' in ex_lane) or ('right' in new_lane and 'right' in ex_lane))
+                    else:
+                        same_side = (('left' in new_side and 'left' in ex_side) or ('right' in new_side and 'right' in ex_side))
+
+                    if same_side:
+                        if new_e_abs < ex_s:
+                            gap_ch = ex_s - new_e_abs
+                        elif ex_e < new_s_abs:
+                            gap_ch = new_s_abs - ex_e
+                        else:
+                            gap_ch = 0.0
+
+                        # Calculate 3D clear distance including vertical axis separation between the 2 pipeline layers
+                        shift_new = _get_pipe_shift(sel_pipe_path)
+                        shift_ex = _get_pipe_shift(pp)
+                        vert_dist = abs(shift_new - shift_ex)
+                        clear_3d = math.hypot(gap_ch, vert_dist)
+
+                        if clear_3d < 2.0:
+                            is_clash = True
+                            break
+                if is_clash:
+                    break
+        except Exception as prox_err:
+            print(f"Error checking drainage proximity: {prox_err}")
+
+        if is_clash:
+            QMessageBox.warning(self, "Drainage Proximity Warning", "Already drainage present in 2m range")
+            if hasattr(self, 'parent') and self.parent():
+                p = self.parent()
+                if hasattr(p, 'message_text') and p.message_text:
+                    p.message_text.append("⚠ Already drainage present in 2m range")
+            return
+        # ===== VEDANT CHANGE drainage_2m_proximity_check END | 11-11-2026 12:05 =====
+
         # ===== VEDANT CHANGE final_material_bom_in_material_config START | 05-10-2026 =====
         # Save updated material filling BOM into material_construction_config.json
         self.save_updated_material_filling_bom_to_construction_config()
@@ -64607,6 +65096,12 @@ class PipeDrainageConfigDialog(QDialog):
 
         # Determine drainage system mode (closed vs open)
         is_open_sys = bool(getattr(self, 'drainage_system_type_combo', None) and self.drainage_system_type_combo.currentIndex() == 1)
+        # VEDANT CHANGE fix_embankment_checkbox_sync START | 06-11-2026 14:46 determine has_emb strictly from user embankment checkbox
+        has_emb = bool(
+            (hasattr(self, 'chk_embankment') and self.chk_embankment.isChecked()) or
+            (hasattr(self, 'chk_open_has_embankment') and self.chk_open_has_embankment.isChecked())
+        )
+        # VEDANT CHANGE fix_embankment_checkbox_sync END | 06-11-2026 14:46
         # ===== VEDANT CHANGE embankment_mode_selection START | 02-11-2026 13:04 =====
         # Read the active embankment option before choosing saved components
         has_emb = bool(
@@ -64646,7 +65141,10 @@ class PipeDrainageConfigDialog(QDialog):
             "drainage_cover": self.chk_top_cover_combined.isChecked() if hasattr(self, 'chk_top_cover_combined') else False,
             "inlets": self.chk_road_mouth.isChecked() if hasattr(self, 'chk_road_mouth') else False,
             "water_mouths": self.chk_road_mouth.isChecked() if hasattr(self, 'chk_road_mouth') else False,
-            "embankment": self.chk_excavation_embankment.isChecked() if hasattr(self, 'chk_excavation_embankment') else False,
+            # VEDANT CHANGE fix_embankment_checkbox_sync START | 06-11-2026 14:46 tie embankment strictly to user embankment checkbox
+            "embankment": has_emb,
+            "embankment_network": has_emb,
+            # VEDANT CHANGE fix_embankment_checkbox_sync END | 06-11-2026 14:46
         }
 
         # ===== VEDANT CHANGE drainage_type_restrictions_and_coupler START | 03-11-2026 15:58 =====
@@ -64657,10 +65155,12 @@ class PipeDrainageConfigDialog(QDialog):
         cur_d_type = str(self.drainage_type_combo.currentText() if hasattr(self, 'drainage_type_combo') else "Stormwater Drainage").lower()
         if "storm" not in cur_d_type:
             sel_comp["embankment"] = False
+            sel_comp["embankment_network"] = False
             sel_comp["inlets"] = False
             sel_comp["water_mouths"] = False
         if "water" in cur_d_type and "storm" not in cur_d_type:
             sel_comp["embankment"] = False
+            sel_comp["embankment_network"] = False
             sel_comp["inlets"] = False
             sel_comp["water_mouths"] = False
             sel_comp["top_cover"] = False
@@ -64675,6 +65175,7 @@ class PipeDrainageConfigDialog(QDialog):
             sel_comp["manholes"] = has_mh and sel_comp.get("pipe", True)
         elif any(k in cur_d_type for k in ("petroleum", "chemical", "gas", "lateral")):
             sel_comp["embankment"] = False
+            sel_comp["embankment_network"] = False
             sel_comp["manhole"] = False
             sel_comp["manholes"] = False
             sel_comp["inlets"] = False
@@ -64687,19 +65188,41 @@ class PipeDrainageConfigDialog(QDialog):
             sel_comp["concrete_filling"] = False
             sel_comp["concrete_encasement"] = False
         # ===== VEDANT CHANGE drainage_type_restrictions_and_coupler END | 03-11-2026 15:58 =====
+        # ===== VEDANT CHANGE embankment_catchpit_instead_of_manhole START | 05-11-2026 10:24 =====
+        # Embankment Drainage System strictly uses Catch Pits instead of manholes; normal drainage strictly uses manholes
+        # VEDANT CHANGE fix_embankment_checkbox_sync START | 06-11-2026 14:46 base is_emb_active_calc strictly on has_emb
+        is_emb_active_calc = bool(has_emb)
+        if is_emb_active_calc:
+            sel_comp["manhole"] = False
+            sel_comp["manholes"] = False
+            sel_comp["catch_pit"] = self.chk_pipe_and_manhole.isChecked() if hasattr(self, 'chk_pipe_and_manhole') else True
+            sel_comp["embankment"] = True
+            sel_comp["embankment_network"] = True
+        else:
+            sel_comp["manhole"] = self.chk_pipe_and_manhole.isChecked() if hasattr(self, 'chk_pipe_and_manhole') else True
+            sel_comp["manholes"] = sel_comp["manhole"]
+            sel_comp["catch_pit"] = False
+            sel_comp["embankment"] = False
+            sel_comp["embankment_network"] = False
+        # VEDANT CHANGE fix_embankment_checkbox_sync END | 06-11-2026 14:46
+        # ===== VEDANT CHANGE embankment_catchpit_instead_of_manhole END | 05-11-2026 10:24 =====
 
         # ===== VEDANT CHANGE exclusive_embankment_component_selection START | 02-11-2026 13:04 =====
         # Disable normal drainage actors when the embankment network is the selected design
+        # VEDANT CHANGE fix_embankment_checkbox_sync START | 06-11-2026 14:46 strictly enforce embankment and normal components separation
         if has_emb:
             sel_comp = {key: False for key in sel_comp}
             sel_comp["embankment"] = True
             sel_comp["embankment_network"] = True
+            sel_comp["catch_pit"] = self.chk_pipe_and_manhole.isChecked() if hasattr(self, 'chk_pipe_and_manhole') else True
+        else:
+            sel_comp["embankment"] = False
+            sel_comp["embankment_network"] = False
+            sel_comp["catch_pit"] = False
+            sel_comp["manhole"] = self.chk_pipe_and_manhole.isChecked() if hasattr(self, 'chk_pipe_and_manhole') else True
+            sel_comp["manholes"] = sel_comp["manhole"]
+        # VEDANT CHANGE fix_embankment_checkbox_sync END | 06-11-2026 14:46
         # ===== VEDANT CHANGE exclusive_embankment_component_selection END | 02-11-2026 13:04 =====
-        # ===== VEDANT CHANGE preserve_user_dialog_components START | 02-11-2026 15:15 =====
-        # Accurately reflect dialog box inputs without wiping components
-        sel_comp["embankment"] = has_emb or bool(sel_comp.get("embankment", False))
-        sel_comp["embankment_network"] = has_emb
-        # ===== VEDANT CHANGE preserve_user_dialog_components END | 02-11-2026 15:15 =====
 
         # Excavation dimensions in meters
         excav_depth_m = round(float(self.excavation_depth_spin.value() if hasattr(self, 'excavation_depth_spin') else (hd_mm / 1000.0)), 3)
@@ -64909,6 +65432,13 @@ class PipeDrainageConfigDialog(QDialog):
             "ult_fail_tons_m": float(struct.get("ult_fail_tons_m", 0.0))
         }
 
+        # // VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:26 serialize user-defined sub-drain enabled flags
+        sh_rcc_en = bool(self.chk_rebar_and_filling.isChecked() and (self.chk_emb_sh_rcc.isChecked() if hasattr(self, 'chk_emb_sh_rcc') else True))
+        sh_pipe_en = bool(self.chk_pipe_and_manhole.isChecked() and (self.chk_emb_sh_pipe.isChecked() if hasattr(self, 'chk_emb_sh_pipe') else True))
+        toe_rcc_en = bool(self.chk_rebar_and_filling.isChecked() and (self.chk_emb_toe_rcc.isChecked() if hasattr(self, 'chk_emb_toe_rcc') else True))
+        toe_pipe_en = bool(self.chk_pipe_and_manhole.isChecked() and (self.chk_emb_toe_pipe.isChecked() if hasattr(self, 'chk_emb_toe_pipe') else True))
+        # // VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:26
+
         # 15. Embankment Drain Network (Shoulder Drain, Chute Drain, Toe Drain)
         # ===== VEDANT CHANGE use_embankment_checkbox_state START | 02-11-2026 12:43 =====
         # Use the user's embankment selections to decide whether network data is included
@@ -65005,12 +65535,13 @@ class PipeDrainageConfigDialog(QDialog):
                         "lining_thickness_mm": sh_pcc_thick,
                         "concrete_mix": sh_pcc_mix
                     },
+                    # // VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:27 serialize user-defined shoulder rcc and pipeline enabled
                     # 3. Shoulder Drain RCC & Standard Rebar Cage
                     "rcc": {
-                        "enabled": True,
+                        "enabled": sh_rcc_en,
                         "concrete_mix": sh_rcc_mix,
                         "rebar_cage": {
-                            "enabled": True,
+                            "enabled": sh_rcc_en,
                             "main_bar_dia_mm": sh_rebar_dia,
                             "spacing_mm": sh_rebar_sp,
                             "distribution_bar_dia_mm": sh_tie_dia,
@@ -65024,7 +65555,7 @@ class PipeDrainageConfigDialog(QDialog):
                     },
                     # 4. Shoulder Drain Pipeline Conduit & Chambers
                     "pipeline": {
-                        "enabled": True,
+                        "enabled": sh_pipe_en,
                         "pipe_material": sh_p_mat,
                         "pipe_diameter_mm": sh_p_dia,
                         "pipe_dia_mm": sh_p_dia,
@@ -65033,6 +65564,7 @@ class PipeDrainageConfigDialog(QDialog):
                         "pipe_length_m": sh_p_len,
                         "manhole_interval_m": sh_mh_dist
                     },
+                    # // VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:27
                     # 5. Shoulder Drain Top Cover
                     "top_cover": {
                         "enabled": True,
@@ -65135,12 +65667,13 @@ class PipeDrainageConfigDialog(QDialog):
                         "lining_thickness_mm": toe_pcc_thick,
                         "concrete_mix": toe_pcc_mix
                     },
+                    # // VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:28 serialize user-defined toe rcc and pipeline enabled
                     # 3. Toe Drain RCC & Standard Rebar Cage
                     "rcc": {
-                        "enabled": True,
+                        "enabled": toe_rcc_en,
                         "concrete_mix": toe_rcc_mix,
                         "rebar_cage": {
-                            "enabled": True,
+                            "enabled": toe_rcc_en,
                             "main_bar_dia_mm": toe_rebar_dia,
                             "spacing_mm": toe_rebar_sp,
                             "distribution_bar_dia_mm": toe_dist_dia,
@@ -65154,7 +65687,7 @@ class PipeDrainageConfigDialog(QDialog):
                     },
                     # 4. Toe Drain Pipeline Conduit & Chambers
                     "pipeline": {
-                        "enabled": True,
+                        "enabled": toe_pipe_en,
                         "pipe_material": toe_p_mat,
                         "pipe_diameter_mm": toe_p_dia,
                         "pipe_dia_mm": toe_p_dia,
@@ -65163,6 +65696,7 @@ class PipeDrainageConfigDialog(QDialog):
                         "pipe_length_m": toe_p_len,
                         "manhole_interval_m": toe_mh_dist
                     },
+                    # // VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:28
                     # 5. Toe Drain Top Cover
                     "top_cover": {
                         "enabled": True,
@@ -65201,16 +65735,41 @@ class PipeDrainageConfigDialog(QDialog):
                     "catch_pit_interval_m": float(self.emb_cp_spacing.value()) if hasattr(self, 'emb_cp_spacing') else 30.0
                 }
             }
+            # ===== VEDANT CHANGE embankment_catchpit_instead_of_manhole START | 05-11-2026 10:24 =====
+            # When embankment is active, expose catch_pit directly in system_json and disable manhole
+            if has_emb or (is_open_sys and system_json.get("open_drain", {}).get("has_embankment")):
+                if "embankment_drain_network" in system_json and "catch_pit" in system_json["embankment_drain_network"]:
+                    system_json["catch_pit"] = dict(system_json["embankment_drain_network"]["catch_pit"])
+                    system_json["catch_pit"]["enabled"] = sel_comp.get("catch_pit", True)
+                if "manhole" in system_json:
+                    system_json["manhole"]["enabled"] = False
+            # ===== VEDANT CHANGE embankment_catchpit_instead_of_manhole END | 05-11-2026 10:24 =====
             # ===== VEDANT CHANGE embankment_drainage_sequenced_json END | 02-11-2026 10:15 =====
             # ===== VEDANT CHANGE embankment_separate_pipe_fields END | 29-10-2026 17:05 =====
+        else:
+            # VEDANT CHANGE fix_embankment_checkbox_sync START | 06-11-2026 14:46 ensure embankment network purged when embankment disabled
+            if "embankment_drain_network" in system_json:
+                del system_json["embankment_drain_network"]
+            if "catch_pit" in system_json:
+                del system_json["catch_pit"]
+            if "manhole" in system_json:
+                system_json["manhole"]["enabled"] = sel_comp.get("manhole", True)
+            # VEDANT CHANGE fix_embankment_checkbox_sync END | 06-11-2026 14:46
 
         # 16. If Open Drainage is selected, add open drain configuration section
         
-        if is_open_sys and not has_emb:
+        # // VEDANT CHANGE customizable_embankment_sub_drains START | 06-11-2026 11:34 save open_drain with sub-drain pipe and concrete wanted flags
+        if is_open_sys:
             has_cov = self.chk_open_has_cover.isChecked() if hasattr(self, 'chk_open_has_cover') else False
+            open_pipe_wanted = bool(self.chk_pipe_and_manhole.isChecked()) if hasattr(self, 'chk_pipe_and_manhole') else False
             system_json["open_drain"] = {
                 "side_of_road_shoulder": ref_side,
                 "has_embankment": has_emb,
+                "pipe_wanted": open_pipe_wanted,
+                "shoulder_pipe_wanted": sh_pipe_en,
+                "toe_pipe_wanted": toe_pipe_en,
+                "shoulder_concrete_wanted": sh_rcc_en,
+                "toe_concrete_wanted": toe_rcc_en,
                 "concrete_type": self.open_std_concrete_combo.currentText() if hasattr(self, 'open_std_concrete_combo') else "M20 Reinforced Concrete (RCC)",
                 "base_width_m": self.open_std_base_width_spin.value() if hasattr(self, 'open_std_base_width_spin') else 0.60,
                 "depth_m": self.open_std_depth_spin.value() if hasattr(self, 'open_std_depth_spin') else 0.80,
@@ -65225,6 +65784,11 @@ class PipeDrainageConfigDialog(QDialog):
             system_json["open_drainage_configuration"] = {
                 "side_of_road_shoulder": ref_side,
                 "has_embankment": has_emb,
+                "pipe_wanted": open_pipe_wanted,
+                "shoulder_pipe_wanted": sh_pipe_en,
+                "toe_pipe_wanted": toe_pipe_en,
+                "shoulder_concrete_wanted": sh_rcc_en,
+                "toe_concrete_wanted": toe_rcc_en,
                 "drainage_cover": {
                     "has_cover": has_cov,
                     "cover_type": self.open_cover_type_combo.currentText() if has_cov and hasattr(self, 'open_cover_type_combo') else "None",
@@ -65248,7 +65812,7 @@ class PipeDrainageConfigDialog(QDialog):
             for normal_key in (
                 "excavation", "pcc_bedding", "pipe", "manhole", "water_mouths",
                 "rebar_cage", "concrete_filling", "top_cover", "bed_slope_profile",
-                "storm_hydrology", "open_drain", "open_drainage_configuration",
+                "storm_hydrology",
                 "material", "diameter_mm", "thickness_mm", "hydraulic_capacity_m3_s",
                 "normal_storm_runoff_m3_s", "peak_storm_runoff_m3_s", "flow_velocity_m_s",
                 "storm_velocity_m_s", "safe_tebs_kn_m", "safe_tebs_tons_m",
@@ -65257,6 +65821,7 @@ class PipeDrainageConfigDialog(QDialog):
                 system_json.pop(normal_key, None)
         else:
             system_json["excavation_details"] = system_json.get("excavation", {})
+        # // VEDANT CHANGE customizable_embankment_sub_drains END | 06-11-2026 11:34
         # ===== VEDANT CHANGE exclusive_embankment_saved_schema END | 02-11-2026 13:04 =====
         # ===== VEDANT CHANGE excavation_details_alias END | 29-10-2026 16:41 =====
 
