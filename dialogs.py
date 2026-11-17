@@ -7110,6 +7110,10 @@ class MergerLayerConfigDialog(QDialog):
         merger_type_dropdown.setFixedWidth(250)
         merger_type_dropdown.addItem("Road & Road")  # Default option
         merger_type_dropdown.addItem("Road & Bridge")  # New option for bridge+road merging
+        # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 add road and pipeline merger option
+        merger_type_dropdown.addItem("Road & Pipeline")  # Option for road and pipeline merging
+        merger_type_dropdown.currentIndexChanged.connect(lambda: self.refresh_worksheets_for_point(point_number))
+        # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
         merger_type_dropdown.setStyleSheet("""
             QComboBox {
                 border: 1px solid #9C27B0;
@@ -7307,9 +7311,12 @@ class MergerLayerConfigDialog(QDialog):
 
                 selected_data = widget.layer_dropdown.currentData() if hasattr(widget, 'layer_dropdown') else None
                 subfolder_type = ""
+                # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 extract layer_category and build correct layer path
+                layer_category = "designs"
                 if selected_data and isinstance(selected_data, tuple):
-                    # Support both 3‑tuple (old) and 4‑tuple (new with subfolder)
-                    if len(selected_data) == 4:
+                    if len(selected_data) >= 5:
+                        user_id, worksheet_name, actual_layer_name, subfolder_type, layer_category = selected_data[:5]
+                    elif len(selected_data) == 4:
                         user_id, worksheet_name, actual_layer_name, subfolder_type = selected_data
                     elif len(selected_data) == 3:
                         user_id, worksheet_name, actual_layer_name = selected_data
@@ -7323,21 +7330,27 @@ class MergerLayerConfigDialog(QDialog):
                 verification_status = widget.verify_btn.text() if hasattr(widget, 'verify_btn') else "Not Verified"
                 is_verified = widget.verify_btn.text() == "✓" if hasattr(widget, 'verify_btn') else False
 
-                # Build correct filesystem path using subfolder_type if available
+                # Build correct filesystem path using subfolder_type and layer_category
                 if user_id and worksheet_name and actual_layer_name:
                     if subfolder_type:
-                        layer_path = os.path.join(r"C:\3D_Tool\user", user_id, subfolder_type, worksheet_name, "designs", actual_layer_name)
+                        layer_path = os.path.join(r"C:\3D_Tool\user", user_id, subfolder_type, worksheet_name, layer_category, actual_layer_name)
                     else:
                         # Fallback for older data without road/bridge subfolder
-                        layer_path = os.path.join(r"C:\3D_Tool\user", user_id, worksheet_name, "designs", actual_layer_name)
+                        layer_path = os.path.join(r"C:\3D_Tool\user", user_id, worksheet_name, layer_category, actual_layer_name)
                 else:
-                    layer_path = os.path.join(self.worksheet_root, "designs", actual_layer_name)
+                    layer_path = os.path.join(self.worksheet_root, layer_category, actual_layer_name)
+
+                if not os.path.exists(layer_path) and layer_category == "pipeline":
+                    alt_path = layer_path.replace("\\pipeline\\", "\\pipelines\\")
+                    if os.path.exists(alt_path):
+                        layer_path = alt_path
 
                 layer_paths.append(layer_path)
 
                 layers_info.append({
                     "layer_number": i + 1,
                     "layer_name": actual_layer_name,
+                    "layer_category": layer_category,
                     "display_name": widget.layer_dropdown.currentText() if hasattr(widget, 'layer_dropdown') else "",
                     "chainage": chainage_value,
                     "verified": is_verified,
@@ -7348,6 +7361,7 @@ class MergerLayerConfigDialog(QDialog):
                     "worksheet_name": worksheet_name,
                     "subfolder_type": subfolder_type
                 })
+                # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
         primary_layer = merger_point_widget.primary_layer_dropdown.currentText()
 
@@ -7401,7 +7415,24 @@ class MergerLayerConfigDialog(QDialog):
 
             for i, layer_path in enumerate(layer_paths):
                 layer_name = layers_info[i]["layer_name"]
+                layer_cat = layers_info[i].get("layer_category", "designs")
                 try:
+                    # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 visualize pipeline culvert network directly
+                    if layer_cat == "pipeline":
+                        if hasattr(self.parent(), 'visualize_drainage_culvert'):
+                            from json_manager import DesignConstructionManager
+                            saved_drain = DesignConstructionManager.get_drainage_culvert(layer_path)
+                            if saved_drain:
+                                if isinstance(saved_drain, list):
+                                    for d_item in saved_drain:
+                                        if isinstance(d_item, dict):
+                                            self.parent().visualize_drainage_culvert(d_item, layer_path=layer_path)
+                                elif isinstance(saved_drain, dict):
+                                    self.parent().visualize_drainage_culvert(saved_drain, layer_path=layer_path)
+                                print(f"  ✓ Loaded pipeline network from: {layer_name}")
+                        loaded_layers.append(layer_name)
+                        continue
+                    # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
                     success = self.load_baselines_from_json(layer_path)
                     if success:
                         loaded_layers.append(layer_name)
@@ -7550,30 +7581,68 @@ class MergerLayerConfigDialog(QDialog):
             QMessageBox.warning(self, "Selection Error", "Please select at least one worksheet.")
             return
 
-        # Collect all available layers from selected worksheets
-        all_layers = []  # (user_id, ws_name, layer_name, subfolder_type)
+        # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 separate design and pipeline layer collection and assignment
+        merger_type = merger_point_widget.merger_type_dropdown.currentText() if hasattr(merger_point_widget, 'merger_type_dropdown') else "Road & Road"
+        all_layers = []  # (user_id, ws_name, layer_name, subfolder_type, layer_category)
+        design_layers = []
+        pipeline_layers = []
+
         for user_id, ws_name, sub in selected_worksheets:
+            # 1. Collect Design layers
             designs_path = os.path.join(r"C:\3D_Tool\user", user_id, sub, ws_name, "designs")
             if os.path.exists(designs_path):
                 for layer_name in os.listdir(designs_path):
                     layer_path = os.path.join(designs_path, layer_name)
                     if os.path.isdir(layer_path):
-                        all_layers.append((user_id, ws_name, layer_name, sub))
+                        entry = (user_id, ws_name, layer_name, sub, "designs")
+                        design_layers.append(entry)
+                        all_layers.append(entry)
+            
+            # 2. Collect Pipeline layers if Road & Pipeline
+            if merger_type == "Road & Pipeline":
+                for p_sub in ["pipeline", "pipelines"]:
+                    pipe_path = os.path.join(r"C:\3D_Tool\user", user_id, sub, ws_name, p_sub)
+                    if os.path.exists(pipe_path):
+                        for layer_name in os.listdir(pipe_path):
+                            layer_path = os.path.join(pipe_path, layer_name)
+                            if os.path.isdir(layer_path):
+                                entry = (user_id, ws_name, layer_name, sub, "pipeline")
+                                pipeline_layers.append(entry)
+                                all_layers.append(entry)
 
         if not all_layers:
             QMessageBox.warning(self, "No Layers Found", "No layer folders found in the selected worksheets.")
             return
 
-        # Store the combined layer list for later use
+        if merger_type == "Road & Pipeline":
+            if not design_layers:
+                QMessageBox.warning(self, "No Road Layers Found", "No Road (Design) layers found in the selected worksheets.")
+                return
+            if not pipeline_layers:
+                QMessageBox.warning(self, "No Pipeline Layers Found", "No Pipeline layers found in the selected worksheets.")
+                return
+
+        # Store lists on widget
         merger_point_widget.all_available_layers = all_layers
+        merger_point_widget.design_layers = design_layers
+        merger_point_widget.pipeline_layers = pipeline_layers
 
         # Clear existing layers
         self.clear_layers_for_point(merger_point_widget)
 
         # Create exactly 'expected_layers' layer widgets
         for i in range(1, expected_layers + 1):
-            layer_widget = self.create_layer_widget(i, all_layers)
+            if merger_type == "Road & Pipeline":
+                if i == 1:
+                    # Layer 1 is Road Design Layer only
+                    layer_widget = self.create_layer_widget(i, design_layers, layer_role="road")
+                else:
+                    # Layer 2 and beyond are Pipeline Layers only
+                    layer_widget = self.create_layer_widget(i, pipeline_layers, layer_role="pipeline")
+            else:
+                layer_widget = self.create_layer_widget(i, all_layers)
             merger_point_widget.layers_container.layers_layout.addWidget(layer_widget)
+        # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
         # Populate primary layer dropdown
         self.populate_primary_layer_dropdown(merger_point_widget)
@@ -7582,12 +7651,18 @@ class MergerLayerConfigDialog(QDialog):
         merger_point_widget.selection_info_label.setText(f"Created {expected_layers} layer(s). Add/remove worksheets and confirm again to regenerate.")
         merger_point_widget.connect_layers_btn.setVisible(False)
             
-    def create_layer_widget(self, layer_number, all_layers):
+    # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 role-specific layer widget creation
+    def create_layer_widget(self, layer_number, all_layers, layer_role=None):
         layout = QHBoxLayout()
         layout.setContentsMargins(10, 5, 10, 5)
         layout.setSpacing(15)
 
-        layer_label = QLabel(f"layer {layer_number}:")
+        if layer_role == "road":
+            layer_label = QLabel(f"Road Layer:")
+        elif layer_role == "pipeline":
+            layer_label = QLabel(f"Pipeline Layer:")
+        else:
+            layer_label = QLabel(f"layer {layer_number}:")
         layer_label.setStyleSheet("font-weight: bold;")
         layout.addWidget(layer_label)
 
@@ -7597,15 +7672,30 @@ class MergerLayerConfigDialog(QDialog):
         layout.addWidget(layer_dropdown)
 
         layer_dropdown.clear()
-        layer_dropdown.addItem("Select Layer", None)
-        for user_id, ws_name, layer_name, sub in all_layers:
-            prefix = "Road" if sub == "road" else "Bridge"
-            display_text = f"{layer_name} ({prefix}_{ws_name} - {user_id})"
-            layer_dropdown.addItem(display_text, (user_id, ws_name, layer_name, sub))
+        if layer_role == "road":
+            layer_dropdown.addItem("Select Road Layer", None)
+        elif layer_role == "pipeline":
+            layer_dropdown.addItem("Select Pipeline Layer", None)
+        else:
+            layer_dropdown.addItem("Select Layer", None)
+
+        for item in all_layers:
+            if len(item) >= 5:
+                user_id, ws_name, layer_name, sub, cat = item[:5]
+            else:
+                user_id, ws_name, layer_name, sub = item[:4]
+                cat = "designs"
+            if cat == "pipeline":
+                display_text = f"Pipe: {layer_name} ({ws_name} - {user_id})"
+            else:
+                prefix = "Road" if sub == "road" else "Bridge"
+                display_text = f"{layer_name} ({prefix}_{ws_name} - {user_id})"
+            layer_dropdown.addItem(display_text, (user_id, ws_name, layer_name, sub, cat))
 
         if layer_dropdown.count() == 1:
             layer_dropdown.addItem("No layers found", None)
             layer_dropdown.setEnabled(False)
+        # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
         # Chainage label and input (unchanged)
         chainage_label = QLabel("Chainage =")
@@ -7639,12 +7729,17 @@ class MergerLayerConfigDialog(QDialog):
     
     def verify_layer_chainage(self, layer_number, layer_dropdown, chainage_input, verify_btn):
         selected_data = layer_dropdown.currentData()
-        if not selected_data or len(selected_data) != 4:
+        if not selected_data or len(selected_data) < 4:
             QMessageBox.warning(self, "Verification Failed",
                                 f"Please select a valid layer for layer {layer_number}")
             return
 
-        user_id, worksheet_name, selected_layer, subfolder_type = selected_data
+        # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 support pipeline layer verification
+        user_id = selected_data[0]
+        worksheet_name = selected_data[1]
+        selected_layer = selected_data[2]
+        subfolder_type = selected_data[3]
+        layer_category = selected_data[4] if len(selected_data) >= 5 else "designs"
         chainage_value = chainage_input.text().strip()
 
         if not chainage_value:
@@ -7657,8 +7752,13 @@ class MergerLayerConfigDialog(QDialog):
                                 f"Please enter a valid chainage format for layer {layer_number}\nExample: 101+000")
             return
 
-        # Build path using subfolder_type
-        layer_folder_path = os.path.join(r"C:\3D_Tool\user", user_id, subfolder_type, worksheet_name, "designs", selected_layer)
+        # Build path using subfolder_type and layer_category
+        layer_folder_path = os.path.join(r"C:\3D_Tool\user", user_id, subfolder_type, worksheet_name, layer_category, selected_layer)
+        if not os.path.exists(layer_folder_path) and layer_category == "pipeline":
+            alt_path = os.path.join(r"C:\3D_Tool\user", user_id, subfolder_type, worksheet_name, "pipelines", selected_layer)
+            if os.path.exists(alt_path):
+                layer_folder_path = alt_path
+
         if not os.path.exists(layer_folder_path):
             QMessageBox.warning(self, "Verification Failed",
                                 f"Layer folder not found: {layer_folder_path}")
@@ -7680,7 +7780,24 @@ class MergerLayerConfigDialog(QDialog):
         found_json_path = None
         found_json_file = None
         is_bridge_components = False
+        is_pipeline = False
         data_used = None
+
+        # 0. Check pipeline configuration if layer_category is pipeline or merger_type is Road & Pipeline
+        if layer_category == "pipeline" or merger_type == "Road & Pipeline":
+            for cfg_name in ["pipeline_material_config.json", "pipeline_construction_config.json", "pipeline_cunstruction_config.json"]:
+                pipe_cfg = os.path.join(layer_folder_path, cfg_name)
+                if os.path.exists(pipe_cfg):
+                    coords = self.find_chainage_in_pipeline_config(pipe_cfg, chainage_value)
+                    if coords:
+                        found_chainage = True
+                        world_coordinates = coords
+                        found_json_path = pipe_cfg
+                        found_json_file = f"{cfg_name} (Pipeline)"
+                        is_pipeline = True
+                        data_used = {"baseline_type": "Pipeline Network"}
+                        break
+        # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
         # 1. For Road & Bridge, check the unified config for bridge components
         if merger_type == "Road & Bridge" and os.path.exists(config_json_path):
@@ -7750,9 +7867,14 @@ class MergerLayerConfigDialog(QDialog):
             chainage_input.clear()
             return
 
-        # Store verification data (including subfolder_type)
+        # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 record baseline_type and layer_category for pipeline
         key = f"point_{verify_btn.point_number}_layer_{layer_number}"
-        baseline_type = "Bridge Component" if is_bridge_components else data_used.get("baseline_type", "Unknown")
+        if is_pipeline:
+            baseline_type = "Pipeline Network"
+        elif is_bridge_components:
+            baseline_type = "Bridge Component"
+        else:
+            baseline_type = data_used.get("baseline_type", "Unknown") if isinstance(data_used, dict) else "Unknown"
 
         self.verified_coordinates[key] = {
             "layer_name": selected_layer,
@@ -7764,7 +7886,8 @@ class MergerLayerConfigDialog(QDialog):
             "layer_folder_path": layer_folder_path,
             "user_id": user_id,
             "worksheet_name": worksheet_name,
-            "subfolder_type": subfolder_type
+            "subfolder_type": subfolder_type,
+            "layer_category": layer_category
         }
 
         # Attach data to button
@@ -7777,6 +7900,8 @@ class MergerLayerConfigDialog(QDialog):
         verify_btn.user_id = user_id
         verify_btn.worksheet_name = worksheet_name
         verify_btn.subfolder_type = subfolder_type
+        verify_btn.layer_category = layer_category
+        # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
         self.mark_as_verified(verify_btn)
 
@@ -8019,6 +8144,93 @@ class MergerLayerConfigDialog(QDialog):
             print(f"Error finding chainage in bridge components: {e}")
             return None
 
+    # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 search chainage coordinates in pipeline configuration
+    def find_chainage_in_pipeline_config(self, file_path, chainage_value):
+        """Search for chainage in pipeline_material_config.json and return world coordinates."""
+        try:
+            if not os.path.exists(file_path):
+                return None
+            with open(file_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+
+            culverts = data.get('pipeline_material_config', {}).get('drainage_culvert', [])
+            if not culverts and isinstance(data, dict):
+                culverts = data.get('drainage_culvert', [])
+            if isinstance(data, list):
+                culverts = data
+
+            if not culverts:
+                return None
+
+            def parse_ch(ch_str):
+                if not ch_str:
+                    return None
+                parts = str(ch_str).split('+')
+                if len(parts) == 2:
+                    try:
+                        return int(parts[0]), float(parts[1])
+                    except ValueError:
+                        pass
+                try:
+                    return 0, float(ch_str)
+                except ValueError:
+                    return None
+
+            target = parse_ch(chainage_value)
+            if not target:
+                return None
+            target_km, target_m = target
+            target_abs = target_km * 1000.0 + target_m
+
+            for c in culverts:
+                if not isinstance(c, dict):
+                    continue
+                from_km = c.get('from_km', 0) or 0
+                from_m = c.get('from_chainage', 0.0) or 0.0
+                c_from_abs = from_km * 1000.0 + from_m
+                rel_m = target_abs - c_from_abs
+
+                series_align = c.get('coordinates_config', {}).get('series_alignment', {})
+                pts = series_align.get('base_chainage_points', [])
+
+                for pt in pts:
+                    pt_ch = pt.get('chainage', -9999.0)
+                    if abs(pt_ch - rel_m) < 0.2 or abs(pt_ch - target_m) < 0.2:
+                        return pt.get('coordinate')
+
+                if abs(rel_m) < 0.2:
+                    start_c = series_align.get('start_coordinate')
+                    if start_c:
+                        return start_c
+                to_m = c.get('to_chainage', 0.0) or 0.0
+                if abs(rel_m - (to_m - from_m)) < 0.2:
+                    end_c = series_align.get('end_coordinate')
+                    if end_c:
+                        return end_c
+
+                if len(pts) >= 2:
+                    sorted_pts = sorted([p for p in pts if 'chainage' in p and 'coordinate' in p], key=lambda x: x['chainage'])
+                    for idx in range(len(sorted_pts) - 1):
+                        p1 = sorted_pts[idx]
+                        p2 = sorted_pts[idx + 1]
+                        c1 = p1['chainage']
+                        c2 = p2['chainage']
+                        if c1 <= rel_m <= c2 and abs(c2 - c1) > 1e-4:
+                            t = (rel_m - c1) / (c2 - c1)
+                            coord1 = p1['coordinate']
+                            coord2 = p2['coordinate']
+                            return [
+                                round(coord1[0] + t * (coord2[0] - coord1[0]), 3),
+                                round(coord1[1] + t * (coord2[1] - coord1[1]), 3),
+                                round(coord1[2] + t * (coord2[2] - coord1[2]), 3)
+                            ]
+
+            return None
+        except Exception as e:
+            print(f"Error finding chainage in pipeline config: {e}")
+            return None
+    # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
+
     # Update the mark_as_verified to store verification data
     def mark_as_verified(self, verify_btn):
         """Mark the verify button as verified with green background and checkmark"""
@@ -8045,22 +8257,36 @@ class MergerLayerConfigDialog(QDialog):
         pattern = r'^\d+\+\d+(?:\.\d+)?$'
         return bool(re.match(pattern, chainage_value))
 
+    # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 restrict primary layer to design layers for road & pipeline
     def populate_primary_layer_dropdown(self, merger_point_widget):
         dropdown = merger_point_widget.primary_layer_dropdown
         dropdown.clear()
         dropdown.addItem("Select Primary Layer", None)
 
-        all_layers = getattr(merger_point_widget, 'all_available_layers', [])
-        for user_id, ws_name, layer_name, sub in all_layers:
+        merger_type = merger_point_widget.merger_type_dropdown.currentText() if hasattr(merger_point_widget, 'merger_type_dropdown') else "Road & Road"
+        if merger_type == "Road & Pipeline":
+            candidates = getattr(merger_point_widget, 'design_layers', [])
+        else:
+            candidates = getattr(merger_point_widget, 'all_available_layers', [])
+
+        for item in candidates:
+            if len(item) >= 5:
+                user_id, ws_name, layer_name, sub, cat = item[:5]
+            else:
+                user_id, ws_name, layer_name, sub = item[:4]
+                cat = "designs"
+            if cat == "pipeline":
+                continue
             prefix = "Road" if sub == "road" else "Bridge"
             display_text = f"{layer_name} ({prefix}_{ws_name} - {user_id})"
-            dropdown.addItem(display_text, (user_id, ws_name, layer_name, sub))
+            dropdown.addItem(display_text, (user_id, ws_name, layer_name, sub, cat))
 
         if dropdown.count() == 1:
             dropdown.addItem("No primary layers found", None)
             dropdown.setEnabled(False)
         else:
             dropdown.setEnabled(True)
+    # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
             
     def clear_merger_points(self):
         """Clear all merger points"""
@@ -8266,25 +8492,45 @@ class MergerLayerConfigDialog(QDialog):
                     user_id = getattr(widget, 'user_id', '')
                     worksheet_name = getattr(widget, 'worksheet_name', '')
                     
+                    # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 include layer_category and pipeline config path
+                    layer_cat = "designs"
+                    sel_d = widget.layer_dropdown.currentData() if hasattr(widget, 'layer_dropdown') else None
+                    if sel_d and isinstance(sel_d, tuple):
+                        if len(sel_d) >= 5:
+                            user_id, worksheet_name, actual_name, subfolder_type, layer_cat = sel_d[:5]
+                        elif len(sel_d) == 4:
+                            user_id, worksheet_name, actual_name, subfolder_type = sel_d
+                        elif len(sel_d) == 3:
+                            user_id, worksheet_name, actual_name = sel_d
+
                     layer_path = ""
                     json_path = ""
                     verification_status = "not_verified"
                     world_coordinates = None
                     baseline_type = "Unknown"
                     
-                    if selected_layer and selected_layer not in ["Select Layer", "No layers found", "Error loading layers"]:
-                        # Correct path: user/<user_id>/<worksheet_name>/designs/<selected_layer>
+                    if selected_layer and selected_layer not in ["Select Layer", "Select Road Layer", "Select Pipeline Layer", "No layers found", "Error loading layers"]:
                         if user_id and worksheet_name:
-                            layer_path = os.path.join(users_base_dir, user_id, worksheet_name, "designs", selected_layer)
+                            layer_path = os.path.join(users_base_dir, user_id, subfolder_type or "road", worksheet_name, layer_cat, selected_layer)
                         else:
-                            # Fallback to current worksheet root
-                            layer_path = os.path.join(self.worksheet_root, "designs", selected_layer)
+                            layer_path = os.path.join(self.worksheet_root, layer_cat, selected_layer)
+
+                        if not os.path.exists(layer_path) and layer_cat == "pipeline":
+                            alt_p = layer_path.replace("\\pipeline\\", "\\pipelines\\")
+                            if os.path.exists(alt_p):
+                                layer_path = alt_p
                         
-                        if hasattr(widget.verify_btn, 'json_file_path'):
+                        if hasattr(widget.verify_btn, 'json_file_path') and widget.verify_btn.json_file_path:
                             json_path = widget.verify_btn.json_file_path
                             verification_status = "verified"
                             world_coordinates = getattr(widget.verify_btn, 'world_coordinates', None)
                             baseline_type = getattr(widget.verify_btn, 'baseline_type', "Unknown")
+                        elif layer_cat == "pipeline":
+                            for pipe_f in ["pipeline_material_config.json", "pipeline_construction_config.json"]:
+                                p_cand = os.path.join(layer_path, pipe_f)
+                                if os.path.exists(p_cand):
+                                    json_path = p_cand
+                                    break
                         else:
                             for json_file in ["road_surface_baseline.json", "deck_baseline.json"]:
                                 possible_path = os.path.join(layer_path, json_file)
@@ -8297,12 +8543,16 @@ class MergerLayerConfigDialog(QDialog):
                         "worksheet_name": worksheet_name,
                         "layer_number": j + 1,
                         "selected_layer": selected_layer,
-                        "subfolder_type": getattr(widget, 'subfolder_type', ''),
+                        "subfolder_type": getattr(widget, 'subfolder_type', subfolder_type if 'subfolder_type' in locals() else ''),
+                        "layer_category": layer_cat,
                         "layer_path": layer_path,
                         "json_path": json_path,
                         "chainage": chainage_value,
                         "verification_status": verification_status
                     }
+                    if layer_cat == "pipeline":
+                        layer_info["pipeline_material_config_path"] = json_path
+                    # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
                     
                     if world_coordinates:
                         layer_info["world_coordinates"] = world_coordinates
@@ -8577,8 +8827,8 @@ class MergerLayerConfigDialog(QDialog):
             return
 
         merger_type = widget.merger_type_dropdown.currentText() if hasattr(widget, 'merger_type_dropdown') else "Road & Road"
-        # Determine which subfolders to scan
-        if merger_type == "Road & Road":
+        # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 discover worksheets with design or pipeline subfolders
+        if merger_type in ("Road & Road", "Road & Pipeline"):
             subfolders = ["road"]
         else:  # "Road & Bridge"
             subfolders = ["road", "bridge"]
@@ -8598,8 +8848,11 @@ class MergerLayerConfigDialog(QDialog):
                 # Each item inside sub_path is a worksheet folder
                 for ws_name in os.listdir(sub_path):
                     ws_full = os.path.join(sub_path, ws_name)
-                    if os.path.isdir(ws_full) and os.path.exists(os.path.join(ws_full, "designs")):
+                    has_designs = os.path.isdir(ws_full) and os.path.exists(os.path.join(ws_full, "designs"))
+                    has_pipeline = os.path.isdir(ws_full) and (os.path.exists(os.path.join(ws_full, "pipeline")) or os.path.exists(os.path.join(ws_full, "pipelines")))
+                    if has_designs or (merger_type == "Road & Pipeline" and has_pipeline):
                         worksheet_set.add((user_id, ws_name, sub))  # sub = 'road' or 'bridge'
+        # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
         widget.worksheet_combo.clear()
         if worksheet_set:
@@ -44326,6 +44579,10 @@ class MergerLayerConfigDialog(QDialog):
         merger_type_dropdown.setFixedWidth(250)
         merger_type_dropdown.addItem("Road & Road")  # Default option
         merger_type_dropdown.addItem("Road & Bridge")  # New option for bridge+road merging
+        # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 add road and pipeline merger option
+        merger_type_dropdown.addItem("Road & Pipeline")  # Option for road and pipeline merging
+        merger_type_dropdown.currentIndexChanged.connect(lambda: self.refresh_worksheets_for_point(point_number))
+        # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
         merger_type_dropdown.setStyleSheet("""
             QComboBox {
                 border: 1px solid #9C27B0;
@@ -44523,9 +44780,12 @@ class MergerLayerConfigDialog(QDialog):
 
                 selected_data = widget.layer_dropdown.currentData() if hasattr(widget, 'layer_dropdown') else None
                 subfolder_type = ""
+                # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 extract layer_category and build correct layer path
+                layer_category = "designs"
                 if selected_data and isinstance(selected_data, tuple):
-                    # Support both 3‑tuple (old) and 4‑tuple (new with subfolder)
-                    if len(selected_data) == 4:
+                    if len(selected_data) >= 5:
+                        user_id, worksheet_name, actual_layer_name, subfolder_type, layer_category = selected_data[:5]
+                    elif len(selected_data) == 4:
                         user_id, worksheet_name, actual_layer_name, subfolder_type = selected_data
                     elif len(selected_data) == 3:
                         user_id, worksheet_name, actual_layer_name = selected_data
@@ -44539,21 +44799,27 @@ class MergerLayerConfigDialog(QDialog):
                 verification_status = widget.verify_btn.text() if hasattr(widget, 'verify_btn') else "Not Verified"
                 is_verified = widget.verify_btn.text() == "✓" if hasattr(widget, 'verify_btn') else False
 
-                # Build correct filesystem path using subfolder_type if available
+                # Build correct filesystem path using subfolder_type and layer_category
                 if user_id and worksheet_name and actual_layer_name:
                     if subfolder_type:
-                        layer_path = os.path.join(r"C:\3D_Tool\user", user_id, subfolder_type, worksheet_name, "designs", actual_layer_name)
+                        layer_path = os.path.join(r"C:\3D_Tool\user", user_id, subfolder_type, worksheet_name, layer_category, actual_layer_name)
                     else:
                         # Fallback for older data without road/bridge subfolder
-                        layer_path = os.path.join(r"C:\3D_Tool\user", user_id, worksheet_name, "designs", actual_layer_name)
+                        layer_path = os.path.join(r"C:\3D_Tool\user", user_id, worksheet_name, layer_category, actual_layer_name)
                 else:
-                    layer_path = os.path.join(self.worksheet_root, "designs", actual_layer_name)
+                    layer_path = os.path.join(self.worksheet_root, layer_category, actual_layer_name)
+
+                if not os.path.exists(layer_path) and layer_category == "pipeline":
+                    alt_path = layer_path.replace("\\pipeline\\", "\\pipelines\\")
+                    if os.path.exists(alt_path):
+                        layer_path = alt_path
 
                 layer_paths.append(layer_path)
 
                 layers_info.append({
                     "layer_number": i + 1,
                     "layer_name": actual_layer_name,
+                    "layer_category": layer_category,
                     "display_name": widget.layer_dropdown.currentText() if hasattr(widget, 'layer_dropdown') else "",
                     "chainage": chainage_value,
                     "verified": is_verified,
@@ -44564,6 +44830,7 @@ class MergerLayerConfigDialog(QDialog):
                     "worksheet_name": worksheet_name,
                     "subfolder_type": subfolder_type
                 })
+                # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
         primary_layer = merger_point_widget.primary_layer_dropdown.currentText()
 
@@ -44617,7 +44884,24 @@ class MergerLayerConfigDialog(QDialog):
 
             for i, layer_path in enumerate(layer_paths):
                 layer_name = layers_info[i]["layer_name"]
+                layer_cat = layers_info[i].get("layer_category", "designs")
                 try:
+                    # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 visualize pipeline culvert network directly
+                    if layer_cat == "pipeline":
+                        if hasattr(self.parent(), 'visualize_drainage_culvert'):
+                            from json_manager import DesignConstructionManager
+                            saved_drain = DesignConstructionManager.get_drainage_culvert(layer_path)
+                            if saved_drain:
+                                if isinstance(saved_drain, list):
+                                    for d_item in saved_drain:
+                                        if isinstance(d_item, dict):
+                                            self.parent().visualize_drainage_culvert(d_item, layer_path=layer_path)
+                                elif isinstance(saved_drain, dict):
+                                    self.parent().visualize_drainage_culvert(saved_drain, layer_path=layer_path)
+                                print(f"  ✓ Loaded pipeline network from: {layer_name}")
+                        loaded_layers.append(layer_name)
+                        continue
+                    # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
                     success = self.load_baselines_from_json(layer_path)
                     if success:
                         loaded_layers.append(layer_name)
@@ -44766,30 +45050,68 @@ class MergerLayerConfigDialog(QDialog):
             QMessageBox.warning(self, "Selection Error", "Please select at least one worksheet.")
             return
 
-        # Collect all available layers from selected worksheets
-        all_layers = []  # (user_id, ws_name, layer_name, subfolder_type)
+        # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 separate design and pipeline layer collection and assignment
+        merger_type = merger_point_widget.merger_type_dropdown.currentText() if hasattr(merger_point_widget, 'merger_type_dropdown') else "Road & Road"
+        all_layers = []  # (user_id, ws_name, layer_name, subfolder_type, layer_category)
+        design_layers = []
+        pipeline_layers = []
+
         for user_id, ws_name, sub in selected_worksheets:
+            # 1. Collect Design layers
             designs_path = os.path.join(r"C:\3D_Tool\user", user_id, sub, ws_name, "designs")
             if os.path.exists(designs_path):
                 for layer_name in os.listdir(designs_path):
                     layer_path = os.path.join(designs_path, layer_name)
                     if os.path.isdir(layer_path):
-                        all_layers.append((user_id, ws_name, layer_name, sub))
+                        entry = (user_id, ws_name, layer_name, sub, "designs")
+                        design_layers.append(entry)
+                        all_layers.append(entry)
+            
+            # 2. Collect Pipeline layers if Road & Pipeline
+            if merger_type == "Road & Pipeline":
+                for p_sub in ["pipeline", "pipelines"]:
+                    pipe_path = os.path.join(r"C:\3D_Tool\user", user_id, sub, ws_name, p_sub)
+                    if os.path.exists(pipe_path):
+                        for layer_name in os.listdir(pipe_path):
+                            layer_path = os.path.join(pipe_path, layer_name)
+                            if os.path.isdir(layer_path):
+                                entry = (user_id, ws_name, layer_name, sub, "pipeline")
+                                pipeline_layers.append(entry)
+                                all_layers.append(entry)
 
         if not all_layers:
             QMessageBox.warning(self, "No Layers Found", "No layer folders found in the selected worksheets.")
             return
 
-        # Store the combined layer list for later use
+        if merger_type == "Road & Pipeline":
+            if not design_layers:
+                QMessageBox.warning(self, "No Road Layers Found", "No Road (Design) layers found in the selected worksheets.")
+                return
+            if not pipeline_layers:
+                QMessageBox.warning(self, "No Pipeline Layers Found", "No Pipeline layers found in the selected worksheets.")
+                return
+
+        # Store lists on widget
         merger_point_widget.all_available_layers = all_layers
+        merger_point_widget.design_layers = design_layers
+        merger_point_widget.pipeline_layers = pipeline_layers
 
         # Clear existing layers
         self.clear_layers_for_point(merger_point_widget)
 
         # Create exactly 'expected_layers' layer widgets
         for i in range(1, expected_layers + 1):
-            layer_widget = self.create_layer_widget(i, all_layers)
+            if merger_type == "Road & Pipeline":
+                if i == 1:
+                    # Layer 1 is Road Design Layer only
+                    layer_widget = self.create_layer_widget(i, design_layers, layer_role="road")
+                else:
+                    # Layer 2 and beyond are Pipeline Layers only
+                    layer_widget = self.create_layer_widget(i, pipeline_layers, layer_role="pipeline")
+            else:
+                layer_widget = self.create_layer_widget(i, all_layers)
             merger_point_widget.layers_container.layers_layout.addWidget(layer_widget)
+        # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
         # Populate primary layer dropdown
         self.populate_primary_layer_dropdown(merger_point_widget)
@@ -44798,12 +45120,18 @@ class MergerLayerConfigDialog(QDialog):
         merger_point_widget.selection_info_label.setText(f"Created {expected_layers} layer(s). Add/remove worksheets and confirm again to regenerate.")
         merger_point_widget.connect_layers_btn.setVisible(False)
             
-    def create_layer_widget(self, layer_number, all_layers):
+    # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 role-specific layer widget creation
+    def create_layer_widget(self, layer_number, all_layers, layer_role=None):
         layout = QHBoxLayout()
         layout.setContentsMargins(10, 5, 10, 5)
         layout.setSpacing(15)
 
-        layer_label = QLabel(f"layer {layer_number}:")
+        if layer_role == "road":
+            layer_label = QLabel(f"Road Layer:")
+        elif layer_role == "pipeline":
+            layer_label = QLabel(f"Pipeline Layer:")
+        else:
+            layer_label = QLabel(f"layer {layer_number}:")
         layer_label.setStyleSheet("font-weight: bold;")
         layout.addWidget(layer_label)
 
@@ -44813,15 +45141,30 @@ class MergerLayerConfigDialog(QDialog):
         layout.addWidget(layer_dropdown)
 
         layer_dropdown.clear()
-        layer_dropdown.addItem("Select Layer", None)
-        for user_id, ws_name, layer_name, sub in all_layers:
-            prefix = "Road" if sub == "road" else "Bridge"
-            display_text = f"{layer_name} ({prefix}_{ws_name} - {user_id})"
-            layer_dropdown.addItem(display_text, (user_id, ws_name, layer_name, sub))
+        if layer_role == "road":
+            layer_dropdown.addItem("Select Road Layer", None)
+        elif layer_role == "pipeline":
+            layer_dropdown.addItem("Select Pipeline Layer", None)
+        else:
+            layer_dropdown.addItem("Select Layer", None)
+
+        for item in all_layers:
+            if len(item) >= 5:
+                user_id, ws_name, layer_name, sub, cat = item[:5]
+            else:
+                user_id, ws_name, layer_name, sub = item[:4]
+                cat = "designs"
+            if cat == "pipeline":
+                display_text = f"Pipe: {layer_name} ({ws_name} - {user_id})"
+            else:
+                prefix = "Road" if sub == "road" else "Bridge"
+                display_text = f"{layer_name} ({prefix}_{ws_name} - {user_id})"
+            layer_dropdown.addItem(display_text, (user_id, ws_name, layer_name, sub, cat))
 
         if layer_dropdown.count() == 1:
             layer_dropdown.addItem("No layers found", None)
             layer_dropdown.setEnabled(False)
+        # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
         # Chainage label and input (unchanged)
         chainage_label = QLabel("Chainage =")
@@ -44855,12 +45198,17 @@ class MergerLayerConfigDialog(QDialog):
     
     def verify_layer_chainage(self, layer_number, layer_dropdown, chainage_input, verify_btn):
         selected_data = layer_dropdown.currentData()
-        if not selected_data or len(selected_data) != 4:
+        if not selected_data or len(selected_data) < 4:
             QMessageBox.warning(self, "Verification Failed",
                                 f"Please select a valid layer for layer {layer_number}")
             return
 
-        user_id, worksheet_name, selected_layer, subfolder_type = selected_data
+        # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 support pipeline layer verification
+        user_id = selected_data[0]
+        worksheet_name = selected_data[1]
+        selected_layer = selected_data[2]
+        subfolder_type = selected_data[3]
+        layer_category = selected_data[4] if len(selected_data) >= 5 else "designs"
         chainage_value = chainage_input.text().strip()
 
         if not chainage_value:
@@ -44873,8 +45221,13 @@ class MergerLayerConfigDialog(QDialog):
                                 f"Please enter a valid chainage format for layer {layer_number}\nExample: 101+000")
             return
 
-        # Build path using subfolder_type
-        layer_folder_path = os.path.join(r"C:\3D_Tool\user", user_id, subfolder_type, worksheet_name, "designs", selected_layer)
+        # Build path using subfolder_type and layer_category
+        layer_folder_path = os.path.join(r"C:\3D_Tool\user", user_id, subfolder_type, worksheet_name, layer_category, selected_layer)
+        if not os.path.exists(layer_folder_path) and layer_category == "pipeline":
+            alt_path = os.path.join(r"C:\3D_Tool\user", user_id, subfolder_type, worksheet_name, "pipelines", selected_layer)
+            if os.path.exists(alt_path):
+                layer_folder_path = alt_path
+
         if not os.path.exists(layer_folder_path):
             QMessageBox.warning(self, "Verification Failed",
                                 f"Layer folder not found: {layer_folder_path}")
@@ -44896,7 +45249,24 @@ class MergerLayerConfigDialog(QDialog):
         found_json_path = None
         found_json_file = None
         is_bridge_components = False
+        is_pipeline = False
         data_used = None
+
+        # 0. Check pipeline configuration if layer_category is pipeline or merger_type is Road & Pipeline
+        if layer_category == "pipeline" or merger_type == "Road & Pipeline":
+            for cfg_name in ["pipeline_material_config.json", "pipeline_construction_config.json", "pipeline_cunstruction_config.json"]:
+                pipe_cfg = os.path.join(layer_folder_path, cfg_name)
+                if os.path.exists(pipe_cfg):
+                    coords = self.find_chainage_in_pipeline_config(pipe_cfg, chainage_value)
+                    if coords:
+                        found_chainage = True
+                        world_coordinates = coords
+                        found_json_path = pipe_cfg
+                        found_json_file = f"{cfg_name} (Pipeline)"
+                        is_pipeline = True
+                        data_used = {"baseline_type": "Pipeline Network"}
+                        break
+        # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
         # 1. For Road & Bridge, check the unified config for bridge components
         if merger_type == "Road & Bridge" and os.path.exists(config_json_path):
@@ -44966,9 +45336,14 @@ class MergerLayerConfigDialog(QDialog):
             chainage_input.clear()
             return
 
-        # Store verification data (including subfolder_type)
+        # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 record baseline_type and layer_category for pipeline
         key = f"point_{verify_btn.point_number}_layer_{layer_number}"
-        baseline_type = "Bridge Component" if is_bridge_components else data_used.get("baseline_type", "Unknown")
+        if is_pipeline:
+            baseline_type = "Pipeline Network"
+        elif is_bridge_components:
+            baseline_type = "Bridge Component"
+        else:
+            baseline_type = data_used.get("baseline_type", "Unknown") if isinstance(data_used, dict) else "Unknown"
 
         self.verified_coordinates[key] = {
             "layer_name": selected_layer,
@@ -44980,7 +45355,8 @@ class MergerLayerConfigDialog(QDialog):
             "layer_folder_path": layer_folder_path,
             "user_id": user_id,
             "worksheet_name": worksheet_name,
-            "subfolder_type": subfolder_type
+            "subfolder_type": subfolder_type,
+            "layer_category": layer_category
         }
 
         # Attach data to button
@@ -44993,6 +45369,8 @@ class MergerLayerConfigDialog(QDialog):
         verify_btn.user_id = user_id
         verify_btn.worksheet_name = worksheet_name
         verify_btn.subfolder_type = subfolder_type
+        verify_btn.layer_category = layer_category
+        # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
         self.mark_as_verified(verify_btn)
 
@@ -45235,6 +45613,93 @@ class MergerLayerConfigDialog(QDialog):
             print(f"Error finding chainage in bridge components: {e}")
             return None
 
+    # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 search chainage coordinates in pipeline configuration
+    def find_chainage_in_pipeline_config(self, file_path, chainage_value):
+        """Search for chainage in pipeline_material_config.json and return world coordinates."""
+        try:
+            if not os.path.exists(file_path):
+                return None
+            with open(file_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+
+            culverts = data.get('pipeline_material_config', {}).get('drainage_culvert', [])
+            if not culverts and isinstance(data, dict):
+                culverts = data.get('drainage_culvert', [])
+            if isinstance(data, list):
+                culverts = data
+
+            if not culverts:
+                return None
+
+            def parse_ch(ch_str):
+                if not ch_str:
+                    return None
+                parts = str(ch_str).split('+')
+                if len(parts) == 2:
+                    try:
+                        return int(parts[0]), float(parts[1])
+                    except ValueError:
+                        pass
+                try:
+                    return 0, float(ch_str)
+                except ValueError:
+                    return None
+
+            target = parse_ch(chainage_value)
+            if not target:
+                return None
+            target_km, target_m = target
+            target_abs = target_km * 1000.0 + target_m
+
+            for c in culverts:
+                if not isinstance(c, dict):
+                    continue
+                from_km = c.get('from_km', 0) or 0
+                from_m = c.get('from_chainage', 0.0) or 0.0
+                c_from_abs = from_km * 1000.0 + from_m
+                rel_m = target_abs - c_from_abs
+
+                series_align = c.get('coordinates_config', {}).get('series_alignment', {})
+                pts = series_align.get('base_chainage_points', [])
+
+                for pt in pts:
+                    pt_ch = pt.get('chainage', -9999.0)
+                    if abs(pt_ch - rel_m) < 0.2 or abs(pt_ch - target_m) < 0.2:
+                        return pt.get('coordinate')
+
+                if abs(rel_m) < 0.2:
+                    start_c = series_align.get('start_coordinate')
+                    if start_c:
+                        return start_c
+                to_m = c.get('to_chainage', 0.0) or 0.0
+                if abs(rel_m - (to_m - from_m)) < 0.2:
+                    end_c = series_align.get('end_coordinate')
+                    if end_c:
+                        return end_c
+
+                if len(pts) >= 2:
+                    sorted_pts = sorted([p for p in pts if 'chainage' in p and 'coordinate' in p], key=lambda x: x['chainage'])
+                    for idx in range(len(sorted_pts) - 1):
+                        p1 = sorted_pts[idx]
+                        p2 = sorted_pts[idx + 1]
+                        c1 = p1['chainage']
+                        c2 = p2['chainage']
+                        if c1 <= rel_m <= c2 and abs(c2 - c1) > 1e-4:
+                            t = (rel_m - c1) / (c2 - c1)
+                            coord1 = p1['coordinate']
+                            coord2 = p2['coordinate']
+                            return [
+                                round(coord1[0] + t * (coord2[0] - coord1[0]), 3),
+                                round(coord1[1] + t * (coord2[1] - coord1[1]), 3),
+                                round(coord1[2] + t * (coord2[2] - coord1[2]), 3)
+                            ]
+
+            return None
+        except Exception as e:
+            print(f"Error finding chainage in pipeline config: {e}")
+            return None
+    # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
+
     # Update the mark_as_verified to store verification data
     def mark_as_verified(self, verify_btn):
         """Mark the verify button as verified with green background and checkmark"""
@@ -45261,22 +45726,36 @@ class MergerLayerConfigDialog(QDialog):
         pattern = r'^\d+\+\d+(?:\.\d+)?$'
         return bool(re.match(pattern, chainage_value))
 
+    # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 restrict primary layer to design layers for road & pipeline
     def populate_primary_layer_dropdown(self, merger_point_widget):
         dropdown = merger_point_widget.primary_layer_dropdown
         dropdown.clear()
         dropdown.addItem("Select Primary Layer", None)
 
-        all_layers = getattr(merger_point_widget, 'all_available_layers', [])
-        for user_id, ws_name, layer_name, sub in all_layers:
+        merger_type = merger_point_widget.merger_type_dropdown.currentText() if hasattr(merger_point_widget, 'merger_type_dropdown') else "Road & Road"
+        if merger_type == "Road & Pipeline":
+            candidates = getattr(merger_point_widget, 'design_layers', [])
+        else:
+            candidates = getattr(merger_point_widget, 'all_available_layers', [])
+
+        for item in candidates:
+            if len(item) >= 5:
+                user_id, ws_name, layer_name, sub, cat = item[:5]
+            else:
+                user_id, ws_name, layer_name, sub = item[:4]
+                cat = "designs"
+            if cat == "pipeline":
+                continue
             prefix = "Road" if sub == "road" else "Bridge"
             display_text = f"{layer_name} ({prefix}_{ws_name} - {user_id})"
-            dropdown.addItem(display_text, (user_id, ws_name, layer_name, sub))
+            dropdown.addItem(display_text, (user_id, ws_name, layer_name, sub, cat))
 
         if dropdown.count() == 1:
             dropdown.addItem("No primary layers found", None)
             dropdown.setEnabled(False)
         else:
             dropdown.setEnabled(True)
+    # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
             
     def clear_merger_points(self):
         """Clear all merger points"""
@@ -45482,25 +45961,45 @@ class MergerLayerConfigDialog(QDialog):
                     user_id = getattr(widget, 'user_id', '')
                     worksheet_name = getattr(widget, 'worksheet_name', '')
                     
+                    # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 include layer_category and pipeline config path
+                    layer_cat = "designs"
+                    sel_d = widget.layer_dropdown.currentData() if hasattr(widget, 'layer_dropdown') else None
+                    if sel_d and isinstance(sel_d, tuple):
+                        if len(sel_d) >= 5:
+                            user_id, worksheet_name, actual_name, subfolder_type, layer_cat = sel_d[:5]
+                        elif len(sel_d) == 4:
+                            user_id, worksheet_name, actual_name, subfolder_type = sel_d
+                        elif len(sel_d) == 3:
+                            user_id, worksheet_name, actual_name = sel_d
+
                     layer_path = ""
                     json_path = ""
                     verification_status = "not_verified"
                     world_coordinates = None
                     baseline_type = "Unknown"
                     
-                    if selected_layer and selected_layer not in ["Select Layer", "No layers found", "Error loading layers"]:
-                        # Correct path: user/<user_id>/<worksheet_name>/designs/<selected_layer>
+                    if selected_layer and selected_layer not in ["Select Layer", "Select Road Layer", "Select Pipeline Layer", "No layers found", "Error loading layers"]:
                         if user_id and worksheet_name:
-                            layer_path = os.path.join(users_base_dir, user_id, worksheet_name, "designs", selected_layer)
+                            layer_path = os.path.join(users_base_dir, user_id, subfolder_type or "road", worksheet_name, layer_cat, selected_layer)
                         else:
-                            # Fallback to current worksheet root
-                            layer_path = os.path.join(self.worksheet_root, "designs", selected_layer)
+                            layer_path = os.path.join(self.worksheet_root, layer_cat, selected_layer)
+
+                        if not os.path.exists(layer_path) and layer_cat == "pipeline":
+                            alt_p = layer_path.replace("\\pipeline\\", "\\pipelines\\")
+                            if os.path.exists(alt_p):
+                                layer_path = alt_p
                         
-                        if hasattr(widget.verify_btn, 'json_file_path'):
+                        if hasattr(widget.verify_btn, 'json_file_path') and widget.verify_btn.json_file_path:
                             json_path = widget.verify_btn.json_file_path
                             verification_status = "verified"
                             world_coordinates = getattr(widget.verify_btn, 'world_coordinates', None)
                             baseline_type = getattr(widget.verify_btn, 'baseline_type', "Unknown")
+                        elif layer_cat == "pipeline":
+                            for pipe_f in ["pipeline_material_config.json", "pipeline_construction_config.json"]:
+                                p_cand = os.path.join(layer_path, pipe_f)
+                                if os.path.exists(p_cand):
+                                    json_path = p_cand
+                                    break
                         else:
                             for json_file in ["road_surface_baseline.json", "deck_baseline.json"]:
                                 possible_path = os.path.join(layer_path, json_file)
@@ -45513,12 +46012,16 @@ class MergerLayerConfigDialog(QDialog):
                         "worksheet_name": worksheet_name,
                         "layer_number": j + 1,
                         "selected_layer": selected_layer,
-                        "subfolder_type": getattr(widget, 'subfolder_type', ''),
+                        "subfolder_type": getattr(widget, 'subfolder_type', subfolder_type if 'subfolder_type' in locals() else ''),
+                        "layer_category": layer_cat,
                         "layer_path": layer_path,
                         "json_path": json_path,
                         "chainage": chainage_value,
                         "verification_status": verification_status
                     }
+                    if layer_cat == "pipeline":
+                        layer_info["pipeline_material_config_path"] = json_path
+                    # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
                     
                     if world_coordinates:
                         layer_info["world_coordinates"] = world_coordinates
@@ -45793,8 +46296,8 @@ class MergerLayerConfigDialog(QDialog):
             return
 
         merger_type = widget.merger_type_dropdown.currentText() if hasattr(widget, 'merger_type_dropdown') else "Road & Road"
-        # Determine which subfolders to scan
-        if merger_type == "Road & Road":
+        # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 discover worksheets with design or pipeline subfolders
+        if merger_type in ("Road & Road", "Road & Pipeline"):
             subfolders = ["road"]
         else:  # "Road & Bridge"
             subfolders = ["road", "bridge"]
@@ -45814,8 +46317,11 @@ class MergerLayerConfigDialog(QDialog):
                 # Each item inside sub_path is a worksheet folder
                 for ws_name in os.listdir(sub_path):
                     ws_full = os.path.join(sub_path, ws_name)
-                    if os.path.isdir(ws_full) and os.path.exists(os.path.join(ws_full, "designs")):
+                    has_designs = os.path.isdir(ws_full) and os.path.exists(os.path.join(ws_full, "designs"))
+                    has_pipeline = os.path.isdir(ws_full) and (os.path.exists(os.path.join(ws_full, "pipeline")) or os.path.exists(os.path.join(ws_full, "pipelines")))
+                    if has_designs or (merger_type == "Road & Pipeline" and has_pipeline):
                         worksheet_set.add((user_id, ws_name, sub))  # sub = 'road' or 'bridge'
+        # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
         widget.worksheet_combo.clear()
         if worksheet_set:

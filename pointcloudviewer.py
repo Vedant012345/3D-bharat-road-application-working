@@ -4873,6 +4873,12 @@ class PointCloudViewer(ApplicationUI):
                             layer_data["bridge_components_path"] = layer['bridge_components_path']
                         if layer.get('decks_json_path'):
                             layer_data["decks_json_path"] = layer['decks_json_path']
+                        # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 record layer category and pipeline config in merger json
+                        if layer.get('layer_category'):
+                            layer_data["layer_category"] = layer['layer_category']
+                        if layer.get('pipeline_material_config_path'):
+                            layer_data["pipeline_material_config_path"] = layer['pipeline_material_config_path']
+                        # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
                         
                         # Load curves and elevation_angles from source design layer JSON
                         source_json_path = layer.get('json_path', '')
@@ -8553,9 +8559,60 @@ class PointCloudViewer(ApplicationUI):
             self._eye_open_states[full_layer_path] = True
             # ===== VEDANT CHANGE design_open_drainage_actor_load END | 05-11-2026 17:30 =====
 
-            # Open eye and load data for all pipeline layers present in worksheet
+            # VEDANT CHANGE pipeline_render_only_if_linked_and_eye_open START | 17-11-2026 15:06 render pipeline only when linked to active design and eye is open
+            cur_des_name = os.path.basename(full_layer_path).strip().lower()
+
             for pipe_dir in pipe_folders:
-                self._eye_open_states[pipe_dir] = True
+                # 1. Determine linked design layer for this pipeline
+                pipe_cfg_path = os.path.join(pipe_dir, "pipeline_material_config.json")
+                if not os.path.exists(pipe_cfg_path):
+                    pipe_cfg_path = os.path.join(pipe_dir, "design_layer_config.txt")
+
+                sel_des = ""
+                if os.path.exists(pipe_cfg_path):
+                    try:
+                        with open(pipe_cfg_path, 'r', encoding='utf-8') as pf:
+                            pdata = json.load(pf)
+                        sel_des = pdata.get("selected_design_layer") or pdata.get("pipeline_design_layer") or ""
+                    except Exception:
+                        pass
+
+                sel_des_norm = str(sel_des).strip().lower()
+                is_link_match = (pipe_dir == full_layer_path) or (
+                    sel_des_norm and (
+                        sel_des_norm == cur_des_name or
+                        cur_des_name.endswith(sel_des_norm) or
+                        sel_des_norm.endswith(cur_des_name)
+                    )
+                )
+
+                # 2. Check if pipeline eye is open
+                is_pipe_eye_open = bool(self._eye_open_states.get(pipe_dir, False))
+
+                # 3. If not linked to this active design or eye is closed, remove actors and do not render
+                if not is_link_match or not is_pipe_eye_open:
+                    self._eye_open_states[pipe_dir] = False
+                    pipe_name = os.path.basename(pipe_dir)
+                    if hasattr(self, 'drainage_culvert_actors_by_pos') and self.drainage_culvert_actors_by_pos:
+                        for k in list(self.drainage_culvert_actors_by_pos.keys()):
+                            if str(k).startswith(f"{pipe_name}_") or str(k).startswith(f"{pipe_dir}_"):
+                                for act in self.drainage_culvert_actors_by_pos.get(k, []):
+                                    if self.renderer and self.renderer.HasViewProp(act):
+                                        self.renderer.RemoveActor(act)
+                                del self.drainage_culvert_actors_by_pos[k]
+                    if self.renderer:
+                        coll = self.renderer.GetActors()
+                        coll.InitTraversal()
+                        to_rem = []
+                        for _ in range(coll.GetNumberOfItems()):
+                            act = coll.GetNextActor()
+                            if getattr(act, '_pipeline_layer_name', None) == pipe_name or getattr(act, '_pipeline_layer_path', None) == pipe_dir:
+                                to_rem.append(act)
+                        for act in to_rem:
+                            self.renderer.RemoveActor(act)
+                    continue
+
+                # 4. Only load and visualize when linked to current design AND eye is open
                 self.current_pipeline_layer_path = pipe_dir
                 saved_drain = DesignConstructionManager.get_drainage_culvert(pipe_dir)
                 if saved_drain:
@@ -8568,6 +8625,7 @@ class PointCloudViewer(ApplicationUI):
                         self.visualize_drainage_culvert(saved_drain, layer_path=pipe_dir)
                     if hasattr(self, 'message_text') and self.message_text:
                         self.message_text.append(f"✔ Drainage culvert network auto-loaded from {os.path.basename(pipe_dir)}")
+            # VEDANT CHANGE pipeline_render_only_if_linked_and_eye_open END | 17-11-2026 15:06
         except Exception as auto_pipe_err:
             print(f"Error auto-loading drainage on design open: {auto_pipe_err}")
         # ===== VEDANT CHANGE auto_load_drainage_on_design_open END | 03-11-2026 14:45 =====
@@ -9387,6 +9445,27 @@ class PointCloudViewer(ApplicationUI):
                                     self.visualize_road_asset(asset_data)
                     except Exception as asset_e:
                         print(f"Error restoring assets for merger layer {layer_folder}: {asset_e}")
+
+                    # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 visualize pipeline culverts in merger mode
+                    is_pipe_layer = (layer_info.get("layer_category") == "pipeline") or (merger_type == "Road & Pipeline" and idx > 0)
+                    pipe_cfg_path = os.path.join(layer_folder, "pipeline_material_config.json")
+                    if not os.path.exists(pipe_cfg_path):
+                        pipe_cfg_path = os.path.join(layer_folder, "pipeline_construction_config.json")
+                    if is_pipe_layer or os.path.exists(pipe_cfg_path):
+                        try:
+                            from json_manager import DesignConstructionManager
+                            saved_drain = DesignConstructionManager.get_drainage_culvert(layer_folder)
+                            if saved_drain:
+                                if isinstance(saved_drain, list):
+                                    for d_item in saved_drain:
+                                        if isinstance(d_item, dict):
+                                            self.visualize_drainage_culvert(d_item, layer_path=layer_folder)
+                                elif isinstance(saved_drain, dict):
+                                    self.visualize_drainage_culvert(saved_drain, layer_path=layer_folder)
+                                self.message_text.append(f"  ✓ Loaded pipeline network from: {os.path.basename(layer_folder)}")
+                        except Exception as pipe_e:
+                            print(f"Error visualizing merger pipeline: {pipe_e}")
+                    # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
                 except Exception as e:
                     self.message_text.append(f"  ✗ Error loading {json_path}: {str(e)}")
