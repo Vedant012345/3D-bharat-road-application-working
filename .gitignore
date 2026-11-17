@@ -3,3 +3,5 @@ AGENTS.md
 Pipe_Calculations_Report .md
 IRC Road Rule book.pdf
 street_pole_gauid.md
+__pycache__/
+*.pyc
