@@ -918,19 +918,26 @@ class DesignConstructionManager:
             ipos = f"{imode}_{ilane if imode == 'below_road' else iside}".strip().lower()
             return ipos == pos_id
 
+        # ===== VEDANT CHANGE capture_and_save_drainage_coordinates START | 16-11-2026 16:00 preserve existing coordinates_config on update =====
         def update_collection(existing):
             if existing is None:
                 return [drainage_data]
             if isinstance(existing, list):
+                old_matching = next((item for item in existing if _is_same_drainage(item)), None)
+                if old_matching and "coordinates_config" in old_matching and "coordinates_config" not in drainage_data:
+                    drainage_data["coordinates_config"] = old_matching["coordinates_config"]
                 res = [item for item in existing if not _is_same_drainage(item)]
                 res.append(drainage_data)
                 return res
             elif isinstance(existing, dict):
                 if _is_same_drainage(existing):
+                    if "coordinates_config" in existing and "coordinates_config" not in drainage_data:
+                        drainage_data["coordinates_config"] = existing["coordinates_config"]
                     return [drainage_data]
                 else:
                     return [existing, drainage_data]
             return [drainage_data]
+        # ===== VEDANT CHANGE capture_and_save_drainage_coordinates END | 16-11-2026 16:00 =====
         # ===== VEDANT CHANGE clean_drainage_json_pos_id END | 03-11-2026 12:20 =====
 
         # ===== VEDANT CHANGE prioritize_pipeline_material_config START | 29-10-2026 =====

@@ -27488,9 +27488,11 @@ class PipeDrainageConfigDialog(QDialog):
                     if os.path.exists(fp) and os.path.getsize(fp) > 0:
                         try:
                             with open(fp, 'r', encoding='utf-8') as fcf:
-                                cfg_d = json.load(fcf)
-                            if cfg_d:
-                                break
+                                loaded = json.load(fcf)
+                                if isinstance(loaded, dict):
+                                    for k, v in loaded.items():
+                                        if k not in cfg_d or cfg_d[k] is None or (k == "pipeline_offset_distance_m" and float(cfg_d.get(k, 0.0) or 0.0) == 0.0 and float(v or 0.0) > 0.0):
+                                            cfg_d[k] = v
                         except Exception:
                             pass
                 if not cfg_d:
@@ -27511,14 +27513,45 @@ class PipeDrainageConfigDialog(QDialog):
                 cur = cand_p
             return shift
 
+        def _get_layer_base_z(folder):
+            if not folder or not os.path.exists(folder):
+                return 604.078
+            ref_b = "road_surface_baseline"
+            for cf in ["pipeline_material_config.json", "design_layer_config.txt"]:
+                fp = os.path.join(folder, cf)
+                if os.path.exists(fp):
+                    try:
+                        with open(fp, 'r', encoding='utf-8') as fcf:
+                            cd = json.load(fcf)
+                            if cd.get("selected_baseline_reference"):
+                                ref_b = str(cd.get("selected_baseline_reference")).lower()
+                                break
+                    except Exception:
+                        pass
+            return 597.104 if "construction" in ref_b else 604.078
+
         is_clash = False
         try:
             import math
             from json_manager import DesignConstructionManager
+            # ===== VEDANT CHANGE fix_pipe_drainage_config_clash_variables START | 16-11-2026 16:37 define data and n_m in handle_save clash check =====
+            data = self.result_data or {}
+            cur_item_id = str(data.get('asset_id') or '').strip()
+            new_side_l = str(new_side).lower()
+            new_lane_l = str(new_lane).lower()
+            n_m = str(new_mode).lower()
+            # ===== VEDANT CHANGE fix_pipe_drainage_config_clash_variables END | 16-11-2026 16:37 =====
+            if n_m in ('below_road', 'lane'):
+                new_lat_val = 2.75 if '1' in new_lane_l else (6.25 if '2' in new_lane_l else (9.0 if ('f' in new_lane_l or 'shoulder' in new_lane_l) else 0.0))
+                new_signed_lat = new_lat_val if 'left' in new_side_l else -new_lat_val
+            else:
+                new_signed_lat = 10.0 if 'left' in new_side_l else -10.0
+
+            shift_new = _get_pipe_shift(sel_pipe_path)
+            z_new = _get_layer_base_z(sel_pipe_path) + shift_new
+
             for pp in all_pipe_paths:
-                # Same pipeline layer is an update/replacement: skip checking against itself so user can edit type/details
-                if pp == sel_pipe_path or (sel_pipe_path and os.path.basename(str(pp)).lower() == os.path.basename(str(sel_pipe_path)).lower()):
-                    continue
+                is_same_layer = (pp == sel_pipe_path or (sel_pipe_path and os.path.basename(str(pp)).lower() == os.path.basename(str(sel_pipe_path)).lower()))
                 cand_drains = DesignConstructionManager.get_drainage_culvert(pp)
                 if not cand_drains:
                     continue
@@ -27526,6 +27559,12 @@ class PipeDrainageConfigDialog(QDialog):
                 for ex_item in d_list:
                     if not isinstance(ex_item, dict):
                         continue
+                    ex_item_id = str(ex_item.get('asset_id') or '').strip()
+                    if is_same_layer and cur_item_id and ex_item_id == cur_item_id:
+                        continue
+                    if is_same_layer and not cur_item_id and ex_item.get('asset_name') == data.get('asset_name'):
+                        continue
+
                     ex_f_km = ex_item.get('from_km')
                     if ex_f_km is None and 'alignment' in ex_item:
                         ex_f_km = ex_item['alignment'].get('from_km')
@@ -27546,44 +27585,47 @@ class PipeDrainageConfigDialog(QDialog):
                     ex_lane = str(ex_item.get('reference_lane') or (ex_item.get('road_reference') or {}).get('reference_lane') or (ex_item.get('formation_reference') or {}).get('selected_lane', 'main')).strip().lower()
                     ex_side = str(ex_item.get('reference_side') or (ex_item.get('road_reference') or {}).get('reference_side') or (ex_item.get('formation_reference') or {}).get('selected_side', 'Left')).strip().lower()
 
-                    same_side = False
-                    if new_mode == 'side_of_road' and ex_mode == 'side_of_road':
-                        same_side = (('left' in new_side and 'left' in ex_side) or ('right' in new_side and 'right' in ex_side))
-                    elif new_mode == 'below_road' and ex_mode == 'below_road':
-                        same_side = (new_lane == ex_lane) or (('left' in new_lane and 'left' in ex_lane) or ('right' in new_lane and 'right' in ex_lane))
+                    # ===== VEDANT CHANGE pipeline_overlap_on_existing_drainage_check START | 12-11-2026 15:45 accurate 3D distance clash detection and reject save =====
+                    ex_side_l = str(ex_side).lower()
+                    ex_lane_l = str(ex_lane).lower()
+                    e_m = str(ex_mode).lower()
+                    if e_m in ('below_road', 'lane'):
+                        ex_lat_val = 2.75 if '1' in ex_lane_l else (6.25 if '2' in ex_lane_l else (9.0 if ('f' in ex_lane_l or 'shoulder' in ex_lane_l) else 0.0))
+                        ex_signed_lat = ex_lat_val if 'left' in ex_side_l else -ex_lat_val
                     else:
-                        same_side = (('left' in new_side and 'left' in ex_side) or ('right' in new_side and 'right' in ex_side))
+                        ex_signed_lat = 10.0 if 'left' in ex_side_l else -10.0
 
-                    if same_side:
-                        if new_e_abs < ex_s:
-                            gap_ch = ex_s - new_e_abs
-                        elif ex_e < new_s_abs:
-                            gap_ch = new_s_abs - ex_e
-                        else:
-                            gap_ch = 0.0
+                    if new_e_abs < ex_s:
+                        gap_ch = ex_s - new_e_abs
+                    elif ex_e < new_s_abs:
+                        gap_ch = new_s_abs - ex_e
+                    else:
+                        gap_ch = 0.0
 
-                        # Calculate 3D clear distance including vertical axis separation between the 2 pipeline layers
-                        shift_new = _get_pipe_shift(sel_pipe_path)
-                        shift_ex = _get_pipe_shift(pp)
-                        vert_dist = abs(shift_new - shift_ex)
-                        clear_3d = math.hypot(gap_ch, vert_dist)
+                    lat_dist = abs(new_signed_lat - ex_signed_lat)
 
-                        if clear_3d < 2.0:
-                            is_clash = True
-                            break
+                    shift_ex = _get_pipe_shift(pp)
+                    z_ex = _get_layer_base_z(pp) + shift_ex
+                    vert_dist = abs(z_new - z_ex)
+
+                    clear_3d = math.hypot(gap_ch, math.hypot(lat_dist, vert_dist))
+
+                    if clear_3d < 2.0:
+                        is_clash = True
+                        break
                 if is_clash:
                     break
         except Exception as prox_err:
             print(f"Error checking drainage proximity: {prox_err}")
 
         if is_clash:
-            QMessageBox.warning(self, "Drainage Proximity Warning", "Already drainage present in 2m range")
+            QMessageBox.warning(self, "Pipeline Clash Error", "Pipeline overlap on existing pipeline or drainage")
             if hasattr(self, 'parent') and self.parent():
                 p = self.parent()
                 if hasattr(p, 'message_text') and p.message_text:
-                    p.message_text.append("⚠ Already drainage present in 2m range")
+                    p.message_text.append("❌ Error: Pipeline overlap on existing pipeline or drainage")
             return
-        # ===== VEDANT CHANGE drainage_2m_proximity_check END | 11-11-2026 12:05 =====
+        # ===== VEDANT CHANGE pipeline_overlap_on_existing_drainage_check END | 12-11-2026 14:45 =====
 
         # ===== VEDANT CHANGE final_material_bom_in_material_config START | 05-10-2026 =====
         # Save updated material filling BOM into material_construction_config.json
@@ -64662,9 +64704,11 @@ class PipeDrainageConfigDialog(QDialog):
                     if os.path.exists(fp) and os.path.getsize(fp) > 0:
                         try:
                             with open(fp, 'r', encoding='utf-8') as fcf:
-                                cfg_d = json.load(fcf)
-                            if cfg_d:
-                                break
+                                loaded = json.load(fcf)
+                                if isinstance(loaded, dict):
+                                    for k, v in loaded.items():
+                                        if k not in cfg_d or cfg_d[k] is None or (k == "pipeline_offset_distance_m" and float(cfg_d.get(k, 0.0) or 0.0) == 0.0 and float(v or 0.0) > 0.0):
+                                            cfg_d[k] = v
                         except Exception:
                             pass
                 if not cfg_d:
@@ -64685,14 +64729,45 @@ class PipeDrainageConfigDialog(QDialog):
                 cur = cand_p
             return shift
 
+        def _get_layer_base_z(folder):
+            if not folder or not os.path.exists(folder):
+                return 604.078
+            ref_b = "road_surface_baseline"
+            for cf in ["pipeline_material_config.json", "design_layer_config.txt"]:
+                fp = os.path.join(folder, cf)
+                if os.path.exists(fp):
+                    try:
+                        with open(fp, 'r', encoding='utf-8') as fcf:
+                            cd = json.load(fcf)
+                            if cd.get("selected_baseline_reference"):
+                                ref_b = str(cd.get("selected_baseline_reference")).lower()
+                                break
+                    except Exception:
+                        pass
+            return 597.104 if "construction" in ref_b else 604.078
+
         is_clash = False
         try:
             import math
             from json_manager import DesignConstructionManager
+            # ===== VEDANT CHANGE fix_pipe_drainage_config_clash_variables START | 16-11-2026 16:37 define data and n_m in handle_save clash check =====
+            data = self.result_data or {}
+            cur_item_id = str(data.get('asset_id') or '').strip()
+            new_side_l = str(new_side).lower()
+            new_lane_l = str(new_lane).lower()
+            n_m = str(new_mode).lower()
+            # ===== VEDANT CHANGE fix_pipe_drainage_config_clash_variables END | 16-11-2026 16:37 =====
+            if n_m in ('below_road', 'lane'):
+                new_lat_val = 2.75 if '1' in new_lane_l else (6.25 if '2' in new_lane_l else (9.0 if ('f' in new_lane_l or 'shoulder' in new_lane_l) else 0.0))
+                new_signed_lat = new_lat_val if 'left' in new_side_l else -new_lat_val
+            else:
+                new_signed_lat = 10.0 if 'left' in new_side_l else -10.0
+
+            shift_new = _get_pipe_shift(sel_pipe_path)
+            z_new = _get_layer_base_z(sel_pipe_path) + shift_new
+
             for pp in all_pipe_paths:
-                # Same pipeline layer is an update/replacement: skip checking against itself so user can edit type/details
-                if pp == sel_pipe_path or (sel_pipe_path and os.path.basename(str(pp)).lower() == os.path.basename(str(sel_pipe_path)).lower()):
-                    continue
+                is_same_layer = (pp == sel_pipe_path or (sel_pipe_path and os.path.basename(str(pp)).lower() == os.path.basename(str(sel_pipe_path)).lower()))
                 cand_drains = DesignConstructionManager.get_drainage_culvert(pp)
                 if not cand_drains:
                     continue
@@ -64700,6 +64775,12 @@ class PipeDrainageConfigDialog(QDialog):
                 for ex_item in d_list:
                     if not isinstance(ex_item, dict):
                         continue
+                    ex_item_id = str(ex_item.get('asset_id') or '').strip()
+                    if is_same_layer and cur_item_id and ex_item_id == cur_item_id:
+                        continue
+                    if is_same_layer and not cur_item_id and ex_item.get('asset_name') == data.get('asset_name'):
+                        continue
+
                     ex_f_km = ex_item.get('from_km')
                     if ex_f_km is None and 'alignment' in ex_item:
                         ex_f_km = ex_item['alignment'].get('from_km')
@@ -64720,44 +64801,47 @@ class PipeDrainageConfigDialog(QDialog):
                     ex_lane = str(ex_item.get('reference_lane') or (ex_item.get('road_reference') or {}).get('reference_lane') or (ex_item.get('formation_reference') or {}).get('selected_lane', 'main')).strip().lower()
                     ex_side = str(ex_item.get('reference_side') or (ex_item.get('road_reference') or {}).get('reference_side') or (ex_item.get('formation_reference') or {}).get('selected_side', 'Left')).strip().lower()
 
-                    same_side = False
-                    if new_mode == 'side_of_road' and ex_mode == 'side_of_road':
-                        same_side = (('left' in new_side and 'left' in ex_side) or ('right' in new_side and 'right' in ex_side))
-                    elif new_mode == 'below_road' and ex_mode == 'below_road':
-                        same_side = (new_lane == ex_lane) or (('left' in new_lane and 'left' in ex_lane) or ('right' in new_lane and 'right' in ex_lane))
+                    # ===== VEDANT CHANGE pipeline_overlap_on_existing_drainage_check START | 12-11-2026 15:45 accurate 3D distance clash detection and reject save =====
+                    ex_side_l = str(ex_side).lower()
+                    ex_lane_l = str(ex_lane).lower()
+                    e_m = str(ex_mode).lower()
+                    if e_m in ('below_road', 'lane'):
+                        ex_lat_val = 2.75 if '1' in ex_lane_l else (6.25 if '2' in ex_lane_l else (9.0 if ('f' in ex_lane_l or 'shoulder' in ex_lane_l) else 0.0))
+                        ex_signed_lat = ex_lat_val if 'left' in ex_side_l else -ex_lat_val
                     else:
-                        same_side = (('left' in new_side and 'left' in ex_side) or ('right' in new_side and 'right' in ex_side))
+                        ex_signed_lat = 10.0 if 'left' in ex_side_l else -10.0
 
-                    if same_side:
-                        if new_e_abs < ex_s:
-                            gap_ch = ex_s - new_e_abs
-                        elif ex_e < new_s_abs:
-                            gap_ch = new_s_abs - ex_e
-                        else:
-                            gap_ch = 0.0
+                    if new_e_abs < ex_s:
+                        gap_ch = ex_s - new_e_abs
+                    elif ex_e < new_s_abs:
+                        gap_ch = new_s_abs - ex_e
+                    else:
+                        gap_ch = 0.0
 
-                        # Calculate 3D clear distance including vertical axis separation between the 2 pipeline layers
-                        shift_new = _get_pipe_shift(sel_pipe_path)
-                        shift_ex = _get_pipe_shift(pp)
-                        vert_dist = abs(shift_new - shift_ex)
-                        clear_3d = math.hypot(gap_ch, vert_dist)
+                    lat_dist = abs(new_signed_lat - ex_signed_lat)
 
-                        if clear_3d < 2.0:
-                            is_clash = True
-                            break
+                    shift_ex = _get_pipe_shift(pp)
+                    z_ex = _get_layer_base_z(pp) + shift_ex
+                    vert_dist = abs(z_new - z_ex)
+
+                    clear_3d = math.hypot(gap_ch, math.hypot(lat_dist, vert_dist))
+
+                    if clear_3d < 2.0:
+                        is_clash = True
+                        break
                 if is_clash:
                     break
         except Exception as prox_err:
             print(f"Error checking drainage proximity: {prox_err}")
 
         if is_clash:
-            QMessageBox.warning(self, "Drainage Proximity Warning", "Already drainage present in 2m range")
+            QMessageBox.warning(self, "Pipeline Clash Error", "Pipeline overlap on existing pipeline or drainage")
             if hasattr(self, 'parent') and self.parent():
                 p = self.parent()
                 if hasattr(p, 'message_text') and p.message_text:
-                    p.message_text.append("⚠ Already drainage present in 2m range")
+                    p.message_text.append("❌ Error: Pipeline overlap on existing pipeline or drainage")
             return
-        # ===== VEDANT CHANGE drainage_2m_proximity_check END | 11-11-2026 12:05 =====
+        # ===== VEDANT CHANGE pipeline_overlap_on_existing_drainage_check END | 12-11-2026 14:45 =====
 
         # ===== VEDANT CHANGE final_material_bom_in_material_config START | 05-10-2026 =====
         # Save updated material filling BOM into material_construction_config.json

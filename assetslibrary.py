@@ -1073,7 +1073,10 @@ def get_default_drainage_system_json(
     t_km = int(end_km if end_km is not None else (to_ch // 1000))
     t_ch = float(to_ch % 1000 if end_km is not None and to_ch >= 1000 else to_ch)
 
+    # ===== VEDANT CHANGE pipeline_network_pure_pipe_and_manhole_height_fix START | 16-11-2026 12:21 enforce pipe only on pipeline network and disable manholes/mouths =====
     is_embankment = ("embankment" in str(asset_id).lower() or asset_id == "SYS-DR-002")
+    is_pure_pipeline = str(asset_id).startswith("SYS-PIP-") or ("pipeline" in str(material_str).lower() and "drainage" not in str(material_str).lower())
+    # ===== VEDANT CHANGE pipeline_network_pure_pipe_and_manhole_height_fix END | 16-11-2026 12:21 =====
 
     # Resolve pipe material specifics
     mat = material_str
@@ -1100,12 +1103,18 @@ def get_default_drainage_system_json(
     tb_m = 0.15
     hc_m = round(max(0.20, hd_m - (out_dia_mm / 1000.0) - tb_m), 2)
 
+    # ===== VEDANT CHANGE pipeline_network_pure_pipe_and_manhole_height_fix START | 16-11-2026 12:21 enforce pipe only on pipeline network and disable manholes/mouths =====
+    d_sys_type = "embankment_drainage" if is_embankment else ("pipeline_network" if is_pure_pipeline else "closed_drainage")
+    d_type = "Pipeline Network" if is_pure_pipeline else "Stormwater Drainage"
+    a_name = "Embankment Drainage Network" if is_embankment else (f"{mat} Pipeline Network" if is_pure_pipeline else f"{mat} Drainage Culvert Network")
+
     data = {
-        "asset_type": "drainage_culvert",
-        "asset_name": "Embankment Drainage Network" if is_embankment else f"{mat} Drainage Culvert Network",
+        "asset_type": "pipeline" if is_pure_pipeline else "drainage_culvert",
+        "asset_name": a_name,
         "asset_id": uid,
-        "drainage_system_type": "embankment_drainage" if is_embankment else "closed_drainage",
-        "drainage_type": "Stormwater Drainage",
+        "source_asset_id": str(asset_id),
+        "drainage_system_type": d_sys_type,
+        "drainage_type": d_type,
         "selected_pipeline_layer": pipelayer_name,
         "pipeline_layer_folder": pipeline_folder,
         "created_at": ts_now,
@@ -1122,8 +1131,9 @@ def get_default_drainage_system_json(
             "reference_lane": lane,
             "reference_side": ref_side
         },
+        # ===== VEDANT CHANGE drainage_culvert_all_components_and_pipeline_only_pipe START | 16-11-2026 16:30 enable all components for drainage culverts and strictly pipe only for pipeline =====
         "excavation": {
-            "enabled": True,
+            "enabled": False if is_pure_pipeline else True,
             "excavation_depth_m": hd_m,
             "excavation_width_m": bd_m,
             "depth_from_road_m": hd_m,
@@ -1142,7 +1152,7 @@ def get_default_drainage_system_json(
             "slope_direction": "Down Gradient (Falling)"
         },
         "pcc_bedding": {
-            "enabled": True,
+            "enabled": False if is_pure_pipeline else True,
             "bedding_thickness_m": tb_m,
             "bedding_width_m": bd_m,
             "concrete_mix": "M15 Plain Cement Concrete (PCC)"
@@ -1165,7 +1175,7 @@ def get_default_drainage_system_json(
             "flush_cut_pipe_length_m": 2.0
         },
         "manhole": {
-            "enabled": not is_embankment,
+            "enabled": False if (is_embankment or is_pure_pipeline) else True,
             "interval_m": 30.0,
             "chamber_length_m": 2.0,
             "chamber_width_m": 2.0,
@@ -1174,7 +1184,7 @@ def get_default_drainage_system_json(
             "cover_class": "Class D400 (40 Tonne Heavy Duty - Road Carriageway)"
         },
         "water_mouths": {
-            "enabled": True,
+            "enabled": False if (is_embankment or is_pure_pipeline) else True,
             "interval_m": 10.0,
             "grate_length_mm": 500.0,
             "grate_width_mm": 350.0,
@@ -1183,7 +1193,7 @@ def get_default_drainage_system_json(
             "allowable_gutter_depth_mm": 40.0
         },
         "rebar_cage": {
-            "enabled": True,
+            "enabled": False if is_pure_pipeline else True,
             "main_bar_dia_mm": 12.0,
             "spacing_mm": 150.0,
             "distribution_bar_dia_mm": 10.0,
@@ -1195,13 +1205,14 @@ def get_default_drainage_system_json(
             "double_mesh": False
         },
         "concrete_filling": {
-            "enabled": True,
+            "enabled": False if is_pure_pipeline else True,
             "concrete_grade": "M25 Structural Concrete Drainage (IRC 112:2011 min)",
             "backfill_height": "Full Trench Depth Backfill",
             "encasement_required": True,
             "encasement_thickness_mm": 150.0,
             "encasement_grade": "M20 Grade Structural Concrete Cradle"
         },
+        # ===== VEDANT CHANGE drainage_culvert_all_components_and_pipeline_only_pipe END | 16-11-2026 16:30 =====
         "top_cover": {
             "enabled": False,
             "cover_type": "Precast RCC Concrete Cover Slab (Solid Removable)",
@@ -1231,50 +1242,54 @@ def get_default_drainage_system_json(
             "flow_velocity_m_s": 2.99,
             "capacity_safety_factor": 4.03
         },
+        # ===== VEDANT CHANGE drainage_culvert_all_components_and_pipeline_only_pipe START | 16-11-2026 16:30 synchronize components_enabled and selected_components =====
         "components_enabled": {
-            "excavation": True,
-            "bedding": True,
-            "pcc_concrete": True,
+            "excavation": False if is_pure_pipeline else True,
+            "bedding": False if is_pure_pipeline else True,
+            "pcc_concrete": False if is_pure_pipeline else True,
+            "pcc_bedding": False if is_pure_pipeline else True,
             "pipe": True,
             "pipe_wanted": True,
             "pipeline": True,
-            "manhole": not is_embankment,
-            "manholes": not is_embankment,
-            "rebar_cage": True,
-            "rcc_excavation": True,
-            "concrete_filling": True,
-            "concrete_encasement": True,
+            "manhole": False if is_pure_pipeline else not is_embankment,
+            "manholes": False if is_pure_pipeline else not is_embankment,
+            "rebar_cage": False if is_pure_pipeline else True,
+            "rcc_excavation": False if is_pure_pipeline else True,
+            "concrete_filling": False if is_pure_pipeline else True,
+            "concrete_encasement": False if is_pure_pipeline else True,
             "top_cover": False,
             "top_rcc_cover": False,
             "drainage_cover": False,
-            "inlets": True,
-            "water_mouths": True,
+            "inlets": False if is_pure_pipeline else True,
+            "water_mouths": False if is_pure_pipeline else True,
             "embankment": is_embankment,
             "embankment_network": is_embankment,
             "catch_pit": is_embankment
         },
         "selected_components": {
-            "excavation": True,
-            "bedding": True,
-            "pcc_concrete": True,
+            "excavation": False if is_pure_pipeline else True,
+            "bedding": False if is_pure_pipeline else True,
+            "pcc_concrete": False if is_pure_pipeline else True,
+            "pcc_bedding": False if is_pure_pipeline else True,
             "pipe": True,
             "pipe_wanted": True,
             "pipeline": True,
-            "manhole": not is_embankment,
-            "manholes": not is_embankment,
-            "rebar_cage": True,
-            "rcc_excavation": True,
-            "concrete_filling": True,
-            "concrete_encasement": True,
+            "manhole": False if is_pure_pipeline else not is_embankment,
+            "manholes": False if is_pure_pipeline else not is_embankment,
+            "rebar_cage": False if is_pure_pipeline else True,
+            "rcc_excavation": False if is_pure_pipeline else True,
+            "concrete_filling": False if is_pure_pipeline else True,
+            "concrete_encasement": False if is_pure_pipeline else True,
             "top_cover": False,
             "top_rcc_cover": False,
             "drainage_cover": False,
-            "inlets": True,
-            "water_mouths": True,
+            "inlets": False if is_pure_pipeline else True,
+            "water_mouths": False if is_pure_pipeline else True,
             "embankment": is_embankment,
             "embankment_network": is_embankment,
             "catch_pit": is_embankment
         },
+        # ===== VEDANT CHANGE drainage_culvert_all_components_and_pipeline_only_pipe END | 16-11-2026 16:30 =====
         "reference_mode": ref_mode,
         "reference_lane": lane,
         "reference_side": ref_side,
@@ -2503,17 +2518,24 @@ class PipeComponentEditDialog(QDialog):
         form_layout.addRow("Material:", self.mat_combo)
         layout.addWidget(form_frame)
 
+        # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync START | 16-11-2026 15:27 allow applying pipe edits to single object or entire series =====
         btn_box = QHBoxLayout()
         cancel_btn = QPushButton("Cancel")
         cancel_btn.setStyleSheet("background-color: #2b3956; color: #ffffff;")
         cancel_btn.clicked.connect(self.reject)
         btn_box.addWidget(cancel_btn)
 
-        save_btn = QPushButton("✔ Save & Apply to Series")
-        save_btn.setStyleSheet("background-color: #1a73e8; color: #ffffff;")
-        save_btn.clicked.connect(self._on_save_clicked)
+        save_single_btn = QPushButton("✔ Apply to This Object Only")
+        save_single_btn.setStyleSheet("background-color: #00897b; color: #ffffff; padding: 8px 14px; font-weight: bold; border-radius: 4px;")
+        save_single_btn.clicked.connect(lambda: self._on_save_clicked(scope="single"))
+        btn_box.addWidget(save_single_btn)
+
+        save_btn = QPushButton("✔ Apply to Entire Series")
+        save_btn.setStyleSheet("background-color: #1a73e8; color: #ffffff; padding: 8px 14px; font-weight: bold; border-radius: 4px;")
+        save_btn.clicked.connect(lambda: self._on_save_clicked(scope="all"))
         btn_box.addWidget(save_btn)
         layout.addLayout(btn_box)
+        # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync END | 16-11-2026 15:27 =====
 
     # ===== VEDANT CHANGE proper_actor_load_for_angle_and_branch_pipe START | 05-11-2026 16:55 =====
     # Handler to open Add Angle & Branch Pipe dialog directly for selected Pipe
@@ -2544,9 +2566,10 @@ class PipeComponentEditDialog(QDialog):
             print(f"Error opening library: {e}")
             self.show()
 
-    def _on_save_clicked(self):
+    # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync START | 16-11-2026 15:27 support single object or series scope for pipe edits =====
+    def _on_save_clicked(self, scope="single"):
         self.result_data = {
-            "scope": "all",
+            "scope": scope,
             "category": "pipe",
             "is_library_asset": False,
             "values": {
@@ -2558,6 +2581,7 @@ class PipeComponentEditDialog(QDialog):
             "slot": self.target_slot
         }
         self.accept()
+    # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync END | 16-11-2026 15:27 =====
 
 
 # Dedicated separate dialog for Manhole component editing with no value override
@@ -2692,17 +2716,24 @@ class ManholeComponentEditDialog(QDialog):
         form_layout.addRow("Cover Rating:", self.cover_combo)
         layout.addWidget(form_frame)
 
+        # ===== VEDANT CHANGE edit_value_remove_object_fix START | 16-11-2026 11:29 preserve cylindrical and custom objects during edit value =====
         btn_box = QHBoxLayout()
         cancel_btn = QPushButton("Cancel")
         cancel_btn.setStyleSheet("background-color: #2b3956; color: #ffffff;")
         cancel_btn.clicked.connect(self.reject)
         btn_box.addWidget(cancel_btn)
 
-        save_btn = QPushButton("✔ Save & Apply to Series")
-        save_btn.setStyleSheet("background-color: #1a73e8; color: #ffffff;")
-        save_btn.clicked.connect(self._on_save_clicked)
+        save_single_btn = QPushButton("✔ Apply to This Object Only")
+        save_single_btn.setStyleSheet("background-color: #00897b; color: #ffffff; padding: 8px 14px; font-weight: bold; border-radius: 4px;")
+        save_single_btn.clicked.connect(lambda: self._on_save_clicked(scope="single"))
+        btn_box.addWidget(save_single_btn)
+
+        save_btn = QPushButton("✔ Apply to Entire Series")
+        save_btn.setStyleSheet("background-color: #1a73e8; color: #ffffff; padding: 8px 14px; font-weight: bold; border-radius: 4px;")
+        save_btn.clicked.connect(lambda: self._on_save_clicked(scope="all"))
         btn_box.addWidget(save_btn)
         layout.addLayout(btn_box)
+        # ===== VEDANT CHANGE edit_value_remove_object_fix END | 16-11-2026 11:29 =====
 
     def _on_open_library_clicked(self):
         try:
@@ -2733,23 +2764,45 @@ class ManholeComponentEditDialog(QDialog):
             print(f"Error opening add angle dialog from manhole edit: {e}")
     # ===== VEDANT CHANGE proper_actor_load_for_angle_and_branch_pipe END | 05-11-2026 16:55 =====
 
-    def _on_save_clicked(self):
+    # ===== VEDANT CHANGE edit_value_remove_object_fix START | 16-11-2026 11:29 preserve cylindrical and custom objects during edit value =====
+    def _on_save_clicked(self, scope="single"):
+        aid = str(self.current_config.get("asset_id", "") or "").upper()
+        aname = str(self.current_config.get("asset_name", "Manhole Inspection Chamber"))
+        is_cyl = (
+            aid in ('DR-MNH-006', 'DR-MNH-007', 'DR-MNH-008', 'DR-MNH-009') or
+            'cylind' in aname.lower() or 'circular' in aname.lower() or
+            'circular' in str(self.current_config.get('chamber_shape', '')).lower() or
+            'cylind' in str(self.current_config.get('chamber_shape', '')).lower() or
+            (self.dia_spin.value() > 0 and abs(self.dia_spin.value() - 1.5) > 1e-3 and self.dia_spin.value() != self.len_spin.value())
+        )
+        if is_cyl and not aid:
+            aid = "DR-MNH-006"
+            aname = "Precast Cylindrical Manhole (Circular Chamber)"
+
+        vals = {
+            "chamber_length_m": self.len_spin.value(),
+            "chamber_width_m": self.wid_spin.value(),
+            "chamber_diameter_m": self.dia_spin.value(),
+            "wall_thickness_mm": self.thick_spin.value(),
+            "sump_depth_m": self.sump_spin.value(),
+            "interval_m": self.int_spin.value(),
+            "cover_class": self.cover_combo.currentText()
+        }
+        if is_cyl:
+            vals["chamber_shape"] = "cylindrical"
+            vals["is_cylindrical"] = True
+
         self.result_data = {
-            "scope": "all",
+            "scope": scope,
             "category": "manhole",
-            "is_library_asset": False,
-            "values": {
-                "chamber_length_m": self.len_spin.value(),
-                "chamber_width_m": self.wid_spin.value(),
-                "chamber_diameter_m": self.dia_spin.value(),
-                "wall_thickness_mm": self.thick_spin.value(),
-                "sump_depth_m": self.sump_spin.value(),
-                "interval_m": self.int_spin.value(),
-                "cover_class": self.cover_combo.currentText()
-            },
+            "is_library_asset": bool(aid),
+            "asset_id": aid,
+            "asset_name": aname,
+            "values": vals,
             "slot": self.target_slot
         }
         self.accept()
+    # ===== VEDANT CHANGE edit_value_remove_object_fix END | 16-11-2026 11:29 =====
 
 
 # Dedicated separate dialog for Inlet / Mouth component editing with no value override
@@ -2831,17 +2884,24 @@ class InletComponentEditDialog(QDialog):
 
         layout.addWidget(form_frame)
 
+        # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync START | 16-11-2026 15:27 allow applying pipe edits to single object or entire series =====
         btn_box = QHBoxLayout()
         cancel_btn = QPushButton("Cancel")
         cancel_btn.setStyleSheet("background-color: #2b3956; color: #ffffff;")
         cancel_btn.clicked.connect(self.reject)
         btn_box.addWidget(cancel_btn)
 
-        save_btn = QPushButton("✔ Save & Apply to Series")
-        save_btn.setStyleSheet("background-color: #1a73e8; color: #ffffff;")
-        save_btn.clicked.connect(self._on_save_clicked)
+        save_single_btn = QPushButton("✔ Apply to This Object Only")
+        save_single_btn.setStyleSheet("background-color: #00897b; color: #ffffff; padding: 8px 14px; font-weight: bold; border-radius: 4px;")
+        save_single_btn.clicked.connect(lambda: self._on_save_clicked(scope="single"))
+        btn_box.addWidget(save_single_btn)
+
+        save_btn = QPushButton("✔ Apply to Entire Series")
+        save_btn.setStyleSheet("background-color: #1a73e8; color: #ffffff; padding: 8px 14px; font-weight: bold; border-radius: 4px;")
+        save_btn.clicked.connect(lambda: self._on_save_clicked(scope="all"))
         btn_box.addWidget(save_btn)
         layout.addLayout(btn_box)
+        # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync END | 16-11-2026 15:27 =====
 
     def _on_open_library_clicked(self):
         try:
@@ -2859,9 +2919,10 @@ class InletComponentEditDialog(QDialog):
             print(f"Error opening library: {e}")
             self.show()
 
-    def _on_save_clicked(self):
+    # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync START | 16-11-2026 15:27 support single object or series scope for inlet edits =====
+    def _on_save_clicked(self, scope="single"):
         self.result_data = {
-            "scope": "all",
+            "scope": scope,
             "category": "inlet",
             "is_library_asset": False,
             "values": {
@@ -2875,6 +2936,7 @@ class InletComponentEditDialog(QDialog):
             "slot": self.target_slot
         }
         self.accept()
+    # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync END | 16-11-2026 15:27 =====
 # ===== VEDANT CHANGE dedicated_separate_component_edit_dialogs END | 04-11-2026 17:02 =====
 
 # ===== VEDANT CHANGE comprehensive_drainage_component_edit_dialogs START | 05-11-2026 12:45 =====
@@ -3040,17 +3102,24 @@ class ExcavationComponentEditDialog(QDialog):
 
         layout.addWidget(form_frame)
 
+        # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync START | 16-11-2026 15:27 allow applying pipe edits to single object or entire series =====
         btn_box = QHBoxLayout()
         cancel_btn = QPushButton("Cancel")
         cancel_btn.setStyleSheet("background-color: #2b3956; color: #ffffff;")
         cancel_btn.clicked.connect(self.reject)
         btn_box.addWidget(cancel_btn)
 
-        save_btn = QPushButton("✔ Save & Apply to Series")
-        save_btn.setStyleSheet("background-color: #1a73e8; color: #ffffff;")
-        save_btn.clicked.connect(self._on_save_clicked)
+        save_single_btn = QPushButton("✔ Apply to This Object Only")
+        save_single_btn.setStyleSheet("background-color: #00897b; color: #ffffff; padding: 8px 14px; font-weight: bold; border-radius: 4px;")
+        save_single_btn.clicked.connect(lambda: self._on_save_clicked(scope="single"))
+        btn_box.addWidget(save_single_btn)
+
+        save_btn = QPushButton("✔ Apply to Entire Series")
+        save_btn.setStyleSheet("background-color: #1a73e8; color: #ffffff; padding: 8px 14px; font-weight: bold; border-radius: 4px;")
+        save_btn.clicked.connect(lambda: self._on_save_clicked(scope="all"))
         btn_box.addWidget(save_btn)
         layout.addLayout(btn_box)
+        # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync END | 16-11-2026 15:27 =====
 
     def _on_open_library_clicked(self):
         try:
@@ -3068,9 +3137,10 @@ class ExcavationComponentEditDialog(QDialog):
             print(f"Error opening library: {e}")
             self.show()
 
-    def _on_save_clicked(self):
+    # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync START | 16-11-2026 15:27 support single object or series scope for excavation edits =====
+    def _on_save_clicked(self, scope="single"):
         self.result_data = {
-            "scope": "all",
+            "scope": scope,
             "category": "excavation",
             "is_library_asset": False,
             "values": {
@@ -3093,6 +3163,7 @@ class ExcavationComponentEditDialog(QDialog):
             "slot": self.target_slot
         }
         self.accept()
+    # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync END | 16-11-2026 15:27 =====
 
 
 class BeddingComponentEditDialog(QDialog):
@@ -3197,17 +3268,24 @@ class BeddingComponentEditDialog(QDialog):
         form_layout.addRow("Bedding / Cradle Type:", self.cradle_combo)
         layout.addWidget(form_frame)
 
+        # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync START | 16-11-2026 15:27 allow applying pipe edits to single object or entire series =====
         btn_box = QHBoxLayout()
         cancel_btn = QPushButton("Cancel")
         cancel_btn.setStyleSheet("background-color: #2b3956; color: #ffffff;")
         cancel_btn.clicked.connect(self.reject)
         btn_box.addWidget(cancel_btn)
 
-        save_btn = QPushButton("✔ Save & Apply to Series")
-        save_btn.setStyleSheet("background-color: #1a73e8; color: #ffffff;")
-        save_btn.clicked.connect(self._on_save_clicked)
+        save_single_btn = QPushButton("✔ Apply to This Object Only")
+        save_single_btn.setStyleSheet("background-color: #00897b; color: #ffffff; padding: 8px 14px; font-weight: bold; border-radius: 4px;")
+        save_single_btn.clicked.connect(lambda: self._on_save_clicked(scope="single"))
+        btn_box.addWidget(save_single_btn)
+
+        save_btn = QPushButton("✔ Apply to Entire Series")
+        save_btn.setStyleSheet("background-color: #1a73e8; color: #ffffff; padding: 8px 14px; font-weight: bold; border-radius: 4px;")
+        save_btn.clicked.connect(lambda: self._on_save_clicked(scope="all"))
         btn_box.addWidget(save_btn)
         layout.addLayout(btn_box)
+        # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync END | 16-11-2026 15:27 =====
 
     def _on_open_library_clicked(self):
         try:
@@ -3225,9 +3303,10 @@ class BeddingComponentEditDialog(QDialog):
             print(f"Error opening library: {e}")
             self.show()
 
-    def _on_save_clicked(self):
+    # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync START | 16-11-2026 15:27 support single object or series scope for bedding edits =====
+    def _on_save_clicked(self, scope="single"):
         self.result_data = {
-            "scope": "all",
+            "scope": scope,
             "category": "bedding",
             "is_library_asset": False,
             "values": {
@@ -3239,6 +3318,7 @@ class BeddingComponentEditDialog(QDialog):
             "slot": self.target_slot
         }
         self.accept()
+    # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync END | 16-11-2026 15:27 =====
 
 
 class CoverSlabComponentEditDialog(QDialog):
@@ -3343,17 +3423,24 @@ class CoverSlabComponentEditDialog(QDialog):
         form_layout.addRow("Reinforcement / Steel Grade:", self.steel_combo)
         layout.addWidget(form_frame)
 
+        # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync START | 16-11-2026 15:27 allow applying pipe edits to single object or entire series =====
         btn_box = QHBoxLayout()
         cancel_btn = QPushButton("Cancel")
         cancel_btn.setStyleSheet("background-color: #2b3956; color: #ffffff;")
         cancel_btn.clicked.connect(self.reject)
         btn_box.addWidget(cancel_btn)
 
-        save_btn = QPushButton("✔ Save & Apply to Series")
-        save_btn.setStyleSheet("background-color: #1a73e8; color: #ffffff;")
-        save_btn.clicked.connect(self._on_save_clicked)
+        save_single_btn = QPushButton("✔ Apply to This Object Only")
+        save_single_btn.setStyleSheet("background-color: #00897b; color: #ffffff; padding: 8px 14px; font-weight: bold; border-radius: 4px;")
+        save_single_btn.clicked.connect(lambda: self._on_save_clicked(scope="single"))
+        btn_box.addWidget(save_single_btn)
+
+        save_btn = QPushButton("✔ Apply to Entire Series")
+        save_btn.setStyleSheet("background-color: #1a73e8; color: #ffffff; padding: 8px 14px; font-weight: bold; border-radius: 4px;")
+        save_btn.clicked.connect(lambda: self._on_save_clicked(scope="all"))
         btn_box.addWidget(save_btn)
         layout.addLayout(btn_box)
+        # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync END | 16-11-2026 15:27 =====
 
     def _on_open_library_clicked(self):
         try:
@@ -3371,9 +3458,10 @@ class CoverSlabComponentEditDialog(QDialog):
             print(f"Error opening library: {e}")
             self.show()
 
-    def _on_save_clicked(self):
+    # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync START | 16-11-2026 15:27 support single object or series scope for cover slab edits =====
+    def _on_save_clicked(self, scope="single"):
         self.result_data = {
-            "scope": "all",
+            "scope": scope,
             "category": "cover",
             "is_library_asset": False,
             "values": {
@@ -3386,6 +3474,7 @@ class CoverSlabComponentEditDialog(QDialog):
             "slot": self.target_slot
         }
         self.accept()
+    # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync END | 16-11-2026 15:27 =====
 
 
 class CatchpitComponentEditDialog(QDialog):
@@ -3498,17 +3587,24 @@ class CatchpitComponentEditDialog(QDialog):
         form_layout.addRow("Feeder Pipe Diameter:", self.feeder_spin)
         layout.addWidget(form_frame)
 
+        # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync START | 16-11-2026 15:27 allow applying pipe edits to single object or entire series =====
         btn_box = QHBoxLayout()
         cancel_btn = QPushButton("Cancel")
         cancel_btn.setStyleSheet("background-color: #2b3956; color: #ffffff;")
         cancel_btn.clicked.connect(self.reject)
         btn_box.addWidget(cancel_btn)
 
-        save_btn = QPushButton("✔ Save & Apply to Series")
-        save_btn.setStyleSheet("background-color: #1a73e8; color: #ffffff;")
-        save_btn.clicked.connect(self._on_save_clicked)
+        save_single_btn = QPushButton("✔ Apply to This Object Only")
+        save_single_btn.setStyleSheet("background-color: #00897b; color: #ffffff; padding: 8px 14px; font-weight: bold; border-radius: 4px;")
+        save_single_btn.clicked.connect(lambda: self._on_save_clicked(scope="single"))
+        btn_box.addWidget(save_single_btn)
+
+        save_btn = QPushButton("✔ Apply to Entire Series")
+        save_btn.setStyleSheet("background-color: #1a73e8; color: #ffffff; padding: 8px 14px; font-weight: bold; border-radius: 4px;")
+        save_btn.clicked.connect(lambda: self._on_save_clicked(scope="all"))
         btn_box.addWidget(save_btn)
         layout.addLayout(btn_box)
+        # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync END | 16-11-2026 15:27 =====
 
     def _on_open_library_clicked(self):
         try:
@@ -3526,9 +3622,10 @@ class CatchpitComponentEditDialog(QDialog):
             print(f"Error opening library: {e}")
             self.show()
 
-    def _on_save_clicked(self):
+    # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync START | 16-11-2026 15:27 support single object or series scope for catchpit edits =====
+    def _on_save_clicked(self, scope="single"):
         self.result_data = {
-            "scope": "all",
+            "scope": scope,
             "category": "catchpit",
             "is_library_asset": False,
             "values": {
@@ -3542,6 +3639,7 @@ class CatchpitComponentEditDialog(QDialog):
             "slot": self.target_slot
         }
         self.accept()
+    # ===== VEDANT CHANGE single_edit_and_temp_remove_component_json_sync END | 16-11-2026 15:27 =====
 # ===== VEDANT CHANGE comprehensive_drainage_component_edit_dialogs END | 05-11-2026 12:45 =====
 
 
@@ -4312,7 +4410,11 @@ class AddDrainageSystemDialog(QDialog):
             lane = None
             side = str(target_val or "Right")
 
-        selected_pid = self.cmb_pipe_type.currentData() or self.asset_data.get("id", "SYS-DR-001")
+        # ===== VEDANT CHANGE drainage_culvert_all_components_and_pipeline_only_pipe START | 16-11-2026 16:30 preserve drainage culvert vs pipeline system identity =====
+        orig_aid = str(self.asset_data.get("id", "SYS-DR-001"))
+        is_drainage_system = orig_aid.startswith("SYS-DR-") or "drainage" in str(self.asset_data.get("name", "")).lower()
+        selected_pid = self.cmb_pipe_type.currentData() or orig_aid
+        target_asset_id = orig_aid if is_drainage_system else selected_pid
 
         # Resolve standard default engineering dimensions directly based on selected pipe type
         if selected_pid == "SYS-PIP-002" or "steel" in selected_pid.lower():
@@ -4348,7 +4450,7 @@ class AddDrainageSystemDialog(QDialog):
 
         # Generate standard default JSON
         default_json = get_default_drainage_system_json(
-            asset_id=selected_pid,
+            asset_id=target_asset_id,
             from_ch=from_ch,
             to_ch=to_ch,
             pipelayer_name=pipelayer_name,
@@ -4362,6 +4464,7 @@ class AddDrainageSystemDialog(QDialog):
             start_km=self.road_start_km,
             end_km=self.road_end_km
         )
+        # ===== VEDANT CHANGE drainage_culvert_all_components_and_pipeline_only_pipe END | 16-11-2026 16:30 =====
 
         self.result_data = {
             "system_json": default_json,
