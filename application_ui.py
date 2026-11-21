@@ -1401,8 +1401,10 @@ class ApplicationUI(QMainWindow):
                 margin: 5px;
             }
         """)
-        self.three_D_frame.setMinimumHeight(360)
-        self.three_D_frame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        # ===== VEDANT CHANGE stable_ui_preserve_panels START | 18-11-2026 10:53 proper stable width and dynamic sizing for 3D Layers frame =====
+        self.three_D_frame.setMinimumWidth(330)
+        self.three_D_frame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        # // VEDANT CHANGE stable_ui_preserve_panels END | 18-11-2026 10:53
         three_D_layout = QVBoxLayout(self.three_D_frame)
         self.three_D_frame.setVisible(False)
 
@@ -1422,8 +1424,10 @@ class ApplicationUI(QMainWindow):
         three_D_scroll = QScrollArea()
         three_D_scroll.setWidgetResizable(True)
         three_D_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        three_D_scroll.setMinimumHeight(300)
-        three_D_scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        # ===== VEDANT CHANGE stable_ui_preserve_panels START | 18-11-2026 10:53 dynamic height and scroll policy for 3D Layers =====
+        three_D_scroll.setMinimumHeight(0)
+        three_D_scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        # // VEDANT CHANGE stable_ui_preserve_panels END | 18-11-2026 10:53
         three_D_scroll.setStyleSheet("""
             QScrollArea { background-color: white; border: none; }
             QScrollBar:vertical {
@@ -1443,12 +1447,17 @@ class ApplicationUI(QMainWindow):
         """)
         
         three_D_content = QWidget()
+        three_D_content.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         self.three_D_layers_layout = QVBoxLayout(three_D_content)
         self.three_D_layers_layout.setAlignment(Qt.AlignTop)
         self.three_D_layers_layout.setSpacing(6)
         self.three_D_layers_layout.addStretch()  # Push items to top
         
         three_D_scroll.setWidget(three_D_content)
+        # ===== VEDANT CHANGE stable_ui_preserve_panels START | 18-11-2026 10:53 save scroll area references for 3D layers =====
+        self.three_D_scroll = three_D_scroll
+        self.three_D_content = three_D_content
+        # // VEDANT CHANGE stable_ui_preserve_panels END | 18-11-2026 10:53
         three_D_layout.addWidget(three_D_scroll)
 
         # ---------------------------------------------------------------------------
@@ -5854,6 +5863,33 @@ class ApplicationUI(QMainWindow):
         # Shrink/grow the frame itself to match
         if hasattr(self, 'two_D_frame'):
             self.two_D_frame.adjustSize()
+
+    # ===== VEDANT CHANGE stable_ui_preserve_panels START | 18-11-2026 10:53 dynamic content-driven height update for 3D Layers frame =====
+    def _update_three_D_scroll_height(self):
+        """
+        Dynamically resize the 3D layers scroll area to exactly fit its
+        content. Scrollbar only appears when entries overflow the maximum allowed height.
+        """
+        if not hasattr(self, 'three_D_content') or not hasattr(self, 'three_D_scroll') or not hasattr(self, 'three_D_layers_layout'):
+            return
+
+        row_count = max(1, self.three_D_layers_layout.count() - 1)
+        needed_height = row_count * 50 + 20
+        MAX_HEIGHT = 350
+        capped_height = min(needed_height, MAX_HEIGHT)
+
+        if needed_height > MAX_HEIGHT:
+            self.three_D_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        else:
+            self.three_D_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+
+        final_height = max(50, capped_height)
+        self.three_D_scroll.setMinimumHeight(final_height)
+        self.three_D_scroll.setMaximumHeight(final_height)
+
+        if hasattr(self, 'three_D_frame'):
+            self.three_D_frame.adjustSize()
+    # // VEDANT CHANGE stable_ui_preserve_panels END | 18-11-2026 10:53
 
 
 class WorksheetExistsDialog(QDialog):

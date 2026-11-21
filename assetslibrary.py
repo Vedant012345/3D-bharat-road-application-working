@@ -2491,14 +2491,27 @@ class PipeComponentEditDialog(QDialog):
         self.thick_spin.setRange(10.0, 400.0)
         self.thick_spin.setSingleStep(5.0)
         self.thick_spin.setSuffix(" mm")
-        self.thick_spin.setValue(float(self.current_config.get("wall_thickness_mm", 230.0)))
+        # VEDANT CHANGE match_concrete_pipe_actor_and_isolate_slot START | 20-11-2026 11:45 default to actual pipe thickness instead of 230
+        init_thick = float(self.current_config.get("wall_thickness_mm") or self.current_config.get("pipe_thickness_mm") or 125.0)
+        self.thick_spin.setValue(init_thick)
+        # VEDANT CHANGE match_concrete_pipe_actor_and_isolate_slot END | 20-11-2026 11:45
         form_layout.addRow("Wall Thickness:", self.thick_spin)
 
         self.len_spin = QDoubleSpinBox()
         self.len_spin.setRange(0.5, 12.0)
         self.len_spin.setSingleStep(0.5)
         self.len_spin.setSuffix(" m")
-        self.len_spin.setValue(float(self.current_config.get("segment_length_m", 3.5)))
+        # VEDANT CHANGE match_concrete_pipe_actor_and_isolate_slot START | 20-11-2026 11:00 preserve actual slot span length as initial value
+        init_seg_len = 2.5
+        if self.target_slot and hasattr(self.target_slot, '_pipe_span') and self.target_slot._pipe_span:
+            try:
+                sp_len = float(self.target_slot._pipe_span[1]) - float(self.target_slot._pipe_span[0])
+                if sp_len > 0.2:
+                    init_seg_len = round(sp_len, 2)
+            except Exception:
+                pass
+        self.len_spin.setValue(float(self.current_config.get("segment_length_m", init_seg_len)))
+        # VEDANT CHANGE match_concrete_pipe_actor_and_isolate_slot END | 20-11-2026 11:00
         form_layout.addRow("Segment Length:", self.len_spin)
 
         self.mat_combo = QComboBox()
@@ -2686,6 +2699,16 @@ class ManholeComponentEditDialog(QDialog):
         self.thick_spin.setValue(float(self.current_config.get("wall_thickness_mm", 230.0)))
         form_layout.addRow("Wall Thickness:", self.thick_spin)
 
+        # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 user configurable outlet hole diameter
+        self.hole_dia_spin = QDoubleSpinBox()
+        self.hole_dia_spin.setRange(150.0, 3000.0)
+        self.hole_dia_spin.setSingleStep(50.0)
+        self.hole_dia_spin.setSuffix(" mm")
+        init_hole = float(self.current_config.get("outlet_hole_dia_mm") or self.current_config.get("internal_diameter_mm", 1200.0))
+        self.hole_dia_spin.setValue(init_hole)
+        form_layout.addRow("Outlet / Knockout Hole Dia:", self.hole_dia_spin)
+        # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
+
         self.sump_spin = QDoubleSpinBox()
         self.sump_spin.setRange(0.1, 3.0)
         self.sump_spin.setSingleStep(0.1)
@@ -2786,7 +2809,10 @@ class ManholeComponentEditDialog(QDialog):
             "wall_thickness_mm": self.thick_spin.value(),
             "sump_depth_m": self.sump_spin.value(),
             "interval_m": self.int_spin.value(),
-            "cover_class": self.cover_combo.currentText()
+            "cover_class": self.cover_combo.currentText(),
+            # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 store outlet hole diameter
+            "outlet_hole_dia_mm": float(self.hole_dia_spin.value()),
+            # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
         }
         if is_cyl:
             vals["chamber_shape"] = "cylindrical"
@@ -2799,10 +2825,232 @@ class ManholeComponentEditDialog(QDialog):
             "asset_id": aid,
             "asset_name": aname,
             "values": vals,
-            "slot": self.target_slot
+            "slot": self.target_slot,
+            "asset": {
+                "id": aid,
+                "name": aname,
+                "category": "manhole",
+                "chamber_shape": "cylindrical" if is_cyl else "rectangular",
+                "is_cylindrical": is_cyl
+            } if aid else None
         }
         self.accept()
     # ===== VEDANT CHANGE edit_value_remove_object_fix END | 16-11-2026 11:29 =====
+
+
+# ===== VEDANT CHANGE cylindrical_manhole_edit_and_suppress_isolation_fix START | 20-11-2026 09:46 dedicated edit dialog for precast cylindrical circular manholes =====
+class CylindricalManholeComponentEditDialog(QDialog):
+    """Dedicated configuration dialog for Precast Cylindrical Manhole (Circular Inspection Chamber)."""
+    def __init__(self, current_config=None, target_slot=None, parent=None):
+        super().__init__(parent)
+        self.current_config = current_config or {}
+        self.target_slot = target_slot
+        self.result_data = None
+        self._init_ui()
+
+    def _init_ui(self):
+        aid = str(self.current_config.get("asset_id", "") or "DR-MNH-006").upper()
+        aname = str(self.current_config.get("asset_name", "") or "Precast Cylindrical Manhole (Circular Chamber)")
+        self.setWindowTitle(f"Configure: {aname}")
+        self.setModal(True)
+        self.setMinimumWidth(480)
+        self.setStyleSheet("""
+            QDialog { background-color: #0b1329; color: #ffffff; font-family: 'Segoe UI', Arial, sans-serif; }
+            QLabel { color: #e0e6ed; font-size: 12px; }
+            QDoubleSpinBox, QComboBox {
+                background-color: #16213e; color: #ffffff; border: 1px solid #1f4068;
+                border-radius: 4px; padding: 5px 8px; font-size: 13px;
+            }
+            QPushButton { border-radius: 4px; font-weight: 600; font-size: 13px; padding: 8px 16px; }
+        """)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(14)
+
+        header = QFrame()
+        header.setStyleSheet("background-color: #16213e; border: 1px solid #1f4068; border-radius: 6px; padding: 10px;")
+        h_outer = QHBoxLayout(header)
+        h_outer.setContentsMargins(10, 8, 10, 8)
+        h_layout = QVBoxLayout()
+        tag_lbl = QLabel(f"<b>DRAINAGE STRUCTURE</b> • Circular Chamber ({aid})")
+        tag_lbl.setStyleSheet("color: #4da8da; font-size: 11px;")
+        h_layout.addWidget(tag_lbl)
+        title_lbl = QLabel(aname)
+        title_lbl.setStyleSheet("color: #ffffff; font-size: 15px; font-weight: bold;")
+        h_layout.addWidget(title_lbl)
+        h_outer.addLayout(h_layout, 1)
+
+        add_angle_btn = QPushButton("📐 Add Angle / Connect Pipe", header)
+        add_angle_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #0284c7; color: #ffffff; border: 1px solid #38bdf8;
+                border-radius: 4px; font-size: 11px; padding: 6px 12px; font-weight: 600;
+            }
+            QPushButton:hover { background-color: #0369a1; color: #ffffff; }
+        """)
+        add_angle_btn.clicked.connect(self._on_add_angle_clicked)
+        h_outer.addWidget(add_angle_btn, 0, Qt.AlignVCenter | Qt.AlignRight)
+
+        open_lib_btn = QPushButton("📦 Open Assets Library", header)
+        open_lib_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #1f4068; color: #e0e6ed; border: 1px solid #2b588e;
+                border-radius: 4px; font-size: 11px; padding: 6px 12px; font-weight: 600;
+            }
+            QPushButton:hover { background-color: #1a73e8; color: #ffffff; }
+        """)
+        open_lib_btn.clicked.connect(self._on_open_library_clicked)
+        h_outer.addWidget(open_lib_btn, 0, Qt.AlignVCenter | Qt.AlignRight)
+        layout.addWidget(header)
+
+        form_frame = QFrame()
+        form_frame.setStyleSheet("background-color: #121c38; border-radius: 6px; padding: 12px;")
+        form_layout = QFormLayout(form_frame)
+        form_layout.setSpacing(12)
+
+        self.dia_spin = QDoubleSpinBox()
+        self.dia_spin.setRange(0.6, 6.0)
+        self.dia_spin.setSingleStep(0.1)
+        self.dia_spin.setSuffix(" m")
+        init_dia = float(self.current_config.get("chamber_diameter_m") or self.current_config.get("chamber_length_m", 1.5))
+        self.dia_spin.setValue(init_dia)
+        form_layout.addRow("Chamber Diameter (Cylindrical):", self.dia_spin)
+
+        self.thick_spin = QDoubleSpinBox()
+        self.thick_spin.setRange(50.0, 500.0)
+        self.thick_spin.setSingleStep(10.0)
+        self.thick_spin.setSuffix(" mm")
+        self.thick_spin.setValue(float(self.current_config.get("wall_thickness_mm", 150.0)))
+        form_layout.addRow("Wall Thickness:", self.thick_spin)
+
+        # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 user configurable outlet hole diameter
+        self.hole_dia_spin = QDoubleSpinBox()
+        self.hole_dia_spin.setRange(150.0, 3000.0)
+        self.hole_dia_spin.setSingleStep(50.0)
+        self.hole_dia_spin.setSuffix(" mm")
+        init_hole = float(self.current_config.get("outlet_hole_dia_mm") or self.current_config.get("internal_diameter_mm", 1200.0))
+        self.hole_dia_spin.setValue(init_hole)
+        form_layout.addRow("Outlet / Knockout Hole Dia:", self.hole_dia_spin)
+        # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
+
+        self.sump_spin = QDoubleSpinBox()
+        self.sump_spin.setRange(0.0, 3.0)
+        self.sump_spin.setSingleStep(0.1)
+        self.sump_spin.setSuffix(" m")
+        self.sump_spin.setValue(float(self.current_config.get("sump_depth_m", 0.3)))
+        form_layout.addRow("Silt Sump Depth:", self.sump_spin)
+
+        self.int_spin = QDoubleSpinBox()
+        self.int_spin.setRange(5.0, 100.0)
+        self.int_spin.setSingleStep(5.0)
+        self.int_spin.setSuffix(" m")
+        self.int_spin.setValue(float(self.current_config.get("interval_m", 30.0)))
+        form_layout.addRow("Interval Spacing:", self.int_spin)
+
+        self.cover_combo = QComboBox()
+        cov_opts = [
+            "Class D400 (40 Tonne Heavy Duty - Road Carriageway)",
+            "Class C250 (25 Tonne Medium Duty - Kerb & Footpath)",
+            "Class B125 (12.5 Tonne Light Duty - Pedestrian)",
+            "Class E600 (60 Tonne Extra Heavy Duty - Ports & Airports)"
+        ]
+        self.cover_combo.addItems(cov_opts)
+        cur_cov = str(self.current_config.get("cover_class", "")).lower()
+        for i, opt in enumerate(cov_opts):
+            if opt.lower()[:10] in cur_cov:
+                self.cover_combo.setCurrentIndex(i)
+                break
+        form_layout.addRow("Cover Rating:", self.cover_combo)
+        layout.addWidget(form_frame)
+
+        btn_box = QHBoxLayout()
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.setStyleSheet("background-color: #2b3956; color: #ffffff;")
+        cancel_btn.clicked.connect(self.reject)
+        btn_box.addWidget(cancel_btn)
+
+        save_single_btn = QPushButton("✔ Apply to This Object Only")
+        save_single_btn.setStyleSheet("background-color: #00897b; color: #ffffff; padding: 8px 14px; font-weight: bold; border-radius: 4px;")
+        save_single_btn.clicked.connect(lambda: self._on_save_clicked(scope="single"))
+        btn_box.addWidget(save_single_btn)
+
+        save_btn = QPushButton("✔ Apply to Entire Series")
+        save_btn.setStyleSheet("background-color: #1a73e8; color: #ffffff; padding: 8px 14px; font-weight: bold; border-radius: 4px;")
+        save_btn.clicked.connect(lambda: self._on_save_clicked(scope="all"))
+        btn_box.addWidget(save_btn)
+        layout.addLayout(btn_box)
+
+    def _on_open_library_clicked(self):
+        try:
+            from assetslibrary import DrainageAssetsLibraryDialog
+            lib_dlg = DrainageAssetsLibraryDialog(parent=self)
+            if hasattr(lib_dlg, 'set_target_slot'):
+                lib_dlg.set_target_slot(self.target_slot, is_edit_mode=True)
+            self.hide()
+            if lib_dlg.exec_() == QDialog.Accepted and getattr(lib_dlg, 'config_result', None):
+                self.result_data = lib_dlg.config_result
+                self.accept()
+                return
+            self.show()
+        except Exception as e:
+            print(f"Error opening library: {e}")
+            self.show()
+
+    def _on_add_angle_clicked(self):
+        try:
+            from assetslibrary import AddAngleBranchDialog
+            dlg = AddAngleBranchDialog(target_actor=self.target_slot, current_drainage_data=self.current_config, parent=self)
+            if dlg.exec_() == QDialog.Accepted and dlg.result_data:
+                self.result_data = dlg.result_data
+                self.accept()
+        except Exception as e:
+            print(f"Error opening add angle dialog from cylindrical manhole edit: {e}")
+
+    def _on_save_clicked(self, scope="single"):
+        aid = str(self.current_config.get("asset_id", "") or "").upper()
+        if not aid or aid not in ('DR-MNH-006', 'DR-MNH-007', 'DR-MNH-008', 'DR-MNH-009'):
+            aid = "DR-MNH-006"
+        aname = str(self.current_config.get("asset_name", "") or "Precast Cylindrical Manhole (Circular Chamber)")
+
+        dia_val = float(self.dia_spin.value())
+        vals = {
+            "chamber_diameter_m": dia_val,
+            "chamber_length_m": dia_val,
+            "chamber_width_m": dia_val,
+            "wall_thickness_mm": self.thick_spin.value(),
+            "sump_depth_m": self.sump_spin.value(),
+            "interval_m": self.int_spin.value(),
+            "cover_class": self.cover_combo.currentText(),
+            # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 store outlet hole diameter
+            "outlet_hole_dia_mm": float(self.hole_dia_spin.value()),
+            # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
+            "chamber_shape": "cylindrical",
+            "is_cylindrical": True
+        }
+        # VEDANT CHANGE interactive_mouse_turn_object START | 20-11-2026 10:20 preserve rotation angle
+        if "rotation_deg" in self.current_config:
+            vals["rotation_deg"] = float(self.current_config.get("rotation_deg", 0.0))
+            vals["angle_deg"] = float(self.current_config.get("rotation_deg", 0.0))
+        # VEDANT CHANGE interactive_mouse_turn_object END | 20-11-2026 10:20
+
+        self.result_data = {
+            "scope": scope,
+            "category": "manhole",
+            "is_library_asset": True,
+            "asset_id": aid,
+            "asset_name": aname,
+            "values": vals,
+            "slot": self.target_slot,
+            "asset": {
+                "id": aid,
+                "name": aname,
+                "category": "manhole",
+                "chamber_shape": "cylindrical",
+                "is_cylindrical": True
+            }
+        }
+        self.accept()
+# ===== VEDANT CHANGE cylindrical_manhole_edit_and_suppress_isolation_fix END | 20-11-2026 09:46 =====
 
 
 # Dedicated separate dialog for Inlet / Mouth component editing with no value override
@@ -4120,8 +4368,9 @@ class AddDrainageSystemDialog(QDialog):
         while viewer and not hasattr(viewer, 'current_worksheet_name') and not hasattr(viewer, 'WORKSHEETS_BASE_DIR'):
             viewer = getattr(viewer, 'parent', lambda: None)()
 
+        # ===== VEDANT CHANGE pipelayer_show_only_if_available_in_worksheet START | 18-11-2026 14:47 do not hardcode pipelayer1 or pipelayer2, show only worksheet layers =====
         avail_pipelayers = []
-        default_pipelayer = "pipelayer1"
+        default_pipelayer = ""
         ws_name = getattr(viewer, 'current_worksheet_name', '') if viewer else ''
         base_dir = getattr(viewer, 'WORKSHEETS_BASE_DIR', '') if viewer else ''
         user_id = str(getattr(viewer, 'current_user_id', '126158')) if viewer else '126158'
@@ -4129,8 +4378,10 @@ class AddDrainageSystemDialog(QDialog):
         pipe_dir_cand = []
         if base_dir and ws_name:
             pipe_dir_cand.append(os.path.join(base_dir, ws_name, "pipeline"))
+            pipe_dir_cand.append(os.path.join(base_dir, ws_name, "pipelines"))
         if ws_name:
             pipe_dir_cand.append(os.path.join(r"C:\3D_Tool\user", user_id, "road", ws_name, "pipeline"))
+            pipe_dir_cand.append(os.path.join(r"C:\3D_Tool\user", user_id, "road", ws_name, "pipelines"))
 
         for pd in pipe_dir_cand:
             if os.path.exists(pd):
@@ -4142,23 +4393,36 @@ class AddDrainageSystemDialog(QDialog):
                 except Exception:
                     pass
 
+        # Also discover direct pipeline folders in worksheet root containing pipeline_material_config.json
+        if base_dir and ws_name:
+            ws_root = os.path.join(base_dir, ws_name)
+            if os.path.exists(ws_root):
+                try:
+                    for d in os.listdir(ws_root):
+                        sub_p = os.path.join(ws_root, d)
+                        if os.path.isdir(sub_p) and d not in ["designs", "construction", "merger", "measurements", "pipeline", "pipelines"]:
+                            if os.path.exists(os.path.join(sub_p, "pipeline_material_config.json")) or "pipe" in d.lower():
+                                if d not in avail_pipelayers:
+                                    avail_pipelayers.append(d)
+                except Exception:
+                    pass
+
         # Sort pipelayers naturally
         def _sort_key(name):
             import re
             m = re.search(r'\d+', name)
             return (int(m.group()) if m else 999, name)
         avail_pipelayers.sort(key=_sort_key)
-
-        if not avail_pipelayers:
-            avail_pipelayers = ["pipelayer1"]
+        self.avail_pipelayers = avail_pipelayers
 
         cur_layer_name = str(getattr(viewer, 'current_layer_name', '') or getattr(viewer, 'current_pipeline_layer_name', ''))
         if cur_layer_name and cur_layer_name in avail_pipelayers:
             default_pipelayer = cur_layer_name
-        elif "pipelayer2" in avail_pipelayers:
-            default_pipelayer = "pipelayer2"
-        else:
+        elif avail_pipelayers:
             default_pipelayer = avail_pipelayers[0]
+        else:
+            default_pipelayer = ""
+        # // VEDANT CHANGE pipelayer_show_only_if_available_in_worksheet END | 18-11-2026 14:47
 
         # Scan road length and available lanes
         self.road_start_km, self.road_end_km, road_start_ch, max_road_ch, available_lanes = self._scan_road_design_lanes_and_length(viewer)
@@ -4170,15 +4434,21 @@ class AddDrainageSystemDialog(QDialog):
         f_align.setContentsMargins(14, 16, 14, 14)
         f_align.setSpacing(10)
 
+        # ===== VEDANT CHANGE pipelayer_show_only_if_available_in_worksheet START | 18-11-2026 14:47 populate strictly available pipelayers or disable if none =====
         # Target Pipelayer (strictly available pipelayers dropdown)
         self.cmb_pipelayer = QComboBox()
         self.cmb_pipelayer.setEditable(False)
-        for pl in avail_pipelayers:
-            self.cmb_pipelayer.addItem(pl)
-        idx = self.cmb_pipelayer.findText(default_pipelayer)
-        if idx >= 0:
-            self.cmb_pipelayer.setCurrentIndex(idx)
+        if avail_pipelayers:
+            for pl in avail_pipelayers:
+                self.cmb_pipelayer.addItem(pl)
+            idx = self.cmb_pipelayer.findText(default_pipelayer)
+            if idx >= 0:
+                self.cmb_pipelayer.setCurrentIndex(idx)
+        else:
+            self.cmb_pipelayer.addItem("No Pipeline Layer Available")
+            self.cmb_pipelayer.setEnabled(False)
         f_align.addRow("Target Pipelayer:", self.cmb_pipelayer)
+        # // VEDANT CHANGE pipelayer_show_only_if_available_in_worksheet END | 18-11-2026 14:47
 
         # Chainage range
         ch_box = QHBoxLayout()
@@ -4391,7 +4661,17 @@ class AddDrainageSystemDialog(QDialog):
             QMessageBox.warning(self, "Invalid Chainage", "To Chainage must be greater than From Chainage.")
             return
 
-        pipelayer_name = str(self.cmb_pipelayer.currentText()).strip() or "pipelayer1"
+        # ===== VEDANT CHANGE pipelayer_show_only_if_available_in_worksheet START | 18-11-2026 14:47 validate pipelayer strictly from worksheet =====
+        sel_pipe_txt = str(self.cmb_pipelayer.currentText()).strip()
+        if not getattr(self, 'avail_pipelayers', []) or not sel_pipe_txt or sel_pipe_txt == "No Pipeline Layer Available":
+            QMessageBox.warning(
+                self,
+                "Pipeline Layer Required",
+                "No pipeline layer is available in the current worksheet.\nPlease create a pipeline layer first before adding a pipeline or drainage system."
+            )
+            return
+        pipelayer_name = sel_pipe_txt
+        # // VEDANT CHANGE pipelayer_show_only_if_available_in_worksheet END | 18-11-2026 14:47
         mode_data = self.cmb_placement_mode.currentData() or "side_of_road"
         target_val = self.cmb_placement_target.currentData()
 
@@ -5590,7 +5870,9 @@ def _make_box(lx, ly, lz, offset=(0,0,0)):
 
 # ===== VEDANT CHANGE chnage_manhole_to_look_like_real START | 05-11-2026 11:35 =====
 # chnage manhole to look like real
-def _make_real_precast_chamber(l_ext=1.5, w_ext=1.5, depth=1.8, t_wall=0.15, r_pipe=0.35, ports=('x_pos', 'x_neg')):
+# VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 accept configurable r_hole
+def _make_real_precast_chamber(l_ext=1.5, w_ext=1.5, depth=1.8, t_wall=0.15, r_pipe=0.35, ports=('x_pos', 'x_neg'), r_hole=None):
+# // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
     import vtk
     import numpy as np
 
@@ -5601,6 +5883,10 @@ def _make_real_precast_chamber(l_ext=1.5, w_ext=1.5, depth=1.8, t_wall=0.15, r_p
     z_floor_in = -hz + t_wall
     z_top = hz
     z_pipe = z_floor_in + r_pipe
+    # VEDANT CHANGE fix_r_hole_unbound_local_error START | 20-11-2026 17:35 resolve r_hole at function scope
+    if r_hole is None or r_hole <= 0.0:
+        r_hole = r_pipe * 1.02
+    # // VEDANT CHANGE fix_r_hole_unbound_local_error END | 20-11-2026 17:35
 
     pts = vtk.vtkPoints()
     polys = vtk.vtkCellArray()
@@ -5643,7 +5929,6 @@ def _make_real_precast_chamber(l_ext=1.5, w_ext=1.5, depth=1.8, t_wall=0.15, r_p
             add_box_pts(x_min, x_max, -hw, hw, z_floor_in, z_top)
             return
 
-        r_hole = r_pipe * 1.02
         hw_w = hw
         z_ctr = z_pipe
         n_div = 16
@@ -5699,7 +5984,6 @@ def _make_real_precast_chamber(l_ext=1.5, w_ext=1.5, depth=1.8, t_wall=0.15, r_p
             add_box_pts(-hl + t_wall, hl - t_wall, y_min, y_max, z_floor_in, z_top)
             return
 
-        r_hole = r_pipe * 1.02
         hl_w = hl - t_wall
         z_ctr = z_pipe
         n_div = 16
@@ -5864,6 +6148,20 @@ def _make_pipe_hollow(r_out, r_in, length, axis='x', offset=(0,0,0), res=32):
     pd.SetPoints(pts)
     pd.SetPolys(polys)
 
+    # VEDANT CHANGE match_concrete_pipe_actor_and_isolate_slot START | 20-11-2026 11:02 smooth normals for realistic rendering
+    try:
+        norm_filter = vtk.vtkPolyDataNormals()
+        norm_filter.SetInputData(pd)
+        norm_filter.ComputePointNormalsOn()
+        norm_filter.ComputeCellNormalsOff()
+        norm_filter.SetFeatureAngle(60.0)
+        norm_filter.SplittingOff()
+        norm_filter.Update()
+        pd = norm_filter.GetOutput()
+    except Exception:
+        pass
+    # VEDANT CHANGE match_concrete_pipe_actor_and_isolate_slot END | 20-11-2026 11:02
+
     tf = vtk.vtkTransform()
     tf.PostMultiply()
     if axis == 'y':
@@ -5879,10 +6177,114 @@ def _make_pipe_hollow(r_out, r_in, length, axis='x', offset=(0,0,0), res=32):
     return tf_f.GetOutput()
 
 
+# VEDANT CHANGE match_concrete_pipe_actor_and_isolate_slot START | 20-11-2026 11:02 generate authentic precast concrete pipe matching pipeline geometry
+def _make_concrete_pipe_spigot_socket(r_out, r_in, length, axis='x', offset=(0, 0, 0), res=24):
+    import vtk
+    import numpy as np
+
+    pts = vtk.vtkPoints()
+    polys = vtk.vtkCellArray()
+    angles = np.linspace(0, 2 * np.pi, res, endpoint=False)
+    cos_a = np.cos(angles)
+    sin_a = np.sin(angles)
+
+    t_wall = max(0.02, r_out - r_in)
+    collar_extra = max(0.065, min(0.100, t_wall * 0.75))
+    r_col = r_out + collar_extra
+    r_bar = r_out
+
+    hl = length / 2.0
+    l_col = min(0.28, max(0.18, length * 0.10))
+    l_tap = min(0.08, max(0.04, length * 0.035))
+    if length <= l_col + l_tap + 0.10:
+        l_col = length * 0.45
+        l_tap = length * 0.20
+
+    # Profile stations along X axis (-hl to +hl)
+    x_stations = [-hl, hl - l_col - l_tap, hl - l_col, hl]
+    r_stations = [r_bar, r_bar, r_col, r_col]
+
+    for x_pos, r_val in zip(x_stations, r_stations):
+        for ca, sa in zip(cos_a, sin_a):
+            pts.InsertNextPoint(x_pos, r_val * ca, r_val * sa)
+        for ca, sa in zip(cos_a, sin_a):
+            pts.InsertNextPoint(x_pos, r_in * ca, r_in * sa)
+
+    n_rings = len(x_stations)
+    for r_i in range(n_rings - 1):
+        b1 = r_i * 2 * res
+        b2 = (r_i + 1) * 2 * res
+        for i in range(res):
+            ni = (i + 1) % res
+            q_out = vtk.vtkQuad()
+            q_out.GetPointIds().SetId(0, b1 + i)
+            q_out.GetPointIds().SetId(1, b1 + ni)
+            q_out.GetPointIds().SetId(2, b2 + ni)
+            q_out.GetPointIds().SetId(3, b2 + i)
+            polys.InsertNextCell(q_out)
+
+            q_in = vtk.vtkQuad()
+            q_in.GetPointIds().SetId(0, b2 + res + i)
+            q_in.GetPointIds().SetId(1, b2 + res + ni)
+            q_in.GetPointIds().SetId(2, b1 + res + ni)
+            q_in.GetPointIds().SetId(3, b1 + res + i)
+            polys.InsertNextCell(q_in)
+
+    for i in range(res):
+        ni = (i + 1) % res
+        q_f = vtk.vtkQuad()
+        q_f.GetPointIds().SetId(0, i)
+        q_f.GetPointIds().SetId(1, res + i)
+        q_f.GetPointIds().SetId(2, res + ni)
+        q_f.GetPointIds().SetId(3, ni)
+        polys.InsertNextCell(q_f)
+
+        last_b = (n_rings - 1) * 2 * res
+        q_b = vtk.vtkQuad()
+        q_b.GetPointIds().SetId(0, last_b + i)
+        q_b.GetPointIds().SetId(1, last_b + ni)
+        q_b.GetPointIds().SetId(2, last_b + res + ni)
+        q_b.GetPointIds().SetId(3, last_b + res + i)
+        polys.InsertNextCell(q_b)
+
+    pd = vtk.vtkPolyData()
+    pd.SetPoints(pts)
+    pd.SetPolys(polys)
+
+    try:
+        norm_filter = vtk.vtkPolyDataNormals()
+        norm_filter.SetInputData(pd)
+        norm_filter.ComputePointNormalsOn()
+        norm_filter.ComputeCellNormalsOff()
+        norm_filter.SetFeatureAngle(60.0)
+        norm_filter.SplittingOff()
+        norm_filter.Update()
+        pd = norm_filter.GetOutput()
+    except Exception:
+        pass
+
+    tf = vtk.vtkTransform()
+    tf.PostMultiply()
+    if axis == 'y':
+        tf.RotateZ(90.0)
+    elif axis == 'z':
+        tf.RotateY(-90.0)
+    tf.Translate(offset[0], offset[1], offset[2])
+
+    tf_f = vtk.vtkTransformPolyDataFilter()
+    tf_f.SetInputData(pd)
+    tf_f.SetTransform(tf)
+    tf_f.Update()
+    return tf_f.GetOutput()
+# VEDANT CHANGE match_concrete_pipe_actor_and_isolate_slot END | 20-11-2026 11:02
+
+
 # Generate authentic hollow cylindrical manhole chamber with wall thickness, knockout holes, and invert flow benching
 # ===== VEDANT CHANGE manhole_change_to_real START | 05-11-2026 14:15 =====
 # chnage manhole to look like real with cylindrical barrel, reducer cone, cast iron cover, foundation base slab, and pipe connections
-def _make_real_cylindrical_manhole(dia_m=1.5, depth=1.8, t_wall=0.15, r_pipe=0.30, ports=('x_pos', 'x_neg')):
+# VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 accept configurable r_hole
+def _make_real_cylindrical_manhole(dia_m=1.5, depth=1.8, t_wall=0.15, r_pipe=0.30, ports=('x_pos', 'x_neg'), r_hole=None):
+# // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
     import vtk
     import numpy as np
 
@@ -5903,7 +6305,10 @@ def _make_real_cylindrical_manhole(dia_m=1.5, depth=1.8, t_wall=0.15, r_pipe=0.3
 
     # Pipe invert rests at floor invert benching level
     z_pipe = z_floor_in + r_pipe + 0.02
-    r_hole = r_pipe * 1.02
+    # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 respect user configurable hole radius
+    if r_hole is None or r_hole <= 0.0:
+        r_hole = r_pipe * 1.02
+    # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
 
     r_neck_out = 0.38
     r_neck_in = max(0.22, r_neck_out - t_wall)
@@ -7239,6 +7644,10 @@ def create_library_asset_actor(asset_id, center, dir_tan, dir_perp, up, spec=Non
     r_out = r_in + (thick_mm / 1000.0)
     L = max(0.15, float(length))
     D = max(1.0, float(depth_m))
+    # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 extract user configurable outlet hole diameter
+    hole_dia_mm = float(ev.get('outlet_hole_dia_mm') or ev.get('hole_diameter_mm') or dia_mm)
+    r_hole_val = max(0.08, (hole_dia_mm / 2000.0) * 1.01)
+    # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
     # ===== VEDANT CHANGE library_asset_respect_sliced_length_and_fit_manhole END | 04-11-2026 16:22 ===== 
 
     app = vtk.vtkAppendPolyData()
@@ -7248,13 +7657,12 @@ def create_library_asset_actor(asset_id, center, dir_tan, dir_perp, up, spec=Non
 
     # ===== VEDANT CHANGE hollow_cylindrical_manhole_and_catchpit_flow_pipe START | 05-11-2026 12:00 =====
     # 1. PIPES & CONDUITS (DR-PIP-001 to DR-PIP-006) - Rendered as authentic HOLLOW pipes with water flow bore
-    if aid == 'DR-PIP-001': # RCC Reinforced Concrete Spun Pipe
-        app.AddInputData(_make_pipe_hollow(r_out, r_in, L, 'x'))
-        if L >= 0.8:
-            app.AddInputData(_make_pipe_hollow(r_out * 1.08, r_out, min(0.35, L * 0.12), 'x', offset=(L * 0.44, 0, 0)))
-            app.AddInputData(_make_pipe_hollow(r_out * 1.04, r_out, min(0.18, L * 0.06), 'x', offset=(-L * 0.44, 0, 0)))
-        color_rgb = (0.78, 0.77, 0.75)
-        amb, diff, spec_v, spec_pow = 0.36, 0.76, 0.12, 10.0
+    # VEDANT CHANGE match_concrete_pipe_actor_and_isolate_slot START | 20-11-2026 11:05 authentic precast concrete pipe matching standard pipeline
+    if aid == 'DR-PIP-001' or (('concrete' in str(ev.get('material', '')).lower() or 'rcc' in str(ev.get('material', '')).lower()) and aid in ('DR-PIP-001', '')): # RCC Reinforced Concrete Spun Pipe
+        app.AddInputData(_make_concrete_pipe_spigot_socket(r_out, r_in, L, 'x'))
+        color_rgb = (0.71, 0.73, 0.75) # IRC:SP:20 Cl. 7.7.2 Precast Concrete NP3 Stone Grey
+        amb, diff, spec_v, spec_pow = 0.38, 0.80, 0.10, 8.0
+    # VEDANT CHANGE match_concrete_pipe_actor_and_isolate_slot END | 20-11-2026 11:05
 
     elif aid == 'DR-PIP-002': # Carbon Steel Heavy-Duty Pipe
         app.AddInputData(_make_pipe_hollow(r_out, r_in, L, 'x'))
@@ -7304,7 +7712,9 @@ def create_library_asset_actor(asset_id, center, dir_tan, dir_perp, up, spec=Non
         t_wall_m = float(ev.get('wall_thickness_mm', 150.0)) / 1000.0
         mh_box_l = float(ev.get('chamber_external_length_m') or length or (float(ev.get('chamber_length_m', 1.2)) + 2.0 * t_wall_m))
         mh_box_w = float(ev.get('chamber_external_width_m') or (float(ev.get('chamber_width_m', 1.2)) + 2.0 * t_wall_m))
-        app.AddInputData(_make_real_precast_chamber(mh_box_l, mh_box_w, D, t_wall=t_wall_m, r_pipe=r_out, ports=('x_pos', 'x_neg')))
+        # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 pass configurable r_hole
+        app.AddInputData(_make_real_precast_chamber(mh_box_l, mh_box_w, D, t_wall=t_wall_m, r_pipe=r_out, ports=('x_pos', 'x_neg'), r_hole=r_hole_val))
+        # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
         color_rgb = (0.74, 0.76, 0.78)
 
     elif aid == 'DR-MNH-002': # Deep Drop Junction Manhole
@@ -7312,7 +7722,9 @@ def create_library_asset_actor(asset_id, center, dir_tan, dir_perp, up, spec=Non
         t_wall_m = float(ev.get('wall_thickness_mm', 150.0)) / 1000.0
         mh_box_l = float(ev.get('chamber_external_length_m') or length or (float(ev.get('chamber_length_m', 1.2)) + 2.0 * t_wall_m))
         mh_box_w = float(ev.get('chamber_external_width_m') or (float(ev.get('chamber_width_m', 1.2)) + 2.0 * t_wall_m))
-        app.AddInputData(_make_real_precast_chamber(mh_box_l, mh_box_w, dh, t_wall=t_wall_m, r_pipe=r_out, ports=('x_pos', 'x_neg')))
+        # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 pass configurable r_hole
+        app.AddInputData(_make_real_precast_chamber(mh_box_l, mh_box_w, dh, t_wall=t_wall_m, r_pipe=r_out, ports=('x_pos', 'x_neg'), r_hole=r_hole_val))
+        # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
         app.AddInputData(_make_cyl(0.20, dh * 0.9, 'z', offset=(0, mh_box_w / 2.0 + 0.15, 0)))
         color_rgb = (0.72, 0.74, 0.76)
 
@@ -7320,21 +7732,27 @@ def create_library_asset_actor(asset_id, center, dir_tan, dir_perp, up, spec=Non
         t_wall_m = float(ev.get('wall_thickness_mm', 150.0)) / 1000.0
         mh_box_l = float(ev.get('chamber_external_length_m') or length or (float(ev.get('chamber_length_m', 1.3)) + 2.0 * t_wall_m))
         mh_box_w = float(ev.get('chamber_external_width_m') or (float(ev.get('chamber_width_m', 1.3)) + 2.0 * t_wall_m))
-        app.AddInputData(_make_real_precast_chamber(mh_box_l, mh_box_w, D, t_wall=t_wall_m, r_pipe=r_out, ports=('x_pos', 'y_pos')))
+        # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 pass configurable r_hole
+        app.AddInputData(_make_real_precast_chamber(mh_box_l, mh_box_w, D, t_wall=t_wall_m, r_pipe=r_out, ports=('x_pos', 'y_pos'), r_hole=r_hole_val))
+        # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
         color_rgb = (0.74, 0.76, 0.78)
 
     elif aid == 'DR-MNH-004': # 3-Way Junction Manhole (Tee)
         t_wall_m = float(ev.get('wall_thickness_mm', 150.0)) / 1000.0
         mh_box_l = float(ev.get('chamber_external_length_m') or length or (float(ev.get('chamber_length_m', 1.4)) + 2.0 * t_wall_m))
         mh_box_w = float(ev.get('chamber_external_width_m') or (float(ev.get('chamber_width_m', 1.3)) + 2.0 * t_wall_m))
-        app.AddInputData(_make_real_precast_chamber(mh_box_l, mh_box_w, D, t_wall=t_wall_m, r_pipe=r_out, ports=('x_pos', 'x_neg', 'y_pos')))
+        # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 pass configurable r_hole
+        app.AddInputData(_make_real_precast_chamber(mh_box_l, mh_box_w, D, t_wall=t_wall_m, r_pipe=r_out, ports=('x_pos', 'x_neg', 'y_pos'), r_hole=r_hole_val))
+        # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
         color_rgb = (0.74, 0.76, 0.78)
 
     elif aid == 'DR-MNH-005': # 4-Way Cross Junction Manhole
         t_wall_m = float(ev.get('wall_thickness_mm', 150.0)) / 1000.0
         mh_box_l = float(ev.get('chamber_external_length_m') or length or (float(ev.get('chamber_length_m', 1.4)) + 2.0 * t_wall_m))
         mh_box_w = float(ev.get('chamber_external_width_m') or (float(ev.get('chamber_width_m', 1.4)) + 2.0 * t_wall_m))
-        app.AddInputData(_make_real_precast_chamber(mh_box_l, mh_box_w, D, t_wall=t_wall_m, r_pipe=r_out, ports=('x_pos', 'x_neg', 'y_pos', 'y_neg')))
+        # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 pass configurable r_hole
+        app.AddInputData(_make_real_precast_chamber(mh_box_l, mh_box_w, D, t_wall=t_wall_m, r_pipe=r_out, ports=('x_pos', 'x_neg', 'y_pos', 'y_neg'), r_hole=r_hole_val))
+        # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
         color_rgb = (0.74, 0.76, 0.78)
     # ===== VEDANT CHANGE chnage_manhole_to_look_like_real END | 05-11-2026 11:35 =====
 
@@ -7343,25 +7761,33 @@ def create_library_asset_actor(asset_id, center, dir_tan, dir_perp, up, spec=Non
     elif aid == 'DR-MNH-006': # Standard Straight Cylindrical Manhole (2-way straight)
         dia = float(ev.get('chamber_diameter_m', 1.5))
         t_wall_m = float(ev.get('wall_thickness_mm', 150.0)) / 1000.0
-        app.AddInputData(_make_real_cylindrical_manhole(dia_m=dia, depth=D, t_wall=t_wall_m, r_pipe=r_out, ports=('x_pos', 'x_neg')))
+        # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 pass configurable r_hole
+        app.AddInputData(_make_real_cylindrical_manhole(dia_m=dia, depth=D, t_wall=t_wall_m, r_pipe=r_out, ports=('x_pos', 'x_neg'), r_hole=r_hole_val))
+        # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
         color_rgb = (0.74, 0.76, 0.78)
 
     elif aid == 'DR-MNH-007': # 2-Way 90-Deg Turn Cylindrical Manhole
         dia = float(ev.get('chamber_diameter_m', 1.5))
         t_wall_m = float(ev.get('wall_thickness_mm', 150.0)) / 1000.0
-        app.AddInputData(_make_real_cylindrical_manhole(dia_m=dia, depth=D, t_wall=t_wall_m, r_pipe=r_out, ports=('x_neg', 'y_pos')))
+        # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 pass configurable r_hole
+        app.AddInputData(_make_real_cylindrical_manhole(dia_m=dia, depth=D, t_wall=t_wall_m, r_pipe=r_out, ports=('x_neg', 'y_pos'), r_hole=r_hole_val))
+        # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
         color_rgb = (0.74, 0.76, 0.78)
 
     elif aid == 'DR-MNH-008': # 3-Way Tee Cylindrical Manhole
         dia = float(ev.get('chamber_diameter_m', 1.5))
         t_wall_m = float(ev.get('wall_thickness_mm', 150.0)) / 1000.0
-        app.AddInputData(_make_real_cylindrical_manhole(dia_m=dia, depth=D, t_wall=t_wall_m, r_pipe=r_out, ports=('x_pos', 'x_neg', 'y_pos')))
+        # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 pass configurable r_hole
+        app.AddInputData(_make_real_cylindrical_manhole(dia_m=dia, depth=D, t_wall=t_wall_m, r_pipe=r_out, ports=('x_pos', 'x_neg', 'y_pos'), r_hole=r_hole_val))
+        # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
         color_rgb = (0.74, 0.76, 0.78)
 
     elif aid == 'DR-MNH-009': # 4-Way Cross Cylindrical Manhole
         dia = float(ev.get('chamber_diameter_m', 1.5))
         t_wall_m = float(ev.get('wall_thickness_mm', 150.0)) / 1000.0
-        app.AddInputData(_make_real_cylindrical_manhole(dia_m=dia, depth=D, t_wall=t_wall_m, r_pipe=r_out, ports=('x_pos', 'x_neg', 'y_pos', 'y_neg')))
+        # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 pass configurable r_hole
+        app.AddInputData(_make_real_cylindrical_manhole(dia_m=dia, depth=D, t_wall=t_wall_m, r_pipe=r_out, ports=('x_pos', 'x_neg', 'y_pos', 'y_neg'), r_hole=r_hole_val))
+        # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
         color_rgb = (0.74, 0.76, 0.78)
     # ===== VEDANT CHANGE manhole_change_to_real END | 05-11-2026 14:15 ===== 
 
@@ -7514,6 +7940,18 @@ def create_library_asset_actor(asset_id, center, dir_tan, dir_perp, up, spec=Non
     else:
         up_v = np.array([0.0, 0.0, 1.0])
 
+    # VEDANT CHANGE interactive_mouse_turn_object START | 20-11-2026 10:20 rotate asset around vertical axis
+    rot_deg = float(ev.get("rotation_deg") or ev.get("angle_deg") or 0.0)
+    if abs(rot_deg) > 1e-3:
+        rot_rad = np.radians(rot_deg)
+        cos_a = np.cos(rot_rad)
+        sin_a = np.sin(rot_rad)
+        new_tan = cos_a * tan_v + sin_a * perp_v
+        new_perp = -sin_a * tan_v + cos_a * perp_v
+        tan_v = new_tan
+        perp_v = new_perp
+    # VEDANT CHANGE interactive_mouse_turn_object END | 20-11-2026 10:20
+
     mat = vtk.vtkMatrix4x4()
     for i in range(3):
         mat.SetElement(i, 0, float(tan_v[i]))
@@ -7558,6 +7996,7 @@ def create_library_asset_actor(asset_id, center, dir_tan, dir_perp, up, spec=Non
     act.GetProperty().BackfaceCullingOff()
     # ===== VEDANT CHANGE hollow_cylindrical_manhole_and_catchpit_flow_pipe END | 05-11-2026 12:00 =====
     act._asset_id = aid
+    act._rotation_deg = rot_deg
     act._is_edited_component = True
     return act
 # ===== VEDANT CHANGE library_asset_3d_actor_generators END | 04-11-2026 12:50 =====

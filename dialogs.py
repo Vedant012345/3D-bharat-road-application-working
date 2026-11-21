@@ -8492,16 +8492,20 @@ class MergerLayerConfigDialog(QDialog):
                     user_id = getattr(widget, 'user_id', '')
                     worksheet_name = getattr(widget, 'worksheet_name', '')
                     
-                    # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 include layer_category and pipeline config path
+                    # VEDANT CHANGE road_and_pipeline_merger_layer START | 18-11-2026 09:48 save actual folder name in layer_path
                     layer_cat = "designs"
+                    actual_layer_name = selected_layer
                     sel_d = widget.layer_dropdown.currentData() if hasattr(widget, 'layer_dropdown') else None
                     if sel_d and isinstance(sel_d, tuple):
                         if len(sel_d) >= 5:
                             user_id, worksheet_name, actual_name, subfolder_type, layer_cat = sel_d[:5]
+                            actual_layer_name = actual_name
                         elif len(sel_d) == 4:
                             user_id, worksheet_name, actual_name, subfolder_type = sel_d
+                            actual_layer_name = actual_name
                         elif len(sel_d) == 3:
                             user_id, worksheet_name, actual_name = sel_d
+                            actual_layer_name = actual_name
 
                     layer_path = ""
                     json_path = ""
@@ -8511,9 +8515,10 @@ class MergerLayerConfigDialog(QDialog):
                     
                     if selected_layer and selected_layer not in ["Select Layer", "Select Road Layer", "Select Pipeline Layer", "No layers found", "Error loading layers"]:
                         if user_id and worksheet_name:
-                            layer_path = os.path.join(users_base_dir, user_id, subfolder_type or "road", worksheet_name, layer_cat, selected_layer)
+                            layer_path = os.path.join(users_base_dir, user_id, subfolder_type or "road", worksheet_name, layer_cat, actual_layer_name)
                         else:
-                            layer_path = os.path.join(self.worksheet_root, layer_cat, selected_layer)
+                            layer_path = os.path.join(self.worksheet_root, layer_cat, actual_layer_name)
+                    # VEDANT CHANGE road_and_pipeline_merger_layer END | 18-11-2026 09:48
 
                         if not os.path.exists(layer_path) and layer_cat == "pipeline":
                             alt_p = layer_path.replace("\\pipeline\\", "\\pipelines\\")
@@ -22750,6 +22755,13 @@ class PipeDrainageConfigDialog(QDialog):
         cpm_norm_l.addWidget(QLabel("Top Cover Weight Class:"), 8, 0)
         cpm_norm_l.addWidget(self.manhole_cover_class_combo, 8, 1, 1, 3)
 
+        # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 outlet hole diameter input in drainage config
+        self.manhole_outlet_dia_spin = QDoubleSpinBox()
+        self.manhole_outlet_dia_spin.setRange(150.0, 3000.0); self.manhole_outlet_dia_spin.setDecimals(1); self.manhole_outlet_dia_spin.setSingleStep(50.0); self.manhole_outlet_dia_spin.setValue(1200.0); self.manhole_outlet_dia_spin.setSuffix(" mm")
+        cpm_norm_l.addWidget(QLabel("Outlet Hole Dia:"), 9, 0)
+        cpm_norm_l.addWidget(self.manhole_outlet_dia_spin, 9, 1)
+        # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
+
         # Sub-header C: Road Surface Water Mouth (Gully Kerb Inlet Grate - IRC:SP:42 & IRC:SP:50)
         lbl_sub_mouth = QLabel("<b>C. Road Surface Water Mouth (Gully Kerb Inlet Grate - IRC:SP:42 & IRC:SP:50)</b>")
         lbl_sub_mouth.setStyleSheet("color: #0369a1; font-size: 12.5px; margin-top: 8px;")
@@ -28413,7 +28425,10 @@ class PipeDrainageConfigDialog(QDialog):
                 "chamber_width_m": float(self.manhole_width_spin.value() if hasattr(self, 'manhole_width_spin') else 1.20),
                 "sump_depth_m": round(float(self.manhole_sump_depth_spin.value() if hasattr(self, 'manhole_sump_depth_spin') else 200.0) / 1000.0, 3),
                 "wall_thickness_mm": float(self.manhole_wall_thick_spin.value() if hasattr(self, 'manhole_wall_thick_spin') else 150.0),
-                "cover_class": self.manhole_cover_class_combo.currentText() if hasattr(self, 'manhole_cover_class_combo') else "D400 Heavy Duty"
+                "cover_class": self.manhole_cover_class_combo.currentText() if hasattr(self, 'manhole_cover_class_combo') else "D400 Heavy Duty",
+                # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 store outlet hole diameter
+                "outlet_hole_dia_mm": float(self.manhole_outlet_dia_spin.value() if hasattr(self, 'manhole_outlet_dia_spin') else 1200.0)
+                # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
             },
 
             # 7. Road Surface Water Mouths (Gully Inlets & Chute)
@@ -45961,16 +45976,20 @@ class MergerLayerConfigDialog(QDialog):
                     user_id = getattr(widget, 'user_id', '')
                     worksheet_name = getattr(widget, 'worksheet_name', '')
                     
-                    # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 include layer_category and pipeline config path
+                    # VEDANT CHANGE road_and_pipeline_merger_layer START | 18-11-2026 09:48 save actual folder name in layer_path
                     layer_cat = "designs"
+                    actual_layer_name = selected_layer
                     sel_d = widget.layer_dropdown.currentData() if hasattr(widget, 'layer_dropdown') else None
                     if sel_d and isinstance(sel_d, tuple):
                         if len(sel_d) >= 5:
                             user_id, worksheet_name, actual_name, subfolder_type, layer_cat = sel_d[:5]
+                            actual_layer_name = actual_name
                         elif len(sel_d) == 4:
                             user_id, worksheet_name, actual_name, subfolder_type = sel_d
+                            actual_layer_name = actual_name
                         elif len(sel_d) == 3:
                             user_id, worksheet_name, actual_name = sel_d
+                            actual_layer_name = actual_name
 
                     layer_path = ""
                     json_path = ""
@@ -45980,9 +45999,10 @@ class MergerLayerConfigDialog(QDialog):
                     
                     if selected_layer and selected_layer not in ["Select Layer", "Select Road Layer", "Select Pipeline Layer", "No layers found", "Error loading layers"]:
                         if user_id and worksheet_name:
-                            layer_path = os.path.join(users_base_dir, user_id, subfolder_type or "road", worksheet_name, layer_cat, selected_layer)
+                            layer_path = os.path.join(users_base_dir, user_id, subfolder_type or "road", worksheet_name, layer_cat, actual_layer_name)
                         else:
-                            layer_path = os.path.join(self.worksheet_root, layer_cat, selected_layer)
+                            layer_path = os.path.join(self.worksheet_root, layer_cat, actual_layer_name)
+                    # VEDANT CHANGE road_and_pipeline_merger_layer END | 18-11-2026 09:48
 
                         if not os.path.exists(layer_path) and layer_cat == "pipeline":
                             alt_p = layer_path.replace("\\pipeline\\", "\\pipelines\\")
@@ -60219,6 +60239,13 @@ class PipeDrainageConfigDialog(QDialog):
         cpm_norm_l.addWidget(QLabel("Top Cover Weight Class:"), 8, 0)
         cpm_norm_l.addWidget(self.manhole_cover_class_combo, 8, 1, 1, 3)
 
+        # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 outlet hole diameter input in drainage config
+        self.manhole_outlet_dia_spin = QDoubleSpinBox()
+        self.manhole_outlet_dia_spin.setRange(150.0, 3000.0); self.manhole_outlet_dia_spin.setDecimals(1); self.manhole_outlet_dia_spin.setSingleStep(50.0); self.manhole_outlet_dia_spin.setValue(1200.0); self.manhole_outlet_dia_spin.setSuffix(" mm")
+        cpm_norm_l.addWidget(QLabel("Outlet Hole Dia:"), 9, 0)
+        cpm_norm_l.addWidget(self.manhole_outlet_dia_spin, 9, 1)
+        # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
+
         # Sub-header C: Road Surface Water Mouth (Gully Kerb Inlet Grate - IRC:SP:42 & IRC:SP:50)
         lbl_sub_mouth = QLabel("<b>C. Road Surface Water Mouth (Gully Kerb Inlet Grate - IRC:SP:42 & IRC:SP:50)</b>")
         lbl_sub_mouth.setStyleSheet("color: #0369a1; font-size: 12.5px; margin-top: 8px;")
@@ -65906,7 +65933,10 @@ class PipeDrainageConfigDialog(QDialog):
                 "chamber_width_m": float(self.manhole_width_spin.value() if hasattr(self, 'manhole_width_spin') else 1.20),
                 "sump_depth_m": round(float(self.manhole_sump_depth_spin.value() if hasattr(self, 'manhole_sump_depth_spin') else 200.0) / 1000.0, 3),
                 "wall_thickness_mm": float(self.manhole_wall_thick_spin.value() if hasattr(self, 'manhole_wall_thick_spin') else 150.0),
-                "cover_class": self.manhole_cover_class_combo.currentText() if hasattr(self, 'manhole_cover_class_combo') else "D400 Heavy Duty"
+                "cover_class": self.manhole_cover_class_combo.currentText() if hasattr(self, 'manhole_cover_class_combo') else "D400 Heavy Duty",
+                # VEDANT CHANGE manhole_outlet_knockout_hole_diameter START | 20-11-2026 16:55 store outlet hole diameter
+                "outlet_hole_dia_mm": float(self.manhole_outlet_dia_spin.value() if hasattr(self, 'manhole_outlet_dia_spin') else 1200.0)
+                # // VEDANT CHANGE manhole_outlet_knockout_hole_diameter END | 20-11-2026 16:55
             },
 
             # 7. Road Surface Water Mouths (Gully Inlets & Chute)
