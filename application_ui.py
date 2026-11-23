@@ -2222,6 +2222,30 @@ class ApplicationUI(QMainWindow):
         self.view_right_button.setVisible(False)
         self.view_right_button.raise_()
 
+        # --- DIGGING view button ---
+        # ===== VEDANT CHANGE digging_robot_camera_view START | 21-11-2026 14:15 add digging view button =====
+        self.view_digging_button = QPushButton("DIG", self)
+        self.view_digging_button.setObjectName("ViewDiggingButton")
+        self.view_digging_button.setToolTip("Place Robot Inside Digging Pit (Arrow Keys to Drive)")
+        self.view_digging_button.setCursor(Qt.PointingHandCursor)
+        self.view_digging_button.setFlat(True)
+        self.view_digging_button.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.view_digging_button.setFixedSize(_btn_size, _btn_size)
+        self.view_digging_button.setMask(QRegion(0, 0, _btn_size, _btn_size, QRegion.Ellipse))
+        self.view_digging_button.setStyleSheet(_view_btn_style.format(
+            bg="#5D4037",
+            start="#8D6E63",
+            end="#4E342E",
+            hover_start="#A1887F",
+            hover_end="#6D4C41",
+            pressed_start="#3E2723",
+            pressed_end="#4E342E",
+            r=_btn_r))
+        self.view_digging_button.clicked.connect(self.on_view_digging_clicked)
+        self.view_digging_button.setVisible(False)
+        self.view_digging_button.raise_()
+        # ===== VEDANT CHANGE digging_robot_camera_view END | 21-11-2026 14:15 =====
+
         # State flag — whether the three view buttons are currently shown
         self._view_buttons_open = False
 
@@ -3432,9 +3456,11 @@ class ApplicationUI(QMainWindow):
             self.view_top_button,
             self.view_left_button,
             self.view_right_button,
+            getattr(self, 'view_digging_button', None),
         ):
-            _overlay_widget.setParent(central_widget)
-            _overlay_widget.raise_()
+            if _overlay_widget:
+                _overlay_widget.setParent(central_widget)
+                _overlay_widget.raise_()
 
         # ── Left section is now part of content_layout directly ──────
         self.left_section.setVisible(True)  # Open initially as requested by user
@@ -3448,9 +3474,11 @@ class ApplicationUI(QMainWindow):
             self.view_top_button,
             self.view_left_button,
             self.view_right_button,
+            getattr(self, 'view_digging_button', None),
         ):
-            _overlay_widget.setParent(self.right_scroll_area.viewport())
-            _overlay_widget.raise_()
+            if _overlay_widget:
+                _overlay_widget.setParent(self.right_scroll_area.viewport())
+                _overlay_widget.raise_()
 
         # Position the overlay widgets once layout is computed
         QTimer.singleShot(50, self.update_3d_button_position)
@@ -4689,13 +4717,23 @@ class ApplicationUI(QMainWindow):
             right_x = cam_x
             right_y = cam_y + v_step
 
-            for btn, bx, by in [
+            # ===== VEDANT CHANGE digging_robot_camera_view START | 21-11-2026 14:15 position DIG button =====
+            # DIG   → row 3, centered below LEFT and Right buttons
+            dig_x = (left_x + right_x) // 2
+            dig_y = left_y + v_step
+
+            btn_positions = [
                 (self.view_top_button,   top_x,   top_y),
                 (self.view_left_button,  left_x,  left_y),
                 (self.view_right_button, right_x, right_y),
-            ]:
+            ]
+            if hasattr(self, 'view_digging_button'):
+                btn_positions.append((self.view_digging_button, dig_x, dig_y))
+
+            for btn, bx, by in btn_positions:
                 btn.move(bx, by)
                 btn.raise_()
+            # ===== VEDANT CHANGE digging_robot_camera_view END | 21-11-2026 14:15 =====
 
     def update_rotation_state_badge(self):
         """Refresh the lock/unlock badge text and colors."""
@@ -4807,9 +4845,11 @@ class ApplicationUI(QMainWindow):
         BTN_SIZE  = 44    # view-button diameter (matches _btn_size set earlier)
 
         buttons = []
-        for attr in ('view_top_button', 'view_left_button', 'view_right_button'):
+        # ===== VEDANT CHANGE digging_robot_camera_view START | 21-11-2026 14:15 animate digging view button =====
+        for attr in ('view_top_button', 'view_left_button', 'view_right_button', 'view_digging_button'):
             if hasattr(self, attr):
                 buttons.append(getattr(self, attr))
+        # ===== VEDANT CHANGE digging_robot_camera_view END | 21-11-2026 14:15 =====
 
         if not buttons:
             return
@@ -5020,6 +5060,12 @@ class ApplicationUI(QMainWindow):
             self.vtk_widget.GetRenderWindow().Render()
         except Exception as e:
             print(f"Error setting right view: {e}")
+
+    # ===== VEDANT CHANGE digging_robot_camera_view START | 21-11-2026 14:15 default hook =====
+    def on_view_digging_clicked(self):
+        """Place robot inside digging pit. Overridden in PointCloudViewer."""
+        pass
+    # ===== VEDANT CHANGE digging_robot_camera_view END | 21-11-2026 14:15 =====
 
     # =============== Aniket  added on 07-05-2026: Rotation constraint implementation =============== #
     def apply_rotation_constraint(self):

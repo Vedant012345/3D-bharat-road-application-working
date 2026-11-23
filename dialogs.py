@@ -7668,7 +7668,8 @@ class MergerLayerConfigDialog(QDialog):
 
         layer_dropdown = QComboBox()
         layer_dropdown.setFixedWidth(350)
-        layer_dropdown.setStyleSheet("""...""")  # (keep existing styling)
+        # VEDANT CHANGE remove_invalid_dummy_stylesheet START | 23-11-2026 09:51 remove invalid placeholder stylesheet strings causing Qt parsing errors
+        # // VEDANT CHANGE remove_invalid_dummy_stylesheet END | 23-11-2026 09:51
         layout.addWidget(layer_dropdown)
 
         layer_dropdown.clear()
@@ -7705,12 +7706,14 @@ class MergerLayerConfigDialog(QDialog):
         chainage_input = QLineEdit()
         chainage_input.setPlaceholderText("eg. 101+000")
         chainage_input.setFixedWidth(150)
-        chainage_input.setStyleSheet("""...""")
+        # VEDANT CHANGE remove_invalid_dummy_stylesheet START | 23-11-2026 09:51 remove invalid placeholder stylesheet strings causing Qt parsing errors
+        # // VEDANT CHANGE remove_invalid_dummy_stylesheet END | 23-11-2026 09:51
         layout.addWidget(chainage_input)
 
         verify_btn = QPushButton("Verify")
         verify_btn.setFixedWidth(80)
-        verify_btn.setStyleSheet("""...""")
+        # VEDANT CHANGE remove_invalid_dummy_stylesheet START | 23-11-2026 09:51 remove invalid placeholder stylesheet strings causing Qt parsing errors
+        # // VEDANT CHANGE remove_invalid_dummy_stylesheet END | 23-11-2026 09:51
         verify_btn.point_number = getattr(self, 'current_point_number', 1)
         verify_btn.layer_number = layer_number
         verify_btn.clicked.connect(lambda: self.verify_layer_chainage(
@@ -45152,7 +45155,8 @@ class MergerLayerConfigDialog(QDialog):
 
         layer_dropdown = QComboBox()
         layer_dropdown.setFixedWidth(350)
-        layer_dropdown.setStyleSheet("""...""")  # (keep existing styling)
+        # VEDANT CHANGE remove_invalid_dummy_stylesheet START | 23-11-2026 09:51 remove invalid placeholder stylesheet strings causing Qt parsing errors
+        # // VEDANT CHANGE remove_invalid_dummy_stylesheet END | 23-11-2026 09:51
         layout.addWidget(layer_dropdown)
 
         layer_dropdown.clear()
@@ -45189,12 +45193,14 @@ class MergerLayerConfigDialog(QDialog):
         chainage_input = QLineEdit()
         chainage_input.setPlaceholderText("eg. 101+000")
         chainage_input.setFixedWidth(150)
-        chainage_input.setStyleSheet("""...""")
+        # VEDANT CHANGE remove_invalid_dummy_stylesheet START | 23-11-2026 09:51 remove invalid placeholder stylesheet strings causing Qt parsing errors
+        # // VEDANT CHANGE remove_invalid_dummy_stylesheet END | 23-11-2026 09:51
         layout.addWidget(chainage_input)
 
         verify_btn = QPushButton("Verify")
         verify_btn.setFixedWidth(80)
-        verify_btn.setStyleSheet("""...""")
+        # VEDANT CHANGE remove_invalid_dummy_stylesheet START | 23-11-2026 09:51 remove invalid placeholder stylesheet strings causing Qt parsing errors
+        # // VEDANT CHANGE remove_invalid_dummy_stylesheet END | 23-11-2026 09:51
         verify_btn.point_number = getattr(self, 'current_point_number', 1)
         verify_btn.layer_number = layer_number
         verify_btn.clicked.connect(lambda: self.verify_layer_chainage(

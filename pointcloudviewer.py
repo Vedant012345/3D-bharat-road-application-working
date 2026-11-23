@@ -579,32 +579,35 @@ class PointCloudViewer(ApplicationUI):
         # Right = turn right 30 degrees
         # ===== VEDANT CHANGE robot_camera_cleanup START | 21-09-2026 =====
         # Arrow keys to control robot (active only when in robot camera mode):
+        # ===== VEDANT CHANGE digging_robot_camera_view START | 21-11-2026 14:15 game arrow controls =====
         if event.type() == QEvent.KeyPress:
             if getattr(self, '_robot_mode_active', False) and getattr(self, '_deck_robot_assembly', None) is not None:
                 modifiers = event.modifiers()
                 k = event.key()
                 if modifiers & Qt.ControlModifier:
                     if k == Qt.Key_Up:
-                        if getattr(self, '_active_view_mode', '') in ['left', 'right']:
+                        if getattr(self, '_active_view_mode', '') in ['left', 'right', 'digging']:
                             self._tilt_deck_robot_neck('up')
                             return True
                     elif k == Qt.Key_Down:
-                        if getattr(self, '_active_view_mode', '') in ['left', 'right']:
+                        if getattr(self, '_active_view_mode', '') in ['left', 'right', 'digging']:
                             self._tilt_deck_robot_neck('down')
                             return True
                 else:
-                    if k == Qt.Key_Up:
-                        self._turn_deck_robot('forward')
+                    drive_step = 2.0 if (modifiers & Qt.ShiftModifier) else 1.0
+                    if k in (Qt.Key_Up, Qt.Key_W):
+                        self._move_deck_robot(drive_step)
                         return True
-                    elif k == Qt.Key_Down:
-                        self._turn_deck_robot('backward')
+                    elif k in (Qt.Key_Down, Qt.Key_S):
+                        self._move_deck_robot(-drive_step)
                         return True
-                    elif k == Qt.Key_Left:
+                    elif k in (Qt.Key_Left, Qt.Key_A):
                         self._turn_deck_robot('left')
                         return True
-                    elif k == Qt.Key_Right:
+                    elif k in (Qt.Key_Right, Qt.Key_D):
                         self._turn_deck_robot('right')
                         return True
+        # ===== VEDANT CHANGE digging_robot_camera_view END | 21-11-2026 14:15 =====
 
         # ===== VEDANT CHANGE mouse_scroll_camera_fix START | 23-09-2026 =====
         # Mouse scroll handling: smooth zoom over 3D viewport without camera reset or clipping white screen
@@ -12979,6 +12982,10 @@ class PointCloudViewer(ApplicationUI):
                     self.excavation_actors = []
                 self.excavation_actors.append(pit_actor)
                 self.message_text.append("Generated 3D excavation pit sidewalls with nearest point cloud colors.")
+                # ===== VEDANT CHANGE surface_layer_vanish_after_digging START | 21-11-2026 14:15 remove green surface layer after digging created =====
+                if hasattr(self, 'remove_surface_layer_3d_actors'):
+                    self.remove_surface_layer_3d_actors()
+                # ===== VEDANT CHANGE surface_layer_vanish_after_digging END | 21-11-2026 14:15 =====
         # ===== VEDANT CHANGE END | 17-09-2026 =====
 
         # ==================================================================
@@ -15400,6 +15407,10 @@ class PointCloudViewer(ApplicationUI):
         self.measurement_line_action.triggered.connect(lambda: self.set_measurement_type('measurement_line'))
         self.polygon_button.clicked.connect(lambda: self.set_measurement_type('polygon'))
         self.round_pillar_polygon_button.clicked.connect(lambda: self.set_measurement_type('round_pillar_polygon'))
+        # ===== VEDANT CHANGE digging_measurement_2click START | 21-11-2026 14:15 connect line button =====
+        if hasattr(self, 'line_button'):
+            self.line_button.clicked.connect(lambda: self.set_measurement_type('line'))
+        # ===== VEDANT CHANGE digging_measurement_2click END | 21-11-2026 14:15 =====
         self.baseline_button.clicked.connect(self.baseline)
         self.inclination_button.clicked.connect(self.calculate_inclination_angle)
         self.pillar_dimension.clicked.connect(self.process_pillar_dimension)
@@ -17150,6 +17161,15 @@ class PointCloudViewer(ApplicationUI):
                         self.renderer.AddActor(actor)
                         self.baseline_plane_actors.append(actor)
                         plane_count_this_time += 1
+                        # ===== VEDANT CHANGE surface_layer_vanish_after_digging START | 21-11-2026 14:15 track surface plane and vanish if digging is present =====
+                        if ltype in ('surface', 'surface_baseline'):
+                            actor._is_surface_actor = True
+                            if not hasattr(self, 'surface_plane_actors'):
+                                self.surface_plane_actors = []
+                            self.surface_plane_actors.append(actor)
+                            if getattr(self, 'excavation_actors', []) and hasattr(self, 'remove_surface_layer_3d_actors'):
+                                self.remove_surface_layer_3d_actors()
+                        # ===== VEDANT CHANGE surface_layer_vanish_after_digging END | 21-11-2026 14:15 =====
 
         # ===== VEDANT CHANGE START | 17-09-2026 =====
         # Generate 3D excavation pit sidewalls connecting top surface to bottom construction with KDTree colors
@@ -17168,6 +17188,10 @@ class PointCloudViewer(ApplicationUI):
                     self.excavation_actors = []
                 self.excavation_actors.append(pit_actor)
                 self.message_text.append("Generated 3D excavation pit sidewalls with nearest point cloud colors.")
+                # ===== VEDANT CHANGE surface_layer_vanish_after_digging START | 21-11-2026 14:15 remove green surface layer after digging created =====
+                if hasattr(self, 'remove_surface_layer_3d_actors'):
+                    self.remove_surface_layer_3d_actors()
+                # ===== VEDANT CHANGE surface_layer_vanish_after_digging END | 21-11-2026 14:15 =====
         # ===== VEDANT CHANGE END | 17-09-2026 =====
 
         # ======== Add Chainage Markers for newly mapped baselines =========
@@ -18311,8 +18335,15 @@ class PointCloudViewer(ApplicationUI):
         ux = math.cos(facing_yaw)
         uy = math.sin(facing_yaw)
 
-        cam_dist = 5.0
-        cam_height = 1.6
+        # ===== VEDANT CHANGE digging_robot_camera_view START | 21-11-2026 14:15 camera distance inside digging =====
+        state = getattr(self, '_robot_walk_state', {}) or {}
+        if state.get('is_digging_mode', False):
+            cam_dist = 3.5
+            cam_height = 1.1
+        else:
+            cam_dist = 5.0
+            cam_height = 1.6
+        # ===== VEDANT CHANGE digging_robot_camera_view END | 21-11-2026 14:15 =====
         cam_x = x - cam_dist * ux
         cam_y = y - cam_dist * uy
         cam_z = z + cam_height
@@ -18397,88 +18428,132 @@ class PointCloudViewer(ApplicationUI):
         max_s = state.get('max_s', state.get('max_distance', 150.0))
         fixed_t = state.get('fixed_t', state.get('lateral_offset_t', 0.0))
 
-        # Check orientation relative to road forward:
-        # If facing forward hemisphere (cos >= 0), forward step moves +s along road.
-        # If facing backward hemisphere (cos < 0), forward step moves -s along road.
-        cos_rel = math.cos(facing_yaw - yaw)
-        sign = 1.0 if cos_rel >= 0 else -1.0
-        step_s = step_dist * sign
+        # ===== VEDANT CHANGE game_style_free_roam_robot START | 21-11-2026 14:15 enable free 3D point cloud movement with arrow keys like a game =====
+        is_free_roam = state.get('is_ground_mode', False) or state.get('is_digging_mode', False) or state.get('free_roam', False)
+        if is_free_roam:
+            # Free-roam 3D exploration across the entire point cloud and excavation pit
+            curr_x = state.get('robot_x', start_x)
+            curr_y = state.get('robot_y', start_y)
+            # Move along the robot's facing direction vector (Up=forward, Down=reverse)
+            new_x = curr_x + step_dist * math.cos(facing_yaw)
+            new_y = curr_y + step_dist * math.sin(facing_yaw)
 
-        # ===== VEDANT CHANGE robot_curve_lane_turn START | 02-10-2026 =====
-        # Keep robot inside selected lane along curves and rotate robot and camera with road curvature
-        curr_s = state.get('curr_s', 0.0)
-        start_s = state.get('start_s', 5.0)
-        new_s = curr_s + step_s
+            # Sample terrain elevation from point cloud at (new_x, new_y)
+            pc_z = None
+            if hasattr(self, 'point_cloud') and self.point_cloud:
+                try:
+                    import numpy as np
+                    pts = np.asarray(self.point_cloud.points)
+                    mask = (
+                        (pts[:, 0] >= new_x - 3.0) & (pts[:, 0] <= new_x + 3.0) &
+                        (pts[:, 1] >= new_y - 3.0) & (pts[:, 1] <= new_y + 3.0)
+                    )
+                    sub = pts[mask]
+                    if len(sub) > 0:
+                        pc_z = float(np.percentile(sub[:, 2], 95))
+                except Exception:
+                    pass
 
-        # The actual station distance along the road baseline
-        target_road_dist = start_s + new_s
-        cur_dist_query = max(0.0, min(max_s, target_road_dist))
-        s_clamped = cur_dist_query - start_s
+            # If in digging pit mode and near excavation floor, adjust Z to pit bottom
+            dig_z = None
+            if state.get('is_digging_mode', False) and hasattr(self, '_get_digging_floor_z_at_distance'):
+                try:
+                    start_p = getattr(self, 'zero_start_point', None)
+                    end_p = getattr(self, 'zero_end_point', None)
+                    if start_p is not None and end_p is not None:
+                        dx_b = end_p[0] - start_p[0]
+                        dy_b = end_p[1] - start_p[1]
+                        L_b = math.hypot(dx_b, dy_b)
+                        if L_b > 1e-4:
+                            ux_b = dx_b / L_b
+                            uy_b = dy_b / L_b
+                            proj_s = (new_x - start_p[0]) * ux_b + (new_y - start_p[1]) * uy_b
+                            lat_offset = abs((new_x - start_p[0]) * (-uy_b) + (new_y - start_p[1]) * ux_b)
+                            if lat_offset <= 20.0 and -5.0 <= proj_s <= (L_b + 5.0):
+                                dig_z = self._get_digging_floor_z_at_distance(max(0.0, min(L_b, proj_s)))
+                except Exception:
+                    pass
 
-        # Follow road curve if baseline / master curved path samples are available
-        curve_success = False
-        new_road_yaw = yaw
-        if hasattr(self, '_get_road_surface_point_at_distance'):
-            try:
-                pos_center, (ux, uy), _ = self._get_road_surface_point_at_distance(cur_dist_query)
-                if pos_center and len(pos_center) >= 3:
-                    # ux, uy is the unit forward tangent along the road curve at cur_dist_query
-                    # (-uy, ux) is the perpendicular normal pointing left of the road curve
-                    new_x = pos_center[0] + fixed_t * (-uy)
-                    new_y = pos_center[1] + fixed_t * ux
-                    if not state.get('is_ground_mode', False):
-                        deck_top_z = pos_center[2]
-                        state['deck_top_z'] = deck_top_z
-                    new_road_yaw = math.atan2(uy, ux)
-                    curve_success = True
-            except Exception:
-                curve_success = False
+            if dig_z is not None:
+                deck_top_z = dig_z
+            elif pc_z is not None:
+                deck_top_z = pc_z
+            state['deck_top_z'] = deck_top_z
 
-        if not curve_success:
-            # Fallback for straight line if curve query fails
-            fwd_x = math.cos(yaw)
-            fwd_y = math.sin(yaw)
-            left_x = -math.sin(yaw)
-            left_y = math.cos(yaw)
-            new_x = start_x + (s_clamped * fwd_x) + (fixed_t * left_x)
-            new_y = start_y + (s_clamped * fwd_y) + (fixed_t * left_y)
+            dist_moved = math.hypot(new_x - curr_x, new_y - curr_y)
+            if dist_moved < 1e-4:
+                return
+
+            state['robot_x'] = new_x
+            state['robot_y'] = new_y
+        else:
+            # Check orientation relative to road forward:
+            # If facing forward hemisphere (cos >= 0), forward step moves +s along road.
+            # If facing backward hemisphere (cos < 0), forward step moves -s along road.
+            cos_rel = math.cos(facing_yaw - yaw)
+            sign = 1.0 if cos_rel >= 0 else -1.0
+            step_s = step_dist * sign
+
+            # ===== VEDANT CHANGE robot_curve_lane_turn START | 02-10-2026 =====
+            # Keep robot inside selected lane along curves and rotate robot and camera with road curvature
+            curr_s = state.get('curr_s', 0.0)
+            start_s = state.get('start_s', 5.0)
+            new_s = curr_s + step_s
+
+            # The actual station distance along the road baseline
+            target_road_dist = start_s + new_s
+            cur_dist_query = max(0.0, min(max_s, target_road_dist))
+            s_clamped = cur_dist_query - start_s
+
+            # Follow road curve if baseline / master curved path samples are available
+            curve_success = False
             new_road_yaw = yaw
+            if hasattr(self, '_get_road_surface_point_at_distance'):
+                try:
+                    pos_center, (ux, uy), _ = self._get_road_surface_point_at_distance(cur_dist_query)
+                    if pos_center and len(pos_center) >= 3:
+                        # ux, uy is the unit forward tangent along the road curve at cur_dist_query
+                        # (-uy, ux) is the perpendicular normal pointing left of the road curve
+                        new_x = pos_center[0] + fixed_t * (-uy)
+                        new_y = pos_center[1] + fixed_t * ux
+                        if not state.get('is_ground_mode', False):
+                            deck_top_z = pos_center[2]
+                            state['deck_top_z'] = deck_top_z
+                        new_road_yaw = math.atan2(uy, ux)
+                        curve_success = True
+                except Exception:
+                    curve_success = False
 
-        # In ground mode, sample terrain point cloud elevation around new position
-        if state.get('is_ground_mode', False) and hasattr(self, 'point_cloud') and self.point_cloud:
-            try:
-                import numpy as np
-                pts = np.asarray(self.point_cloud.points)
-                mask = (
-                    (pts[:, 0] >= new_x - 3.0) & (pts[:, 0] <= new_x + 3.0) &
-                    (pts[:, 1] >= new_y - 3.0) & (pts[:, 1] <= new_y + 3.0)
-                )
-                sub = pts[mask]
-                if len(sub) > 0:
-                    deck_top_z = float(np.percentile(sub[:, 2], 98))
-                    state['deck_top_z'] = deck_top_z
-            except Exception:
-                pass
+            if not curve_success:
+                # Fallback for straight line if curve query fails
+                fwd_x = math.cos(yaw)
+                fwd_y = math.sin(yaw)
+                left_x = -math.sin(yaw)
+                left_y = math.cos(yaw)
+                new_x = start_x + (s_clamped * fwd_x) + (fixed_t * left_x)
+                new_y = start_y + (s_clamped * fwd_y) + (fixed_t * left_y)
+                new_road_yaw = yaw
 
-        # Rotate robot and camera facing direction with the curve of the road
-        relative_facing = facing_yaw - yaw
-        new_facing_yaw = new_road_yaw + relative_facing
+            # Rotate robot and camera facing direction with the curve of the road
+            relative_facing = facing_yaw - yaw
+            new_facing_yaw = new_road_yaw + relative_facing
 
-        curr_x = state.get('robot_x', start_x)
-        curr_y = state.get('robot_y', start_y)
-        dist_moved = math.hypot(new_x - curr_x, new_y - curr_y)
-        if dist_moved < 1e-4:
-            # Reached boundary
-            return
+            curr_x = state.get('robot_x', start_x)
+            curr_y = state.get('robot_y', start_y)
+            dist_moved = math.hypot(new_x - curr_x, new_y - curr_y)
+            if dist_moved < 1e-4:
+                # Reached boundary
+                return
 
-        state['curr_s'] = s_clamped
-        state['robot_x'] = new_x
-        state['robot_y'] = new_y
-        state['yaw'] = new_road_yaw
-        state['facing_yaw'] = new_facing_yaw
-        facing_yaw = new_facing_yaw
-        yaw = new_road_yaw
-        # ===== VEDANT CHANGE robot_curve_lane_turn END | 02-10-2026 =====
+            state['curr_s'] = s_clamped
+            state['robot_x'] = new_x
+            state['robot_y'] = new_y
+            state['yaw'] = new_road_yaw
+            state['facing_yaw'] = new_facing_yaw
+            facing_yaw = new_facing_yaw
+            yaw = new_road_yaw
+            # ===== VEDANT CHANGE robot_curve_lane_turn END | 02-10-2026 =====
+        # ===== VEDANT CHANGE game_style_free_roam_robot END | 21-11-2026 14:15 =====
 
         # ===== VEDANT CHANGE robot_support_surface START | 22-09-2026 =====
         # Use existing footpath and divider geometry beneath the robot.
@@ -18551,14 +18626,16 @@ class PointCloudViewer(ApplicationUI):
 
     def _turn_deck_robot(self, direction):
         """Apply the keyboard direction command to the robot camera."""
+        # ===== VEDANT CHANGE game_style_free_roam_robot START | 21-11-2026 14:15 smooth 15-degree vehicle turning =====
         if direction == 'left':
-            self._turn_deck_robot_relative(30.0)
+            self._turn_deck_robot_relative(15.0)
         elif direction == 'right':
-            self._turn_deck_robot_relative(-30.0)
+            self._turn_deck_robot_relative(-15.0)
         elif direction == 'forward':
             self._set_deck_robot_facing_mode('front')
         elif direction == 'backward':
             self._set_deck_robot_facing_mode('back')
+        # ===== VEDANT CHANGE game_style_free_roam_robot END | 21-11-2026 14:15 =====
 
     def _set_deck_robot_facing_mode(self, mode):
         """Set robot and camera facing direction: 'front' (forward) or 'back' (backward/180 deg)."""
@@ -18985,6 +19062,132 @@ class PointCloudViewer(ApplicationUI):
                 # ===== VEDANT CHANGE robot_placement_at_surface_width_edge END | 31-10-2026 11:00 =====
         except Exception as e:
             print(f"Error setting right view with robot: {e}")
+
+    # ===== VEDANT CHANGE digging_robot_camera_view START | 21-11-2026 14:15 robot inside digging pit =====
+    def _get_digging_floor_z_at_distance(self, dist):
+        """Return the bottom floor elevation of the excavation pit at the given station distance."""
+        import numpy as np
+
+        # 1. From active excavation cross-sections if available
+        if hasattr(self, '_excavation_cross_sections') and self._excavation_cross_sections:
+            for i in range(len(self._excavation_cross_sections) - 1):
+                cs1 = self._excavation_cross_sections[i]
+                cs2 = self._excavation_cross_sections[i + 1]
+                ch1 = cs1.get('ch', 0.0)
+                ch2 = cs2.get('ch', 0.0)
+                if ch1 <= dist <= ch2:
+                    t = 0.0 if abs(ch2 - ch1) < 1e-6 else (dist - ch1) / (ch2 - ch1)
+                    return float(cs1['z_const'] + t * (cs2['z_const'] - cs1['z_const']))
+            if dist < self._excavation_cross_sections[0].get('ch', 0.0):
+                return float(self._excavation_cross_sections[0]['z_const'])
+            return float(self._excavation_cross_sections[-1]['z_const'])
+
+        # 2. From loaded construction baseline data
+        if hasattr(self, 'loaded_baselines') and self.loaded_baselines:
+            for ck in ['construction', 'construction_baseline']:
+                if ck in self.loaded_baselines:
+                    rel_z = self.interpolate_rel_z_at_chainage(self.loaded_baselines[ck], dist)
+                    base_z = float(self.zero_start_z if hasattr(self, 'zero_start_z') else 0.0)
+                    return base_z + rel_z
+
+        # 3. From line_types construction polylines
+        if hasattr(self, 'line_types') and 'construction' in self.line_types and self.line_types['construction'].get('polylines'):
+            polys = self.line_types['construction']['polylines']
+            if polys and len(polys[0]) > 0:
+                p_chs = [pt[0] for pt in polys[0]]
+                p_zs = [pt[1] for pt in polys[0]]
+                rel_z = float(np.interp(dist, p_chs, p_zs))
+                base_z = float(self.zero_start_z if hasattr(self, 'zero_start_z') else 0.0)
+                return base_z + rel_z
+
+        # 4. From design_construction_config.json
+        try:
+            from json_manager import DesignConstructionManager
+            layer_folder = getattr(self, 'current_design_layer_path', None)
+            if not layer_folder:
+                worksheet = getattr(self, 'current_worksheet_name', None)
+                layer_name = getattr(self, 'current_layer_name', None)
+                if worksheet and layer_name:
+                    layer_folder = os.path.join(self.WORKSHEETS_BASE_DIR, worksheet, 'designs', layer_name)
+            if layer_folder:
+                c_data = DesignConstructionManager.load_baseline_from_unified(layer_folder, 'construction_baseline')
+                if c_data and 'polylines' in c_data and c_data['polylines']:
+                    pts = c_data['polylines'][0].get('points', [])
+                    if pts:
+                        p_chs = [float(p['chainage_m']) for p in pts]
+                        if 'world_coordinates' in pts[0]:
+                            p_wzs = [float(p['world_coordinates'][2]) for p in pts]
+                            return float(np.interp(dist, p_chs, p_wzs))
+                        elif 'relative_elevation_m' in pts[0]:
+                            base_z = float(self.zero_start_z if hasattr(self, 'zero_start_z') else 0.0)
+                            return base_z + float(np.interp(dist, p_chs, [float(p['relative_elevation_m']) for p in pts]))
+        except Exception:
+            pass
+
+        # 5. Fallback: below surface center
+        pos_s, _, _ = self._get_road_surface_point_at_distance(dist)
+        return float(pos_s[2] - 1.5)
+
+    def on_view_digging_clicked(self):
+        """Place robot directly inside the excavation pit on the bottom construction floor."""
+        import math
+        self._active_view_mode = 'digging'
+        self._robot_mode_active = True
+        try:
+            if not hasattr(self, '_deck_robot_assembly') or self._deck_robot_assembly is None or not self.renderer.HasViewProp(self._deck_robot_assembly):
+                assembly = self._create_deck_robot_assembly()
+                self.renderer.AddActor(assembly)
+                self._deck_robot_assembly = assembly
+                self._deck_robot_actor = assembly
+
+            # Place robot 5m along the road inside the trench centerline (lateral offset 0.0)
+            initial_dist = 5.0
+            pos, (ux, uy), total_len = self._get_road_surface_point_at_distance(initial_dist)
+            road_yaw = math.atan2(uy, ux)
+
+            start_x = pos[0]
+            start_y = pos[1]
+            start_z = self._get_digging_floor_z_at_distance(initial_dist)
+
+            self._robot_walk_state = {
+                'start_x': start_x,
+                'start_y': start_y,
+                'deck_top_z': start_z,
+                'yaw': road_yaw,
+                'facing_yaw': road_yaw,
+                'robot_x': start_x,
+                'robot_y': start_y,
+                'curr_s': 0.0,
+                'start_s': initial_dist,
+                'fixed_t': 0.0,
+                'lateral_offset_t': 0.0,
+                'max_s': total_len,
+                'min_s': 0.0,
+                'max_distance': total_len,
+                'is_ground_mode': True,
+                'is_digging_mode': True
+            }
+
+            self._update_deck_robot_transform(start_x, start_y, start_z, road_yaw)
+            self._update_deck_robot_camera(start_x, start_y, start_z, road_yaw)
+            self._setup_robot_wheel_observers()
+
+            if hasattr(self, 'vtk_widget') and self.vtk_widget:
+                try:
+                    self.vtk_widget.setFocus()
+                except Exception:
+                    pass
+                self.vtk_widget.GetRenderWindow().Render()
+
+            if hasattr(self, 'message_text') and self.message_text:
+                self.message_text.append(
+                    "🤖 Robot placed INSIDE Digging Pit! Use Arrow Keys (Up=Drive Forward, Down=Reverse, Left/Right=Turn) or Mouse Wheel to navigate."
+                )
+        except Exception as e:
+            print(f"Error placing robot in digging pit: {e}")
+            if hasattr(self, 'message_text') and self.message_text:
+                self.message_text.append(f"⚠️ Error placing robot inside digging: {e}")
+    # ===== VEDANT CHANGE digging_robot_camera_view END | 21-11-2026 14:15 =====
 
 # ===========================================================================================================================================================
     # ===== VEDANT CHANGE zero_line_travel_camera_fix START | 23-09-2026 =====
@@ -26942,6 +27145,10 @@ class PointCloudViewer(ApplicationUI):
         self.measurement_line_action.triggered.connect(lambda: self.set_measurement_type('measurement_line'))
         self.polygon_button.clicked.connect(lambda: self.set_measurement_type('polygon'))
         self.round_pillar_polygon_button.clicked.connect(lambda: self.set_measurement_type('round_pillar_polygon'))
+        # ===== VEDANT CHANGE digging_measurement_2click START | 21-11-2026 14:15 connect line button =====
+        if hasattr(self, 'line_button'):
+            self.line_button.clicked.connect(lambda: self.set_measurement_type('line'))
+        # ===== VEDANT CHANGE digging_measurement_2click END | 21-11-2026 14:15 =====
         self.baseline_button.clicked.connect(self.baseline)
         self.inclination_button.clicked.connect(self.calculate_inclination_angle)
         self.pillar_dimension.clicked.connect(self.process_pillar_dimension)
@@ -28692,6 +28899,15 @@ class PointCloudViewer(ApplicationUI):
                         self.renderer.AddActor(actor)
                         self.baseline_plane_actors.append(actor)
                         plane_count_this_time += 1
+                        # ===== VEDANT CHANGE surface_layer_vanish_after_digging START | 21-11-2026 14:15 track surface plane and vanish if digging is present =====
+                        if ltype in ('surface', 'surface_baseline'):
+                            actor._is_surface_actor = True
+                            if not hasattr(self, 'surface_plane_actors'):
+                                self.surface_plane_actors = []
+                            self.surface_plane_actors.append(actor)
+                            if getattr(self, 'excavation_actors', []) and hasattr(self, 'remove_surface_layer_3d_actors'):
+                                self.remove_surface_layer_3d_actors()
+                        # ===== VEDANT CHANGE surface_layer_vanish_after_digging END | 21-11-2026 14:15 =====
 
         # ===== VEDANT CHANGE START | 17-09-2026 =====
         # Generate 3D excavation pit sidewalls connecting top surface to bottom construction with KDTree colors
@@ -28710,6 +28926,10 @@ class PointCloudViewer(ApplicationUI):
                     self.excavation_actors = []
                 self.excavation_actors.append(pit_actor)
                 self.message_text.append("Generated 3D excavation pit sidewalls with nearest point cloud colors.")
+                # ===== VEDANT CHANGE surface_layer_vanish_after_digging START | 21-11-2026 14:15 remove green surface layer after digging created =====
+                if hasattr(self, 'remove_surface_layer_3d_actors'):
+                    self.remove_surface_layer_3d_actors()
+                # ===== VEDANT CHANGE surface_layer_vanish_after_digging END | 21-11-2026 14:15 =====
         # ===== VEDANT CHANGE END | 17-09-2026 =====
 
         # ======== Add Chainage Markers for newly mapped baselines =========
@@ -29853,8 +30073,15 @@ class PointCloudViewer(ApplicationUI):
         ux = math.cos(facing_yaw)
         uy = math.sin(facing_yaw)
 
-        cam_dist = 5.0
-        cam_height = 1.6
+        # ===== VEDANT CHANGE digging_robot_camera_view START | 21-11-2026 14:15 camera distance inside digging =====
+        state = getattr(self, '_robot_walk_state', {}) or {}
+        if state.get('is_digging_mode', False):
+            cam_dist = 3.5
+            cam_height = 1.1
+        else:
+            cam_dist = 5.0
+            cam_height = 1.6
+        # ===== VEDANT CHANGE digging_robot_camera_view END | 21-11-2026 14:15 =====
         cam_x = x - cam_dist * ux
         cam_y = y - cam_dist * uy
         cam_z = z + cam_height
@@ -29939,88 +30166,132 @@ class PointCloudViewer(ApplicationUI):
         max_s = state.get('max_s', state.get('max_distance', 150.0))
         fixed_t = state.get('fixed_t', state.get('lateral_offset_t', 0.0))
 
-        # Check orientation relative to road forward:
-        # If facing forward hemisphere (cos >= 0), forward step moves +s along road.
-        # If facing backward hemisphere (cos < 0), forward step moves -s along road.
-        cos_rel = math.cos(facing_yaw - yaw)
-        sign = 1.0 if cos_rel >= 0 else -1.0
-        step_s = step_dist * sign
+        # ===== VEDANT CHANGE game_style_free_roam_robot START | 21-11-2026 14:15 enable free 3D point cloud movement with arrow keys like a game =====
+        is_free_roam = state.get('is_ground_mode', False) or state.get('is_digging_mode', False) or state.get('free_roam', False)
+        if is_free_roam:
+            # Free-roam 3D exploration across the entire point cloud and excavation pit
+            curr_x = state.get('robot_x', start_x)
+            curr_y = state.get('robot_y', start_y)
+            # Move along the robot's facing direction vector (Up=forward, Down=reverse)
+            new_x = curr_x + step_dist * math.cos(facing_yaw)
+            new_y = curr_y + step_dist * math.sin(facing_yaw)
 
-        # ===== VEDANT CHANGE robot_curve_lane_turn START | 02-10-2026 =====
-        # Keep robot inside selected lane along curves and rotate robot and camera with road curvature
-        curr_s = state.get('curr_s', 0.0)
-        start_s = state.get('start_s', 5.0)
-        new_s = curr_s + step_s
+            # Sample terrain elevation from point cloud at (new_x, new_y)
+            pc_z = None
+            if hasattr(self, 'point_cloud') and self.point_cloud:
+                try:
+                    import numpy as np
+                    pts = np.asarray(self.point_cloud.points)
+                    mask = (
+                        (pts[:, 0] >= new_x - 3.0) & (pts[:, 0] <= new_x + 3.0) &
+                        (pts[:, 1] >= new_y - 3.0) & (pts[:, 1] <= new_y + 3.0)
+                    )
+                    sub = pts[mask]
+                    if len(sub) > 0:
+                        pc_z = float(np.percentile(sub[:, 2], 95))
+                except Exception:
+                    pass
 
-        # The actual station distance along the road baseline
-        target_road_dist = start_s + new_s
-        cur_dist_query = max(0.0, min(max_s, target_road_dist))
-        s_clamped = cur_dist_query - start_s
+            # If in digging pit mode and near excavation floor, adjust Z to pit bottom
+            dig_z = None
+            if state.get('is_digging_mode', False) and hasattr(self, '_get_digging_floor_z_at_distance'):
+                try:
+                    start_p = getattr(self, 'zero_start_point', None)
+                    end_p = getattr(self, 'zero_end_point', None)
+                    if start_p is not None and end_p is not None:
+                        dx_b = end_p[0] - start_p[0]
+                        dy_b = end_p[1] - start_p[1]
+                        L_b = math.hypot(dx_b, dy_b)
+                        if L_b > 1e-4:
+                            ux_b = dx_b / L_b
+                            uy_b = dy_b / L_b
+                            proj_s = (new_x - start_p[0]) * ux_b + (new_y - start_p[1]) * uy_b
+                            lat_offset = abs((new_x - start_p[0]) * (-uy_b) + (new_y - start_p[1]) * ux_b)
+                            if lat_offset <= 20.0 and -5.0 <= proj_s <= (L_b + 5.0):
+                                dig_z = self._get_digging_floor_z_at_distance(max(0.0, min(L_b, proj_s)))
+                except Exception:
+                    pass
 
-        # Follow road curve if baseline / master curved path samples are available
-        curve_success = False
-        new_road_yaw = yaw
-        if hasattr(self, '_get_road_surface_point_at_distance'):
-            try:
-                pos_center, (ux, uy), _ = self._get_road_surface_point_at_distance(cur_dist_query)
-                if pos_center and len(pos_center) >= 3:
-                    # ux, uy is the unit forward tangent along the road curve at cur_dist_query
-                    # (-uy, ux) is the perpendicular normal pointing left of the road curve
-                    new_x = pos_center[0] + fixed_t * (-uy)
-                    new_y = pos_center[1] + fixed_t * ux
-                    if not state.get('is_ground_mode', False):
-                        deck_top_z = pos_center[2]
-                        state['deck_top_z'] = deck_top_z
-                    new_road_yaw = math.atan2(uy, ux)
-                    curve_success = True
-            except Exception:
-                curve_success = False
+            if dig_z is not None:
+                deck_top_z = dig_z
+            elif pc_z is not None:
+                deck_top_z = pc_z
+            state['deck_top_z'] = deck_top_z
 
-        if not curve_success:
-            # Fallback for straight line if curve query fails
-            fwd_x = math.cos(yaw)
-            fwd_y = math.sin(yaw)
-            left_x = -math.sin(yaw)
-            left_y = math.cos(yaw)
-            new_x = start_x + (s_clamped * fwd_x) + (fixed_t * left_x)
-            new_y = start_y + (s_clamped * fwd_y) + (fixed_t * left_y)
+            dist_moved = math.hypot(new_x - curr_x, new_y - curr_y)
+            if dist_moved < 1e-4:
+                return
+
+            state['robot_x'] = new_x
+            state['robot_y'] = new_y
+        else:
+            # Check orientation relative to road forward:
+            # If facing forward hemisphere (cos >= 0), forward step moves +s along road.
+            # If facing backward hemisphere (cos < 0), forward step moves -s along road.
+            cos_rel = math.cos(facing_yaw - yaw)
+            sign = 1.0 if cos_rel >= 0 else -1.0
+            step_s = step_dist * sign
+
+            # ===== VEDANT CHANGE robot_curve_lane_turn START | 02-10-2026 =====
+            # Keep robot inside selected lane along curves and rotate robot and camera with road curvature
+            curr_s = state.get('curr_s', 0.0)
+            start_s = state.get('start_s', 5.0)
+            new_s = curr_s + step_s
+
+            # The actual station distance along the road baseline
+            target_road_dist = start_s + new_s
+            cur_dist_query = max(0.0, min(max_s, target_road_dist))
+            s_clamped = cur_dist_query - start_s
+
+            # Follow road curve if baseline / master curved path samples are available
+            curve_success = False
             new_road_yaw = yaw
+            if hasattr(self, '_get_road_surface_point_at_distance'):
+                try:
+                    pos_center, (ux, uy), _ = self._get_road_surface_point_at_distance(cur_dist_query)
+                    if pos_center and len(pos_center) >= 3:
+                        # ux, uy is the unit forward tangent along the road curve at cur_dist_query
+                        # (-uy, ux) is the perpendicular normal pointing left of the road curve
+                        new_x = pos_center[0] + fixed_t * (-uy)
+                        new_y = pos_center[1] + fixed_t * ux
+                        if not state.get('is_ground_mode', False):
+                            deck_top_z = pos_center[2]
+                            state['deck_top_z'] = deck_top_z
+                        new_road_yaw = math.atan2(uy, ux)
+                        curve_success = True
+                except Exception:
+                    curve_success = False
 
-        # In ground mode, sample terrain point cloud elevation around new position
-        if state.get('is_ground_mode', False) and hasattr(self, 'point_cloud') and self.point_cloud:
-            try:
-                import numpy as np
-                pts = np.asarray(self.point_cloud.points)
-                mask = (
-                    (pts[:, 0] >= new_x - 3.0) & (pts[:, 0] <= new_x + 3.0) &
-                    (pts[:, 1] >= new_y - 3.0) & (pts[:, 1] <= new_y + 3.0)
-                )
-                sub = pts[mask]
-                if len(sub) > 0:
-                    deck_top_z = float(np.percentile(sub[:, 2], 98))
-                    state['deck_top_z'] = deck_top_z
-            except Exception:
-                pass
+            if not curve_success:
+                # Fallback for straight line if curve query fails
+                fwd_x = math.cos(yaw)
+                fwd_y = math.sin(yaw)
+                left_x = -math.sin(yaw)
+                left_y = math.cos(yaw)
+                new_x = start_x + (s_clamped * fwd_x) + (fixed_t * left_x)
+                new_y = start_y + (s_clamped * fwd_y) + (fixed_t * left_y)
+                new_road_yaw = yaw
 
-        # Rotate robot and camera facing direction with the curve of the road
-        relative_facing = facing_yaw - yaw
-        new_facing_yaw = new_road_yaw + relative_facing
+            # Rotate robot and camera facing direction with the curve of the road
+            relative_facing = facing_yaw - yaw
+            new_facing_yaw = new_road_yaw + relative_facing
 
-        curr_x = state.get('robot_x', start_x)
-        curr_y = state.get('robot_y', start_y)
-        dist_moved = math.hypot(new_x - curr_x, new_y - curr_y)
-        if dist_moved < 1e-4:
-            # Reached boundary
-            return
+            curr_x = state.get('robot_x', start_x)
+            curr_y = state.get('robot_y', start_y)
+            dist_moved = math.hypot(new_x - curr_x, new_y - curr_y)
+            if dist_moved < 1e-4:
+                # Reached boundary
+                return
 
-        state['curr_s'] = s_clamped
-        state['robot_x'] = new_x
-        state['robot_y'] = new_y
-        state['yaw'] = new_road_yaw
-        state['facing_yaw'] = new_facing_yaw
-        facing_yaw = new_facing_yaw
-        yaw = new_road_yaw
-        # ===== VEDANT CHANGE robot_curve_lane_turn END | 02-10-2026 =====
+            state['curr_s'] = s_clamped
+            state['robot_x'] = new_x
+            state['robot_y'] = new_y
+            state['yaw'] = new_road_yaw
+            state['facing_yaw'] = new_facing_yaw
+            facing_yaw = new_facing_yaw
+            yaw = new_road_yaw
+            # ===== VEDANT CHANGE robot_curve_lane_turn END | 02-10-2026 =====
+        # ===== VEDANT CHANGE game_style_free_roam_robot END | 21-11-2026 14:15 =====
 
         # ===== VEDANT CHANGE robot_support_surface START | 22-09-2026 =====
         # Use existing footpath and divider geometry beneath the robot.
@@ -30093,14 +30364,16 @@ class PointCloudViewer(ApplicationUI):
 
     def _turn_deck_robot(self, direction):
         """Apply the keyboard direction command to the robot camera."""
+        # ===== VEDANT CHANGE game_style_free_roam_robot START | 21-11-2026 14:15 smooth 15-degree vehicle turning =====
         if direction == 'left':
-            self._turn_deck_robot_relative(30.0)
+            self._turn_deck_robot_relative(15.0)
         elif direction == 'right':
-            self._turn_deck_robot_relative(-30.0)
+            self._turn_deck_robot_relative(-15.0)
         elif direction == 'forward':
             self._set_deck_robot_facing_mode('front')
         elif direction == 'backward':
             self._set_deck_robot_facing_mode('back')
+        # ===== VEDANT CHANGE game_style_free_roam_robot END | 21-11-2026 14:15 =====
 
     def _set_deck_robot_facing_mode(self, mode):
         """Set robot and camera facing direction: 'front' (forward) or 'back' (backward/180 deg)."""
@@ -30527,6 +30800,132 @@ class PointCloudViewer(ApplicationUI):
                 # ===== VEDANT CHANGE robot_placement_at_surface_width_edge END | 31-10-2026 11:00 =====
         except Exception as e:
             print(f"Error setting right view with robot: {e}")
+
+    # ===== VEDANT CHANGE digging_robot_camera_view START | 21-11-2026 14:15 robot inside digging pit =====
+    def _get_digging_floor_z_at_distance(self, dist):
+        """Return the bottom floor elevation of the excavation pit at the given station distance."""
+        import numpy as np
+
+        # 1. From active excavation cross-sections if available
+        if hasattr(self, '_excavation_cross_sections') and self._excavation_cross_sections:
+            for i in range(len(self._excavation_cross_sections) - 1):
+                cs1 = self._excavation_cross_sections[i]
+                cs2 = self._excavation_cross_sections[i + 1]
+                ch1 = cs1.get('ch', 0.0)
+                ch2 = cs2.get('ch', 0.0)
+                if ch1 <= dist <= ch2:
+                    t = 0.0 if abs(ch2 - ch1) < 1e-6 else (dist - ch1) / (ch2 - ch1)
+                    return float(cs1['z_const'] + t * (cs2['z_const'] - cs1['z_const']))
+            if dist < self._excavation_cross_sections[0].get('ch', 0.0):
+                return float(self._excavation_cross_sections[0]['z_const'])
+            return float(self._excavation_cross_sections[-1]['z_const'])
+
+        # 2. From loaded construction baseline data
+        if hasattr(self, 'loaded_baselines') and self.loaded_baselines:
+            for ck in ['construction', 'construction_baseline']:
+                if ck in self.loaded_baselines:
+                    rel_z = self.interpolate_rel_z_at_chainage(self.loaded_baselines[ck], dist)
+                    base_z = float(self.zero_start_z if hasattr(self, 'zero_start_z') else 0.0)
+                    return base_z + rel_z
+
+        # 3. From line_types construction polylines
+        if hasattr(self, 'line_types') and 'construction' in self.line_types and self.line_types['construction'].get('polylines'):
+            polys = self.line_types['construction']['polylines']
+            if polys and len(polys[0]) > 0:
+                p_chs = [pt[0] for pt in polys[0]]
+                p_zs = [pt[1] for pt in polys[0]]
+                rel_z = float(np.interp(dist, p_chs, p_zs))
+                base_z = float(self.zero_start_z if hasattr(self, 'zero_start_z') else 0.0)
+                return base_z + rel_z
+
+        # 4. From design_construction_config.json
+        try:
+            from json_manager import DesignConstructionManager
+            layer_folder = getattr(self, 'current_design_layer_path', None)
+            if not layer_folder:
+                worksheet = getattr(self, 'current_worksheet_name', None)
+                layer_name = getattr(self, 'current_layer_name', None)
+                if worksheet and layer_name:
+                    layer_folder = os.path.join(self.WORKSHEETS_BASE_DIR, worksheet, 'designs', layer_name)
+            if layer_folder:
+                c_data = DesignConstructionManager.load_baseline_from_unified(layer_folder, 'construction_baseline')
+                if c_data and 'polylines' in c_data and c_data['polylines']:
+                    pts = c_data['polylines'][0].get('points', [])
+                    if pts:
+                        p_chs = [float(p['chainage_m']) for p in pts]
+                        if 'world_coordinates' in pts[0]:
+                            p_wzs = [float(p['world_coordinates'][2]) for p in pts]
+                            return float(np.interp(dist, p_chs, p_wzs))
+                        elif 'relative_elevation_m' in pts[0]:
+                            base_z = float(self.zero_start_z if hasattr(self, 'zero_start_z') else 0.0)
+                            return base_z + float(np.interp(dist, p_chs, [float(p['relative_elevation_m']) for p in pts]))
+        except Exception:
+            pass
+
+        # 5. Fallback: below surface center
+        pos_s, _, _ = self._get_road_surface_point_at_distance(dist)
+        return float(pos_s[2] - 1.5)
+
+    def on_view_digging_clicked(self):
+        """Place robot directly inside the excavation pit on the bottom construction floor."""
+        import math
+        self._active_view_mode = 'digging'
+        self._robot_mode_active = True
+        try:
+            if not hasattr(self, '_deck_robot_assembly') or self._deck_robot_assembly is None or not self.renderer.HasViewProp(self._deck_robot_assembly):
+                assembly = self._create_deck_robot_assembly()
+                self.renderer.AddActor(assembly)
+                self._deck_robot_assembly = assembly
+                self._deck_robot_actor = assembly
+
+            # Place robot 5m along the road inside the trench centerline (lateral offset 0.0)
+            initial_dist = 5.0
+            pos, (ux, uy), total_len = self._get_road_surface_point_at_distance(initial_dist)
+            road_yaw = math.atan2(uy, ux)
+
+            start_x = pos[0]
+            start_y = pos[1]
+            start_z = self._get_digging_floor_z_at_distance(initial_dist)
+
+            self._robot_walk_state = {
+                'start_x': start_x,
+                'start_y': start_y,
+                'deck_top_z': start_z,
+                'yaw': road_yaw,
+                'facing_yaw': road_yaw,
+                'robot_x': start_x,
+                'robot_y': start_y,
+                'curr_s': 0.0,
+                'start_s': initial_dist,
+                'fixed_t': 0.0,
+                'lateral_offset_t': 0.0,
+                'max_s': total_len,
+                'min_s': 0.0,
+                'max_distance': total_len,
+                'is_ground_mode': True,
+                'is_digging_mode': True
+            }
+
+            self._update_deck_robot_transform(start_x, start_y, start_z, road_yaw)
+            self._update_deck_robot_camera(start_x, start_y, start_z, road_yaw)
+            self._setup_robot_wheel_observers()
+
+            if hasattr(self, 'vtk_widget') and self.vtk_widget:
+                try:
+                    self.vtk_widget.setFocus()
+                except Exception:
+                    pass
+                self.vtk_widget.GetRenderWindow().Render()
+
+            if hasattr(self, 'message_text') and self.message_text:
+                self.message_text.append(
+                    "🤖 Robot placed INSIDE Digging Pit! Use Arrow Keys (Up=Drive Forward, Down=Reverse, Left/Right=Turn) or Mouse Wheel to navigate."
+                )
+        except Exception as e:
+            print(f"Error placing robot in digging pit: {e}")
+            if hasattr(self, 'message_text') and self.message_text:
+                self.message_text.append(f"⚠️ Error placing robot inside digging: {e}")
+    # ===== VEDANT CHANGE digging_robot_camera_view END | 21-11-2026 14:15 =====
 
 # ===========================================================================================================================================================
     # ===== VEDANT CHANGE zero_line_travel_camera_fix START | 23-09-2026 =====
@@ -37415,7 +37814,17 @@ class PointCloudViewer(ApplicationUI):
                 new_act_len = float(span[1] - span[0]) if (span and len(span) >= 2) else float(ev.get('segment_length_m', 2.5))
 
             c_dia = float(ev.get('internal_diameter_mm', getattr(old_actor, '_pipe_dia_mm', 1200.0)))
+            # VEDANT CHANGE pipethikness fix START | 23-11-2026 09:51 preserve user input pipe thickness instead of overwriting with manhole 230
             c_thick = float(ev.get('wall_thickness_mm', getattr(old_actor, '_wall_thick_mm', 125.0)))
+            if comp_type == 'pipe':
+                p_sec = target_dc.get('pipe') or {}
+                emb_cfg = target_dc.get('embankment_drain_network') if isinstance(target_dc.get('embankment_drain_network'), dict) else {}
+                sh_pipe = (emb_cfg.get('shoulder_drain') or {}).get('pipeline') or {}
+                json_p_thick = sh_pipe.get('wall_thickness_mm') or sh_pipe.get('pipe_thickness_mm') or p_sec.get('wall_thickness_mm') or target_dc.get('pipe_thickness_mm') or target_dc.get('thickness_mm')
+                if (ev.get('wall_thickness_mm') == 230.0 or 'wall_thickness_mm' not in ev) and json_p_thick is not None and float(json_p_thick) != 230.0:
+                    c_thick = float(json_p_thick)
+                    ev['wall_thickness_mm'] = c_thick
+            # // VEDANT CHANGE pipethikness fix END | 23-11-2026 09:51
             depth_m = float(getattr(old_actor, '_manhole_depth_m', 0.0) or ev.get('depth_m', 0.0) or 1.8)
             aid = entry_data.get('asset_id') or ('DR-PIP-001' if comp_type == 'pipe' else 'DR-MNH-008')
 
@@ -39402,6 +39811,17 @@ class PointCloudViewer(ApplicationUI):
                 ev_dict = matched_ec.setdefault("edited_values", {})
                 ev_dict["rotation_deg"] = float(final_deg)
                 ev_dict["angle_deg"] = float(final_deg)
+                # VEDANT CHANGE pipethikness fix START | 23-11-2026 09:51 preserve user input pipe thickness instead of overwriting with manhole 230
+                if comp_type == "pipe":
+                    p_sec = target_dc.get('pipe') or {}
+                    emb_cfg = target_dc.get('embankment_drain_network') if isinstance(target_dc.get('embankment_drain_network'), dict) else {}
+                    sh_pipe = (emb_cfg.get('shoulder_drain') or {}).get('pipeline') or {}
+                    json_thick = sh_pipe.get('wall_thickness_mm') or sh_pipe.get('pipe_thickness_mm') or p_sec.get('wall_thickness_mm') or target_dc.get('pipe_thickness_mm') or target_dc.get('thickness_mm')
+                    if json_thick is not None:
+                        ev_dict['wall_thickness_mm'] = float(json_thick)
+                    elif ev_dict.get('wall_thickness_mm') == 230.0:
+                        ev_dict['wall_thickness_mm'] = float(getattr(act, '_wall_thick_mm', 100.0) or 100.0)
+                # // VEDANT CHANGE pipethikness fix END | 23-11-2026 09:51
             else:
                 # VEDANT CHANGE fix_cylindrical_manhole_turn_and_eye_ghost_actor START | 20-11-2026 15:48 preserve manhole identity and dimensions
                 res_aid = getattr(act, '_asset_id', '')
@@ -39424,15 +39844,34 @@ class PointCloudViewer(ApplicationUI):
                     "angle_deg": float(final_deg)
                 }
                 base_ev = getattr(act, '_drainage_data', {}) or {}
-                if isinstance(base_ev, dict) and 'manhole' in base_ev and isinstance(base_ev['manhole'], dict):
-                    ev_data.update(base_ev['manhole'])
-                elif isinstance(target_dc.get('manhole'), dict):
-                    ev_data.update(target_dc['manhole'])
-                if hasattr(act, '_manhole_depth_m') and act._manhole_depth_m:
-                    ev_data['depth_m'] = float(act._manhole_depth_m)
-                if comp_type != "pipe":
+                # VEDANT CHANGE pipethikness fix START | 23-11-2026 09:51 preserve user input pipe thickness instead of overwriting with manhole 230
+                if comp_type == "pipe":
+                    p_cfg = {}
+                    if isinstance(base_ev, dict) and 'pipe' in base_ev and isinstance(base_ev['pipe'], dict):
+                        p_cfg = base_ev['pipe']
+                    elif isinstance(target_dc.get('pipe'), dict):
+                        p_cfg = target_dc['pipe']
+                    emb_cfg = target_dc.get('embankment_drain_network') if isinstance(target_dc.get('embankment_drain_network'), dict) else {}
+                    sh_pipe = (emb_cfg.get('shoulder_drain') or {}).get('pipeline') or {}
+                    if sh_pipe:
+                        p_cfg = dict(sh_pipe)
+                    ev_data.update(p_cfg)
+                    pipe_dia = getattr(act, '_pipe_dia_mm', None) or p_cfg.get('internal_diameter_mm') or target_dc.get('pipe_diameter_mm') or target_dc.get('diameter_mm') or 1200.0
+                    pipe_thick = getattr(act, '_wall_thick_mm', None) or p_cfg.get('wall_thickness_mm') or target_dc.get('pipe_thickness_mm') or target_dc.get('thickness_mm') or 100.0
+                    ev_data['internal_diameter_mm'] = float(pipe_dia)
+                    ev_data['wall_thickness_mm'] = float(pipe_thick)
+                    if 'material' not in ev_data:
+                        ev_data['material'] = p_cfg.get('material') or target_dc.get('material') or 'Reinforced Concrete (RCC - IS 458)'
+                else:
+                    if isinstance(base_ev, dict) and 'manhole' in base_ev and isinstance(base_ev['manhole'], dict):
+                        ev_data.update(base_ev['manhole'])
+                    elif isinstance(target_dc.get('manhole'), dict):
+                        ev_data.update(target_dc['manhole'])
+                    if hasattr(act, '_manhole_depth_m') and act._manhole_depth_m:
+                        ev_data['depth_m'] = float(act._manhole_depth_m)
                     ev_data["chamber_shape"] = "cylindrical"
                     ev_data["is_cylindrical"] = True
+                # // VEDANT CHANGE pipethikness fix END | 23-11-2026 09:51
                 new_entry = {
                     "component_id": getattr(act, '_component_id', f"{comp_type}_{int(chainage) if chainage else 0}"),
                     "component_name": comp_name,
@@ -39644,10 +40083,14 @@ class PointCloudViewer(ApplicationUI):
         # ===== VEDANT CHANGE live_drainage_structural_recommendation_button END | 03-10-2026 =====
         # ===== VEDANT CHANGE measurement_mode_only START | 19-09-2026 =====
         # Prevent an active line measurement from accepting clicks in Design mode.
-        if (getattr(self, 'app_mode', 'Design') != 'Measurement' and
-                getattr(self, 'current_measurement', None) in
-                ('line', 'measurement_line', 'vertical_line', 'horizontal_line')):
-            return
+        # ===== VEDANT CHANGE digging_measurement_2click START | 21-11-2026 14:15 allow measurement on digging in any mode =====
+        is_digging_measure = (getattr(self, 'current_measurement', None) in ('line', 'digging_line')) or bool(getattr(self, 'excavation_actors', []))
+        if not is_digging_measure:
+            if (getattr(self, 'app_mode', 'Design') != 'Measurement' and
+                    getattr(self, 'current_measurement', None) in
+                    ('line', 'measurement_line', 'vertical_line', 'horizontal_line')):
+                return
+        # ===== VEDANT CHANGE digging_measurement_2click END | 21-11-2026 14:15 =====
         # ===== VEDANT CHANGE measurement_mode_only END | 19-09-2026 =====
         if not self.measurement_active or not self.current_measurement or self.freeze_view or not self.plotting_active:
             return
@@ -39679,6 +40122,56 @@ class PointCloudViewer(ApplicationUI):
         
         if clicked_point is None:
             return  # No point found
+
+        # ===== VEDANT CHANGE digging_measurement_2click START | 21-11-2026 14:15 2-click coordinate and distance measurement =====
+        if self.current_measurement in ('line', 'digging_line'):
+            if not hasattr(self, 'digging_measurement_points'):
+                self.digging_measurement_points = []
+            if not hasattr(self, 'digging_measurement_actors'):
+                self.digging_measurement_actors = []
+
+            self.digging_measurement_points.append(clicked_point)
+            n_pts = len(self.digging_measurement_points)
+
+            if n_pts == 1:
+                p1 = clicked_point
+                m1 = self.add_sphere_marker(p1, "P1", radius=0.12, color="Cyan")
+                self.digging_measurement_actors.append(m1)
+                msg1 = f"📍 P1 Coordinate: X = {p1[0]:.3f} m, Y = {p1[1]:.3f} m, Z = {p1[2]:.3f} m  [Click 2nd point to measure distance]"
+                if hasattr(self, 'message_text') and self.message_text:
+                    self.message_text.append(msg1)
+                if hasattr(self, 'output_list') and self.output_list:
+                    self.output_list.addItem(msg1)
+            elif n_pts >= 2:
+                p1 = self.digging_measurement_points[0]
+                p2 = self.digging_measurement_points[1]
+                m2 = self.add_sphere_marker(p2, "P2", radius=0.12, color="Yellow")
+                self.digging_measurement_actors.append(m2)
+
+                dist_3d = float(np.linalg.norm(p2 - p1))
+                dx = abs(p2[0] - p1[0])
+                dy = abs(p2[1] - p1[1])
+                dz = abs(p2[2] - p1[2])
+
+                line_actor = self.add_line_between_points(p1, p2, "Yellow", f"{dist_3d:.3f} m", show_label=True)
+                self.digging_measurement_actors.append(line_actor)
+
+                msg2 = f"📍 P2 Coordinate: X = {p2[0]:.3f} m, Y = {p2[1]:.3f} m, Z = {p2[2]:.3f} m"
+                dist_msg = f"📏 3D Distance between P1 and P2: {dist_3d:.3f} m  (ΔX: {dx:.3f}m, ΔY: {dy:.3f}m, ΔZ: {dz:.3f}m)"
+                if hasattr(self, 'message_text') and self.message_text:
+                    self.message_text.append(msg2)
+                    self.message_text.append(dist_msg)
+                if hasattr(self, 'output_list') and self.output_list:
+                    self.output_list.addItem(msg2)
+                    self.output_list.addItem(dist_msg)
+
+                # Reset list for next measurement
+                self.digging_measurement_points = []
+
+            if hasattr(self, 'vtk_widget') and self.vtk_widget:
+                self.vtk_widget.GetRenderWindow().Render()
+            return
+        # ===== VEDANT CHANGE digging_measurement_2click END | 21-11-2026 14:15 =====
 
         if hasattr(self, 'current_measurement') and self.current_measurement == 'tunnel_arc':
             if not hasattr(self, 'tunnel_arc_points'):
@@ -40389,10 +40882,27 @@ class PointCloudViewer(ApplicationUI):
       
 # =======================================================================================================================================
 # Define function for the mesurement type:
+    # ===== VEDANT CHANGE digging_measurement_2click START | 21-11-2026 14:15 toggle digging measurement =====
+    def on_view_measure_clicked(self):
+        """Activate 2-point measurement directly on digging pit or 3D terrain."""
+        self.measurement_active = True
+        self.current_measurement = 'line'
+        self.plotting_active = True
+        self.digging_measurement_points = []
+        if hasattr(self, 'message_text') and self.message_text:
+            self.message_text.append(
+                "📏 Digging Measurement Active: Click 2 points on the digging pit / terrain to get coordinates and measure distance."
+            )
+        if hasattr(self, 'vtk_widget') and self.vtk_widget:
+            self.vtk_widget.GetRenderWindow().Render()
+    # ===== VEDANT CHANGE digging_measurement_2click END | 21-11-2026 14:15 =====
+
     def set_measurement_type(self, m_type):
         """Set the measurement type and configure the UI and state accordingly."""
+        # ===== VEDANT CHANGE digging_measurement_2click START | 21-11-2026 14:15 ensure active for line measurement =====
         if not self.measurement_active:
-            return
+            self.measurement_active = True
+        # ===== VEDANT CHANGE digging_measurement_2click END | 21-11-2026 14:15 =====
 
         self.current_measurement = m_type
         self.measurement_started = False
@@ -40401,10 +40911,22 @@ class PointCloudViewer(ApplicationUI):
         # Only clear measurement points if not continuing measurement line
         if m_type != 'vertical_line' or not hasattr(self, 'measurement_line_points'):
             self.measurement_points = []
+        if hasattr(self, 'digging_measurement_points'):
+            self.digging_measurement_points = []
 
         if m_type == 'zero_line':
             self.depth_check.setChecked(False)
             self.measurement_started = True
+
+        # ===== VEDANT CHANGE solid_digging_mesh_picking_no_floating_dots START | 21-11-2026 14:15 line measurement feedback =====
+        if m_type == 'line':
+            self.depth_check.setChecked(False)
+            self.measurement_started = True
+            if hasattr(self, 'message_text') and self.message_text:
+                self.message_text.append(
+                    "📏 Line Measurement Active: Click 2 points on the digging pit / terrain to get coordinates and measure distance."
+                )
+        # ===== VEDANT CHANGE solid_digging_mesh_picking_no_floating_dots END | 21-11-2026 14:15 =====
 
         # Configure based on measurement type
         if m_type == 'polygon':
@@ -42379,6 +42901,54 @@ class PointCloudViewer(ApplicationUI):
 
         return actor
 
+    # ===== VEDANT CHANGE surface_layer_vanish_after_digging START | 21-11-2026 14:15 remove green surface plane & line actors when digging is active =====
+    def remove_surface_layer_3d_actors(self):
+        """
+        Completely removes green surface baseline plane and line actors from the 3D renderer
+        so that the excavation pit remains clearly visible like a real-life pit without green surface overlay.
+        """
+        to_remove = set()
+        if hasattr(self, 'surface_plane_actors') and self.surface_plane_actors:
+            to_remove.update(self.surface_plane_actors)
+            self.surface_plane_actors = []
+
+        for s_attr in ['surface_actor', 'surface_line_actor', 'surface_plane_actor', 'surface_baseline_actor']:
+            if hasattr(self, s_attr):
+                act = getattr(self, s_attr)
+                if act:
+                    to_remove.add(act)
+
+        # Inspect baseline_plane_actors for any surface-tagged or green surface plane actors
+        if hasattr(self, 'baseline_plane_actors') and self.baseline_plane_actors:
+            for act in list(self.baseline_plane_actors):
+                if getattr(act, '_is_surface_actor', False):
+                    to_remove.add(act)
+                else:
+                    try:
+                        col = act.GetProperty().GetColor()
+                        # Surface plane color is green: (0.0, 0.8, 0.0)
+                        if abs(col[0] - 0.0) < 0.05 and abs(col[1] - 0.8) < 0.05 and abs(col[2] - 0.0) < 0.05:
+                            to_remove.add(act)
+                    except Exception:
+                        pass
+
+        if hasattr(self, 'renderer') and self.renderer:
+            for act in to_remove:
+                try:
+                    if self.renderer.HasViewProp(act):
+                        self.renderer.RemoveActor(act)
+                except Exception:
+                    pass
+                if hasattr(self, 'baseline_plane_actors') and act in self.baseline_plane_actors:
+                    try:
+                        self.baseline_plane_actors.remove(act)
+                    except Exception:
+                        pass
+
+        if hasattr(self, 'vtk_widget') and self.vtk_widget:
+            self.vtk_widget.GetRenderWindow().Render()
+    # ===== VEDANT CHANGE surface_layer_vanish_after_digging END | 21-11-2026 14:15 =====
+
     # ===== VEDANT CHANGE START | 17-09-2026 =====
     # Extract points between Projection/Surface and Construction baseline, remove hollow volume, and generate pit
     # ===== VEDANT CHANGE main_app_embankment_digging_port START | 26-09-2026 =====
@@ -42705,6 +43275,10 @@ class PointCloudViewer(ApplicationUI):
             if pit_mesh_actor and self.renderer:
                 self.renderer.AddActor(pit_mesh_actor)
                 self.excavation_actors.append(pit_mesh_actor)
+                # ===== VEDANT CHANGE surface_layer_vanish_after_digging START | 21-11-2026 14:15 remove green surface layer after digging created =====
+                if hasattr(self, 'remove_surface_layer_3d_actors'):
+                    self.remove_surface_layer_3d_actors()
+                # ===== VEDANT CHANGE surface_layer_vanish_after_digging END | 21-11-2026 14:15 =====
                 self.vtk_widget.GetRenderWindow().Render()
                 return True
             return False
@@ -42798,6 +43372,10 @@ class PointCloudViewer(ApplicationUI):
         if pit_mesh_actor and hasattr(self, 'renderer') and self.renderer:
             self.renderer.AddActor(pit_mesh_actor)
             self.excavation_actors.append(pit_mesh_actor)
+            # ===== VEDANT CHANGE surface_layer_vanish_after_digging START | 21-11-2026 14:15 remove green surface layer after digging created =====
+            if hasattr(self, 'remove_surface_layer_3d_actors'):
+                self.remove_surface_layer_3d_actors()
+            # ===== VEDANT CHANGE surface_layer_vanish_after_digging END | 21-11-2026 14:15 =====
 
         # 9. Generate Simulated 3D Dirt Surface Points for Point Cloud Mode
         grid_spacing = max(0.12, float(spacing))
@@ -59275,6 +59853,15 @@ class PointCloudViewer(ApplicationUI):
 
                 renderer.AddActor(actor_direct)
                 self.baseline_plane_actors.append(actor_direct)
+                # ===== VEDANT CHANGE surface_layer_vanish_after_digging START | 21-11-2026 14:15 tag surface actor and vanish if digging is present =====
+                if ltype in ('surface', 'surface_baseline'):
+                    actor_direct._is_surface_actor = True
+                    if not hasattr(self, 'surface_plane_actors'):
+                        self.surface_plane_actors = []
+                    self.surface_plane_actors.append(actor_direct)
+                    if getattr(self, 'excavation_actors', []) and hasattr(self, 'remove_surface_layer_3d_actors'):
+                        self.remove_surface_layer_3d_actors()
+                # ===== VEDANT CHANGE surface_layer_vanish_after_digging END | 21-11-2026 14:15 =====
 
                 print(f"DEBUG → Actor added | Total actors: {len(self.baseline_plane_actors)} | ID: {id(actor_direct)}")
 
@@ -67635,6 +68222,10 @@ class PointCloudViewer(ApplicationUI):
                             lib_act._drainage_chainage = float(s_beg)
                             lib_act._slot_orig_comp_name = cur_seg_name
                             lib_act._is_edited_component = True
+                            # VEDANT CHANGE pipethikness fix START | 23-11-2026 09:51 preserve user input pipe thickness instead of overwriting with manhole 230
+                            lib_act._pipe_dia_mm = c_dia
+                            lib_act._wall_thick_mm = c_thick_val
+                            # // VEDANT CHANGE pipethikness fix END | 23-11-2026 09:51
                             pipe_segment_actors.append(lib_act)
                             continue
                     except Exception as e:
@@ -67678,6 +68269,10 @@ class PointCloudViewer(ApplicationUI):
                 seg_act._pipe_span = (float(s_beg), float(s_fin))
                 seg_act._drainage_chainage = float(s_beg)
                 seg_act._is_edited_component = bool(custom_spec)
+                # VEDANT CHANGE pipethikness fix START | 23-11-2026 09:51 preserve user input pipe thickness instead of overwriting with manhole 230
+                seg_act._pipe_dia_mm = c_seg_dia if custom_spec else dia_mm
+                seg_act._wall_thick_mm = c_seg_thick if custom_spec else thick_mm
+                # // VEDANT CHANGE pipethikness fix END | 23-11-2026 09:51
                 pipe_segment_actors.append(seg_act)
                 # ===== VEDANT CHANGE side_of_road_drainage_top_width_connect_road_edge END | 04-11-2026 12:28 ===== 
         else:
@@ -67807,6 +68402,10 @@ class PointCloudViewer(ApplicationUI):
                 seg_act._road_tangent = tuple(dk_v)
                 seg_act._road_perp = tuple(pk_v)
                 # // VEDANT CHANGE isolate_single_slot_and_red_dot_load END | 21-11-2026 09:50
+                # VEDANT CHANGE pipethikness fix START | 23-11-2026 09:51 preserve user input pipe thickness instead of overwriting with manhole 230
+                seg_act._pipe_dia_mm = dia_mm
+                seg_act._wall_thick_mm = thick_mm
+                # // VEDANT CHANGE pipethikness fix END | 23-11-2026 09:51
                 # ===== VEDANT CHANGE connected_pipe_clash_of_clans_selection END | 30-10-2026 16:42 =====
                 pipe_segment_actors.append(seg_act)
 
