@@ -2287,6 +2287,37 @@ class DesignNewDialog(QDialog):
         cb_type_layout.addStretch()
         layout.addLayout(cb_type_layout)
 
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 add pipeline domain selection =====
+        # Pipeline Type / Domain Selection (Highway vs Urban)
+        self.pipeline_domain_container = QWidget()
+        pipe_domain_layout = QVBoxLayout(self.pipeline_domain_container)
+        pipe_domain_layout.setContentsMargins(0, 2, 0, 2)
+        pipe_domain_layout.setSpacing(4)
+
+        pipe_type_row = QHBoxLayout()
+        lbl_pipe_type = QLabel("Pipeline Type:")
+        lbl_pipe_type.setStyleSheet("font-weight: bold; color: #4A148C;")
+        pipe_type_row.addWidget(lbl_pipe_type)
+
+        self.radio_highway = QRadioButton("Highway")
+        self.radio_urban = QRadioButton("Urban")
+        self.radio_highway.setChecked(True)
+        self.radio_highway.toggled.connect(self.on_pipeline_domain_changed)
+        self.radio_urban.toggled.connect(self.on_pipeline_domain_changed)
+        pipe_type_row.addWidget(self.radio_highway)
+        pipe_type_row.addWidget(self.radio_urban)
+        pipe_type_row.addStretch()
+        pipe_domain_layout.addLayout(pipe_type_row)
+
+        self.lbl_urban_info = QLabel("• Urban Free Pipeline: No reference or design layer required. Direct 3D placement on point cloud.")
+        self.lbl_urban_info.setStyleSheet("color: #0288D1; font-weight: 500; font-size: 11px;")
+        self.lbl_urban_info.setVisible(False)
+        pipe_domain_layout.addWidget(self.lbl_urban_info)
+
+        self.pipeline_domain_container.setVisible(False)
+        layout.addWidget(self.pipeline_domain_container)
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
+
         # Pipeline Reference Group (Loaded dynamically when Pipeline checkbox is checked)
         self.pipeline_ref_group = QGroupBox("Pipeline Reference Settings")
         pipe_group_layout = QVBoxLayout(self.pipeline_ref_group)
@@ -2456,14 +2487,40 @@ class DesignNewDialog(QDialog):
         if is_checked:
             if hasattr(self, 'cb_pipeline') and self.cb_pipeline.isChecked():
                 self.cb_pipeline.setChecked(False)
+            # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 hide pipeline containers on road select =====
+            if hasattr(self, 'pipeline_domain_container'):
+                self.pipeline_domain_container.setVisible(False)
+            if hasattr(self, 'pipeline_ref_group'):
+                self.pipeline_ref_group.setVisible(False)
+            # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
         self.update_reference_dropdown()
+
+    # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 handle domain change =====
+    def on_pipeline_domain_changed(self):
+        is_urban = hasattr(self, 'radio_urban') and self.radio_urban.isChecked()
+        if hasattr(self, 'lbl_urban_info'):
+            self.lbl_urban_info.setVisible(is_urban)
+        if hasattr(self, 'pipeline_ref_group'):
+            self.pipeline_ref_group.setVisible(not is_urban)
+        if not is_urban:
+            self.load_pipeline_reference_layers()
+        self.updateGeometry()
+    # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
 
     def on_pipeline_toggled(self, state):
         is_checked = bool(state)
         if is_checked:
             if hasattr(self, 'cb_road') and self.cb_road.isChecked():
                 self.cb_road.setChecked(False)
-        self.pipeline_ref_group.setVisible(is_checked)
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 toggle domain and ref group =====
+        if hasattr(self, 'pipeline_domain_container'):
+            self.pipeline_domain_container.setVisible(is_checked)
+        if is_checked:
+            self.on_pipeline_domain_changed()
+        else:
+            if hasattr(self, 'pipeline_ref_group'):
+                self.pipeline_ref_group.setVisible(False)
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
         if is_checked:
             curr_text = self.name_edit.text().strip()
             if not curr_text or curr_text.startswith("pipelayer"):
@@ -2474,7 +2531,8 @@ class DesignNewDialog(QDialog):
                     idx += 1
                     cand = f"pipelayer{idx}"
                 self.name_edit.setText(cand)
-            self.load_pipeline_reference_layers()
+            if hasattr(self, 'radio_highway') and self.radio_highway.isChecked():
+                self.load_pipeline_reference_layers()
         # ===== VEDANT CHANGE compact_scrollable_design_new_dialog START | 31-10-2026 17:12 =====
         # Update geometry smoothly without forcing dialog off-screen
         self.updateGeometry()
@@ -2786,14 +2844,19 @@ class DesignNewDialog(QDialog):
         # ===== VEDANT CHANGE pipeline_layer_ui START | 28-10-2026 =====
         # Include pipeline configuration state and selected reference layers
         is_pipeline = bool(self.cb_pipeline.isChecked()) if hasattr(self, 'cb_pipeline') else False
-        selected_design = self.combo_pipeline_design.currentText().strip() if (is_pipeline and hasattr(self, 'combo_pipeline_design')) else "None"
-        selected_material = self.combo_pipeline_material.currentText().strip() if (is_pipeline and hasattr(self, 'combo_pipeline_material')) else "None"
-        selected_pipe = self.combo_pipeline_pipe.currentText().strip() if (is_pipeline and hasattr(self, 'combo_pipeline_pipe')) else "First Pipeline"
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 determine pipeline domain =====
+        pipeline_domain = "highway"
+        if is_pipeline:
+            pipeline_domain = "urban" if (hasattr(self, 'radio_urban') and self.radio_urban.isChecked()) else "highway"
+
+        selected_design = self.combo_pipeline_design.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_design')) else "None"
+        selected_material = self.combo_pipeline_material.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_material')) else "None"
+        selected_pipe = self.combo_pipeline_pipe.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_pipe')) else "First Pipeline"
 
         # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference START | 31-10-2026 16:52 =====
         # Extract selected baseline reference and pipeline axis relative position & distance
-        selected_baseline = "road_surface_baseline"
-        if is_pipeline and hasattr(self, 'combo_baseline_ref'):
+        selected_baseline = "road_surface_baseline" if pipeline_domain == "highway" else "None"
+        if is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_baseline_ref'):
             selected_baseline = self.combo_baseline_ref.currentData() or self.combo_baseline_ref.currentText().strip()
             if not selected_baseline:
                 selected_baseline = "road_surface_baseline"
@@ -2817,6 +2880,7 @@ class DesignNewDialog(QDialog):
             "master_layer": bool(self.cb_master.isChecked()),
             "creation_mode": "design_with_material" if self.mode_design_with_material_radio.isChecked() else "design",
             "is_pipeline": is_pipeline,
+            "pipeline_domain": pipeline_domain,
             "pipeline_design_layer": selected_design,
             "pipeline_material_layer": selected_material,
             "pipeline_pipe_layer": selected_pipe,
@@ -2826,6 +2890,7 @@ class DesignNewDialog(QDialog):
             "pipeline_offset_distance_m": pipe_dist,
             # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:52 =====
         }
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
         # ===== VEDANT CHANGE pipeline_layer_ui END | 28-10-2026 =====
 
 # ===========================================================================================================================
@@ -4335,14 +4400,16 @@ class ExistingWorksheetDialog(QDialog):
                 QMessageBox.warning(self, "Cloud Only", "This worksheet is only available on the server. Please download it first.")
                 return
 
+            # ===== VEDANT CHANGE reopen_worksheet_design_or_pipeline START | 23-11-2026 13:32 include pipeline in section folder list =====
             self.subfolder_list.clear()
-            for sub in ["designs", "construction"]:
+            for sub in ["designs", "pipeline", "pipelines", "construction"]:
                 sub_path = os.path.join(self.selected_worksheet_folder, sub)
                 if os.path.exists(sub_path):
                     self.subfolder_list.addItem(sub)
 
             if self.subfolder_list.count() == 0:
                 self.subfolder_list.addItem("(No section folders found)")
+            # ===== VEDANT CHANGE reopen_worksheet_design_or_pipeline END | 23-11-2026 13:32 =====
 
             self.page1.hide()
             self.page2.show()
@@ -4550,25 +4617,38 @@ class ExistingWorksheetDialog(QDialog):
             QMessageBox.warning(self, "Cloud Only", "This worksheet is only available on the server. Please download it to open.")
             return
         
-        # New logic: Auto-select the latest design layer instead of relying on selected_config.txt
+        # ===== VEDANT CHANGE reopen_worksheet_design_or_pipeline START | 23-11-2026 13:32 check design layer or pipelayer to reopen worksheet =====
+        # 1. Check for design layers
         designs_path = os.path.join(self.selected_worksheet_folder, "designs")
         if os.path.exists(designs_path):
             try:
-                # Get all directories in the designs folder
                 layers = [d for d in os.listdir(designs_path) if os.path.isdir(os.path.join(designs_path, d))]
                 if layers:
-                    # Sort by modification time to get the latest worked-on layer
                     layers.sort(key=lambda x: os.path.getmtime(os.path.join(designs_path, x)), reverse=True)
-                    
                     self.selected_subfolder_type = "designs"
-                    self.selected_layer_name = layers[0] # Latest layer
-                    
+                    self.selected_layer_name = layers[0]
                     self.accept()
                     return
             except Exception as e:
-                print(f"Error auto-resolving latest layer: {e}")
-                
-        QMessageBox.warning(self, "No Design Layer", "No design layers found for this worksheet. Please click 'Next' to manually select a layer.")
+                print(f"Error auto-resolving latest design layer: {e}")
+
+        # 2. If design layer not available, check for pipeline layer (either one present reopens worksheet)
+        for p_sub in ["pipeline", "pipelines"]:
+            pipe_path = os.path.join(self.selected_worksheet_folder, p_sub)
+            if os.path.exists(pipe_path):
+                try:
+                    p_layers = [d for d in os.listdir(pipe_path) if os.path.isdir(os.path.join(pipe_path, d))]
+                    if p_layers:
+                        p_layers.sort(key=lambda x: os.path.getmtime(os.path.join(pipe_path, x)), reverse=True)
+                        self.selected_subfolder_type = p_sub
+                        self.selected_layer_name = p_layers[0]
+                        self.accept()
+                        return
+                except Exception as e:
+                    print(f"Error auto-resolving latest pipeline layer: {e}")
+
+        QMessageBox.warning(self, "No Layers Found", "No design or pipeline layers found for this worksheet. Please click 'Next' to manually select a section.")
+        # ===== VEDANT CHANGE reopen_worksheet_design_or_pipeline END | 23-11-2026 13:32 =====
 
 # ===== Aniket added code for the download the worksheet which are the only available on the server ===== 23 Sept 2026 =====
 
@@ -4912,6 +4992,112 @@ class WorksheetNewDialog(QDialog):
         self.cb_master_layer = QCheckBox("Master layer")
         self.cb_master_layer.setStyleSheet("margin-left: 5px;")
         layout.addWidget(self.cb_master_layer)
+
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 add Road vs Pipeline and Highway vs Urban options =====
+        cb_type_layout = QHBoxLayout()
+        self.cb_road = QCheckBox("Road")
+        self.cb_road.setChecked(True)
+        self.cb_road.stateChanged.connect(self.on_road_toggled)
+        cb_type_layout.addWidget(self.cb_road)
+
+        self.cb_pipeline = QCheckBox("Pipeline")
+        self.cb_pipeline.setChecked(False)
+        self.cb_pipeline.stateChanged.connect(self.on_pipeline_toggled)
+        cb_type_layout.addWidget(self.cb_pipeline)
+        cb_type_layout.addStretch()
+        layout.addLayout(cb_type_layout)
+
+        # Pipeline Container
+        self.pipeline_container = QWidget()
+        pipeline_container_layout = QVBoxLayout(self.pipeline_container)
+        pipeline_container_layout.setContentsMargins(0, 2, 0, 2)
+        pipeline_container_layout.setSpacing(6)
+
+        # Pipeline Domain: Highway vs Urban
+        pipe_type_layout = QHBoxLayout()
+        lbl_pipe_domain = QLabel("Pipeline Type:")
+        lbl_pipe_domain.setStyleSheet("font-weight: bold; color: #4A148C;")
+        pipe_type_layout.addWidget(lbl_pipe_domain)
+
+        self.radio_highway = QRadioButton("Highway")
+        self.radio_urban = QRadioButton("Urban")
+        self.radio_highway.setChecked(True)
+        self.radio_highway.toggled.connect(self.on_pipeline_domain_changed)
+        self.radio_urban.toggled.connect(self.on_pipeline_domain_changed)
+        pipe_type_layout.addWidget(self.radio_highway)
+        pipe_type_layout.addWidget(self.radio_urban)
+        pipe_type_layout.addStretch()
+        pipeline_container_layout.addLayout(pipe_type_layout)
+
+        self.lbl_urban_info = QLabel("• Urban Free Pipeline: Standalone layer for direct 3D point cloud placement (no road or design reference).")
+        self.lbl_urban_info.setStyleSheet("color: #0288D1; font-weight: 500; font-size: 11px;")
+        self.lbl_urban_info.setVisible(False)
+        pipeline_container_layout.addWidget(self.lbl_urban_info)
+
+        # Highway reference group
+        self.pipeline_ref_group = QGroupBox("Pipeline Reference Settings")
+        pipe_ref_layout = QVBoxLayout(self.pipeline_ref_group)
+        pipe_ref_layout.setSpacing(6)
+
+        lbl_pipe_design = QLabel("Select Design Layer:")
+        self.combo_pipeline_design = QComboBox()
+        pipe_ref_layout.addWidget(lbl_pipe_design)
+        pipe_ref_layout.addWidget(self.combo_pipeline_design)
+
+        lbl_pipe_mat = QLabel("Select Material Layer:")
+        self.combo_pipeline_material = QComboBox()
+        pipe_ref_layout.addWidget(lbl_pipe_mat)
+        pipe_ref_layout.addWidget(self.combo_pipeline_material)
+
+        lbl_pipe_ref = QLabel("Select Pipe Layer:")
+        self.combo_pipeline_pipe = QComboBox()
+        pipe_ref_layout.addWidget(lbl_pipe_ref)
+        pipe_ref_layout.addWidget(self.combo_pipeline_pipe)
+
+        # Baseline reference container
+        self.baseline_ref_container = QWidget()
+        baseline_ref_layout = QVBoxLayout(self.baseline_ref_container)
+        baseline_ref_layout.setContentsMargins(0, 4, 0, 0)
+        lbl_baseline_ref = QLabel("Select Reference Baseline:")
+        self.combo_baseline_ref = QComboBox()
+        baseline_ref_layout.addWidget(lbl_baseline_ref)
+        baseline_ref_layout.addWidget(self.combo_baseline_ref)
+        pipe_ref_layout.addWidget(self.baseline_ref_container)
+
+        # Axis placement container
+        self.pipeline_axis_container = QWidget()
+        pipeline_axis_layout = QVBoxLayout(self.pipeline_axis_container)
+        pipeline_axis_layout.setContentsMargins(0, 4, 0, 0)
+        lbl_axis_pos = QLabel("Placement Relative to Pipeline Axis:")
+        pipeline_axis_layout.addWidget(lbl_axis_pos)
+        axis_radio_layout = QHBoxLayout()
+        self.radio_pipe_up = QRadioButton("Up")
+        self.radio_pipe_down = QRadioButton("Down")
+        self.radio_pipe_down.setChecked(True)
+        axis_radio_layout.addWidget(self.radio_pipe_up)
+        axis_radio_layout.addWidget(self.radio_pipe_down)
+        axis_radio_layout.addStretch()
+        pipeline_axis_layout.addLayout(axis_radio_layout)
+
+        axis_dist_layout = QHBoxLayout()
+        lbl_pipe_dist = QLabel("Distance between Pipelines (min 1.0 m):")
+        self.pipe_dist_spin = QDoubleSpinBox()
+        self.pipe_dist_spin.setRange(1.0, 1000.0)
+        self.pipe_dist_spin.setValue(1.0)
+        self.pipe_dist_spin.setSingleStep(0.5)
+        self.pipe_dist_spin.setDecimals(2)
+        self.pipe_dist_spin.setSuffix(" m")
+        axis_dist_layout.addWidget(lbl_pipe_dist)
+        axis_dist_layout.addWidget(self.pipe_dist_spin)
+        pipe_ref_layout.addWidget(self.pipeline_axis_container)
+
+        self.combo_pipeline_pipe.currentIndexChanged.connect(self.on_pipe_layer_selection_changed)
+        self.combo_pipeline_design.currentIndexChanged.connect(self.update_available_baselines)
+
+        pipeline_container_layout.addWidget(self.pipeline_ref_group)
+        self.pipeline_container.setVisible(False)
+        layout.addWidget(self.pipeline_container)
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
 
         layout.addStretch(1)
 
@@ -5263,6 +5449,76 @@ class WorksheetNewDialog(QDialog):
         # No longer needed to load point cloud files, as we now auto-determine path per KM
         pass
 
+    # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 pipeline handlers in WorksheetNewDialog =====
+    def on_road_toggled(self, state):
+        is_checked = bool(state)
+        if is_checked:
+            if hasattr(self, 'cb_pipeline') and self.cb_pipeline.isChecked():
+                self.cb_pipeline.setChecked(False)
+            if hasattr(self, 'pipeline_container'):
+                self.pipeline_container.setVisible(False)
+            if hasattr(self, 'pipeline_ref_group'):
+                self.pipeline_ref_group.setVisible(False)
+
+    def on_pipeline_toggled(self, state):
+        is_checked = bool(state)
+        if is_checked:
+            if hasattr(self, 'cb_road') and self.cb_road.isChecked():
+                self.cb_road.setChecked(False)
+        if hasattr(self, 'pipeline_container'):
+            self.pipeline_container.setVisible(is_checked)
+        if is_checked:
+            self.on_pipeline_domain_changed()
+            curr_text = self.layer_name_edit.text().strip()
+            if not curr_text or curr_text.startswith("pipelayer"):
+                self.layer_name_edit.setText("pipelayer1")
+        else:
+            if hasattr(self, 'pipeline_ref_group'):
+                self.pipeline_ref_group.setVisible(False)
+
+    def on_pipeline_domain_changed(self):
+        is_urban = hasattr(self, 'radio_urban') and self.radio_urban.isChecked()
+        if hasattr(self, 'lbl_urban_info'):
+            self.lbl_urban_info.setVisible(is_urban)
+        if hasattr(self, 'pipeline_ref_group'):
+            self.pipeline_ref_group.setVisible(not is_urban)
+        if not is_urban:
+            self.load_pipeline_reference_layers()
+
+    def load_pipeline_reference_layers(self):
+        if not hasattr(self, 'combo_pipeline_design'):
+            return
+        self.combo_pipeline_design.clear()
+        self.combo_pipeline_material.clear()
+        self.combo_pipeline_pipe.clear()
+
+        # Since this is a new worksheet being created, existing designs/constructions are initially None
+        self.combo_pipeline_design.addItem("None")
+        self.combo_pipeline_material.addItem("None")
+        self.combo_pipeline_pipe.addItem("First Pipeline")
+        self.update_available_baselines()
+        self.on_pipe_layer_selection_changed()
+
+    def on_pipe_layer_selection_changed(self, index=None):
+        pipe_choice = self.combo_pipeline_pipe.currentText().strip() if hasattr(self, 'combo_pipeline_pipe') else "First Pipeline"
+        if pipe_choice == "First Pipeline":
+            if hasattr(self, 'baseline_ref_container'):
+                self.baseline_ref_container.setVisible(True)
+            if hasattr(self, 'pipeline_axis_container'):
+                self.pipeline_axis_container.setVisible(False)
+            self.update_available_baselines()
+        else:
+            if hasattr(self, 'baseline_ref_container'):
+                self.baseline_ref_container.setVisible(False)
+            if hasattr(self, 'pipeline_axis_container'):
+                self.pipeline_axis_container.setVisible(True)
+
+    def update_available_baselines(self, index=None):
+        if not hasattr(self, 'combo_baseline_ref'):
+            return
+        self.combo_baseline_ref.clear()
+        self.combo_baseline_ref.addItem("Road Surface Baseline", "road_surface_baseline")
+    # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
 
     # ------------------------------------------------------------------
     # Final accept
@@ -5301,6 +5557,14 @@ class WorksheetNewDialog(QDialog):
         data = self.file_combo.currentData()
         point_cloud_file = data.get("local_path") if data else ""
 
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 handle pipeline in final_accept =====
+        is_pipeline = hasattr(self, 'cb_pipeline') and self.cb_pipeline.isChecked()
+        pipeline_domain = "highway"
+        if is_pipeline:
+            pipeline_domain = "urban" if (hasattr(self, 'radio_urban') and self.radio_urban.isChecked()) else "highway"
+
+        self.reference_type = "Pipeline" if is_pipeline else "Road"
+
         layer_config_data = {
             "layer_name": layer_name,
             "dimension": "2D",
@@ -5313,6 +5577,13 @@ class WorksheetNewDialog(QDialog):
             "created_by": getattr(self.parent, 'current_user_full_name', getattr(self.parent, 'current_user', "Unknown")) if self.parent else "Unknown",
             "created_at": datetime.now().isoformat()
         }
+        if is_pipeline:
+            layer_config_data["is_pipeline"] = True
+            layer_config_data["pipeline_domain"] = pipeline_domain
+            layer_config_data["pipeline_design_layer"] = self.combo_pipeline_design.currentText().strip() if (pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_design')) else "None"
+            layer_config_data["pipeline_material_layer"] = self.combo_pipeline_material.currentText().strip() if (pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_material')) else "None"
+            layer_config_data["pipeline_pipe_layer"] = self.combo_pipeline_pipe.currentText().strip() if (pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_pipe')) else "First Pipeline"
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
 
         payload = {
             "mode": 2,
@@ -5373,7 +5644,10 @@ class WorksheetNewDialog(QDialog):
                 except Exception:
                     pass
 
-        self.reference_type = "Road"
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 preserve pipeline reference_type =====
+        if not hasattr(self, 'reference_type') or not self.reference_type:
+            self.reference_type = "Pipeline" if is_pipeline else "Road"
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
         self.accept()
 
     # ------------------------------------------------------------------
@@ -5407,25 +5681,59 @@ class WorksheetNewDialog(QDialog):
             except:
                 km_final = str(self.allocated_from_km)
 
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 return pipeline fields in get_data =====
+        is_pipeline = hasattr(self, 'cb_pipeline') and self.cb_pipeline.isChecked()
+        pipeline_domain = "highway"
+        if is_pipeline:
+            pipeline_domain = "urban" if (hasattr(self, 'radio_urban') and self.radio_urban.isChecked()) else "highway"
+
+        selected_design = self.combo_pipeline_design.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_design')) else "None"
+        selected_material = self.combo_pipeline_material.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_material')) else "None"
+        selected_pipe = self.combo_pipeline_pipe.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_pipe')) else "First Pipeline"
+        selected_baseline = "road_surface_baseline" if pipeline_domain == "highway" else "None"
+        if is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_baseline_ref'):
+            selected_baseline = self.combo_baseline_ref.currentData() or self.combo_baseline_ref.currentText().strip()
+            if not selected_baseline:
+                selected_baseline = "road_surface_baseline"
+
+        pipe_rel_pos = "Down"
+        if is_pipeline and hasattr(self, 'radio_pipe_up') and self.radio_pipe_up.isChecked():
+            pipe_rel_pos = "Up"
+
+        pipe_dist = 1.0
+        if is_pipeline and hasattr(self, 'pipe_dist_spin'):
+            pipe_dist = float(self.pipe_dist_spin.value())
+            if pipe_dist < 1.0:
+                pipe_dist = 1.0
+
         return {
             "worksheet_name": worksheet_name,
             "project_name": project_name,
             "ph_id": ph_id,
             "worksheet_type": worksheet_type,
-            "worksheet_category": self.reference_type or "Road",
+            "worksheet_category": self.reference_type or ("Pipeline" if is_pipeline else "Road"),
             "data_category": data_category,
             "dimension": dimension,
             "initial_layer_name": layer_name,
-            "reference_type": self.reference_type or "Road",
+            "reference_type": self.reference_type or ("Pipeline" if is_pipeline else "Road"),
             "reference_line": None,
             "point_cloud_file": point_cloud_file,
             "from_km": km_final,
             "to_km": km_final,
+            "is_pipeline": is_pipeline,
+            "pipeline_domain": pipeline_domain,
+            "pipeline_design_layer": selected_design,
+            "pipeline_material_layer": selected_material,
+            "pipeline_pipe_layer": selected_pipe,
+            "selected_baseline_reference": selected_baseline,
+            "pipeline_relative_position": pipe_rel_pos,
+            "pipeline_offset_distance_m": pipe_dist,
             # ==== Aniket added code for the layer id and worksheet id ==== 23 Sept 2026 ====
             "master_layer": bool(self.cb_master_layer.isChecked()),
             "worksheet_id": getattr(self, 'created_worksheet_id', None),
             "layer_id": getattr(self, 'created_layer_id', None)
         }
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
     
 
 
@@ -7112,6 +7420,9 @@ class MergerLayerConfigDialog(QDialog):
         merger_type_dropdown.addItem("Road & Bridge")  # New option for bridge+road merging
         # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 add road and pipeline merger option
         merger_type_dropdown.addItem("Road & Pipeline")  # Option for road and pipeline merging
+        # VEDANT CHANGE design_and_pipeline_merger_type START | 24-11-2026 14:32 add design and pipeline merger type option
+        merger_type_dropdown.addItem("Design & Pipeline")  # Option for design and pipeline merging
+        # VEDANT CHANGE design_and_pipeline_merger_type END | 24-11-2026 14:32
         merger_type_dropdown.currentIndexChanged.connect(lambda: self.refresh_worksheets_for_point(point_number))
         # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
         merger_type_dropdown.setStyleSheet("""
@@ -7329,6 +7640,11 @@ class MergerLayerConfigDialog(QDialog):
                 chainage_value = widget.chainage_input.text().strip() if hasattr(widget, 'chainage_input') else ""
                 verification_status = widget.verify_btn.text() if hasattr(widget, 'verify_btn') else "Not Verified"
                 is_verified = widget.verify_btn.text() == "✓" if hasattr(widget, 'verify_btn') else False
+                # VEDANT CHANGE bypass_chainage_verification_for_design_pipeline START | 24-11-2026 14:55 auto-verify design & pipeline layers without chainage
+                if hasattr(merger_point_widget, 'merger_type_dropdown') and merger_point_widget.merger_type_dropdown.currentText() in ("Road & Pipeline", "Design & Pipeline"):
+                    is_verified = True
+                    verification_status = "verified"
+                # VEDANT CHANGE bypass_chainage_verification_for_design_pipeline END | 24-11-2026 14:55
 
                 # Build correct filesystem path using subfolder_type and layer_category
                 if user_id and worksheet_name and actual_layer_name:
@@ -7598,8 +7914,10 @@ class MergerLayerConfigDialog(QDialog):
                         design_layers.append(entry)
                         all_layers.append(entry)
             
-            # 2. Collect Pipeline layers if Road & Pipeline
-            if merger_type == "Road & Pipeline":
+            # 2. Collect Pipeline layers if Road & Pipeline or Design & Pipeline
+            # VEDANT CHANGE design_and_pipeline_merger_type START | 24-11-2026 14:32 support design & pipeline merger type
+            if merger_type in ("Road & Pipeline", "Design & Pipeline"):
+            # VEDANT CHANGE design_and_pipeline_merger_type END | 24-11-2026 14:32
                 for p_sub in ["pipeline", "pipelines"]:
                     pipe_path = os.path.join(r"C:\3D_Tool\user", user_id, sub, ws_name, p_sub)
                     if os.path.exists(pipe_path):
@@ -7614,13 +7932,15 @@ class MergerLayerConfigDialog(QDialog):
             QMessageBox.warning(self, "No Layers Found", "No layer folders found in the selected worksheets.")
             return
 
-        if merger_type == "Road & Pipeline":
+        # VEDANT CHANGE design_and_pipeline_merger_type START | 24-11-2026 14:32 validate layers for design & pipeline
+        if merger_type in ("Road & Pipeline", "Design & Pipeline"):
             if not design_layers:
-                QMessageBox.warning(self, "No Road Layers Found", "No Road (Design) layers found in the selected worksheets.")
+                QMessageBox.warning(self, "No Design Layers Found", "No Design layers found in the selected worksheets.")
                 return
             if not pipeline_layers:
                 QMessageBox.warning(self, "No Pipeline Layers Found", "No Pipeline layers found in the selected worksheets.")
                 return
+        # VEDANT CHANGE design_and_pipeline_merger_type END | 24-11-2026 14:32
 
         # Store lists on widget
         merger_point_widget.all_available_layers = all_layers
@@ -7632,13 +7952,15 @@ class MergerLayerConfigDialog(QDialog):
 
         # Create exactly 'expected_layers' layer widgets
         for i in range(1, expected_layers + 1):
-            if merger_type == "Road & Pipeline":
+            # VEDANT CHANGE design_and_pipeline_merger_type START | 24-11-2026 14:32 route role-specific widget for design & pipeline
+            if merger_type in ("Road & Pipeline", "Design & Pipeline"):
                 if i == 1:
-                    # Layer 1 is Road Design Layer only
-                    layer_widget = self.create_layer_widget(i, design_layers, layer_role="road")
+                    # Layer 1 is Design Layer
+                    layer_widget = self.create_layer_widget(i, design_layers, layer_role="design")
                 else:
                     # Layer 2 and beyond are Pipeline Layers only
                     layer_widget = self.create_layer_widget(i, pipeline_layers, layer_role="pipeline")
+            # VEDANT CHANGE design_and_pipeline_merger_type END | 24-11-2026 14:32
             else:
                 layer_widget = self.create_layer_widget(i, all_layers)
             merger_point_widget.layers_container.layers_layout.addWidget(layer_widget)
@@ -7649,7 +7971,13 @@ class MergerLayerConfigDialog(QDialog):
 
         merger_point_widget.confirm_btn.setEnabled(False)
         merger_point_widget.selection_info_label.setText(f"Created {expected_layers} layer(s). Add/remove worksheets and confirm again to regenerate.")
-        merger_point_widget.connect_layers_btn.setVisible(False)
+        # VEDANT CHANGE bypass_chainage_verification_for_design_pipeline START | 24-11-2026 14:55 connect layers button visible without chainage verify
+        if merger_type in ("Road & Pipeline", "Design & Pipeline"):
+            merger_point_widget.connect_layers_btn.setVisible(True)
+            merger_point_widget.connect_layers_btn.setEnabled(True)
+        else:
+            merger_point_widget.connect_layers_btn.setVisible(False)
+        # VEDANT CHANGE bypass_chainage_verification_for_design_pipeline END | 24-11-2026 14:55
             
     # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 role-specific layer widget creation
     def create_layer_widget(self, layer_number, all_layers, layer_role=None):
@@ -7657,24 +7985,23 @@ class MergerLayerConfigDialog(QDialog):
         layout.setContentsMargins(10, 5, 10, 5)
         layout.setSpacing(15)
 
-        if layer_role == "road":
-            layer_label = QLabel(f"Road Layer:")
+        # VEDANT CHANGE design_and_pipeline_digging_merger START | 24-11-2026 14:35 add digging name selection for design layer
+        if layer_role in ("road", "design"):
+            layer_label = QLabel("Design Layer:")
         elif layer_role == "pipeline":
-            layer_label = QLabel(f"Pipeline Layer:")
+            layer_label = QLabel("Pipeline Layer:")
         else:
             layer_label = QLabel(f"layer {layer_number}:")
         layer_label.setStyleSheet("font-weight: bold;")
         layout.addWidget(layer_label)
 
         layer_dropdown = QComboBox()
-        layer_dropdown.setFixedWidth(350)
-        # VEDANT CHANGE remove_invalid_dummy_stylesheet START | 23-11-2026 09:51 remove invalid placeholder stylesheet strings causing Qt parsing errors
-        # // VEDANT CHANGE remove_invalid_dummy_stylesheet END | 23-11-2026 09:51
+        layer_dropdown.setFixedWidth(280 if layer_role in ("road", "design") else 350)
         layout.addWidget(layer_dropdown)
 
         layer_dropdown.clear()
-        if layer_role == "road":
-            layer_dropdown.addItem("Select Road Layer", None)
+        if layer_role in ("road", "design"):
+            layer_dropdown.addItem("Select Design Layer", None)
         elif layer_role == "pipeline":
             layer_dropdown.addItem("Select Pipeline Layer", None)
         else:
@@ -7696,6 +8023,66 @@ class MergerLayerConfigDialog(QDialog):
         if layer_dropdown.count() == 1:
             layer_dropdown.addItem("No layers found", None)
             layer_dropdown.setEnabled(False)
+
+        digging_combo = None
+        if layer_role in ("road", "design"):
+            dig_label = QLabel("Digging Name:")
+            dig_label.setStyleSheet("font-weight: bold;")
+            layout.addWidget(dig_label)
+
+            digging_combo = QComboBox()
+            digging_combo.setFixedWidth(160)
+            digging_combo.addItem("Select Digging", None)
+            layout.addWidget(digging_combo)
+
+            def _populate_diggings_for_layer():
+                digging_combo.clear()
+                digging_combo.addItem("Select Digging", None)
+                sel_data = layer_dropdown.currentData()
+                if not sel_data or not isinstance(sel_data, tuple) or len(sel_data) < 3:
+                    return
+                u_id, w_name, l_name = sel_data[0], sel_data[1], sel_data[2]
+                sub_f = sel_data[3] if len(sel_data) > 3 else "road"
+                cat_f = sel_data[4] if len(sel_data) > 4 else "designs"
+                des_dir = os.path.join(r"C:\3D_Tool\user", u_id, sub_f, w_name, cat_f, l_name)
+                if not os.path.exists(des_dir):
+                    des_dir = os.path.join(r"C:\3D_Tool\user", u_id, w_name, cat_f, l_name)
+                cfg_f = os.path.join(des_dir, "design_construction_config.json")
+                if not os.path.exists(cfg_f):
+                    for alt_name in ["Design_construction_config.json", "design_cunstrution_config.json"]:
+                        alt_p = os.path.join(des_dir, alt_name)
+                        if os.path.exists(alt_p):
+                            cfg_f = alt_p
+                            break
+                if os.path.exists(cfg_f):
+                    try:
+                        with open(cfg_f, 'r', encoding='utf-8') as cf:
+                            d_json = json.load(cf)
+                        d_design = d_json.get("design", {}) if isinstance(d_json, dict) else {}
+                        found_names = []
+                        if isinstance(d_design.get("diggings"), dict):
+                            for d_k, d_v in d_design["diggings"].items():
+                                if isinstance(d_v, dict):
+                                    nm = d_v.get("name") or (d_v.get("parameters") or {}).get("name") or str(d_k)
+                                    found_names.append((str(nm), d_v))
+                        elif isinstance(d_design.get("digging"), dict):
+                            d_v = d_design["digging"]
+                            nm = d_v.get("name") or (d_v.get("parameters") or {}).get("name") or "Digging 1"
+                            found_names.append((str(nm), d_v))
+                        elif isinstance(d_design.get("digging_list"), list):
+                            for d_v in d_design["digging_list"]:
+                                if isinstance(d_v, dict):
+                                    nm = d_v.get("name") or (d_v.get("parameters") or {}).get("name") or "Digging"
+                                    found_names.append((str(nm), d_v))
+                        for nm_str, d_rec in found_names:
+                            digging_combo.addItem(nm_str, d_rec)
+                        if not found_names:
+                            digging_combo.addItem("No Digging Available", None)
+                    except Exception as err:
+                        print(f"Error extracting digging names: {err}")
+
+            layer_dropdown.currentIndexChanged.connect(lambda: _populate_diggings_for_layer())
+        # VEDANT CHANGE design_and_pipeline_digging_merger END | 24-11-2026 14:35
         # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
         # Chainage label and input (unchanged)
@@ -7723,11 +8110,22 @@ class MergerLayerConfigDialog(QDialog):
         layout.addWidget(verify_btn)
         layout.addStretch()
 
+        # ===== VEDANT CHANGE bypass_chainage_verification_for_design_pipeline START | 24-11-2026 14:55 hide chainage input and verify button for design & pipeline =====
+        if layer_role in ("design", "pipeline"):
+            chainage_label.setVisible(False)
+            chainage_input.setVisible(False)
+            verify_btn.setVisible(False)
+            verify_btn.setText("✓")
+        # ===== VEDANT CHANGE bypass_chainage_verification_for_design_pipeline END | 24-11-2026 14:55 =====
+
         container = QWidget()
         container.setLayout(layout)
         container.layer_dropdown = layer_dropdown
         container.chainage_input = chainage_input
         container.verify_btn = verify_btn
+        # VEDANT CHANGE design_and_pipeline_digging_merger START | 24-11-2026 14:35 store digging combo reference
+        container.digging_combo = digging_combo
+        # VEDANT CHANGE design_and_pipeline_digging_merger END | 24-11-2026 14:35
         return container
     
     def verify_layer_chainage(self, layer_number, layer_dropdown, chainage_input, verify_btn):
@@ -7786,8 +8184,10 @@ class MergerLayerConfigDialog(QDialog):
         is_pipeline = False
         data_used = None
 
-        # 0. Check pipeline configuration if layer_category is pipeline or merger_type is Road & Pipeline
-        if layer_category == "pipeline" or merger_type == "Road & Pipeline":
+        # 0. Check pipeline configuration if layer_category is pipeline or merger_type is Road & Pipeline or Design & Pipeline
+        # VEDANT CHANGE design_and_pipeline_merger_type START | 24-11-2026 14:32 support design & pipeline verification
+        if layer_category == "pipeline" or merger_type in ("Road & Pipeline", "Design & Pipeline"):
+        # VEDANT CHANGE design_and_pipeline_merger_type END | 24-11-2026 14:32
             for cfg_name in ["pipeline_material_config.json", "pipeline_construction_config.json", "pipeline_cunstruction_config.json"]:
                 pipe_cfg = os.path.join(layer_folder_path, cfg_name)
                 if os.path.exists(pipe_cfg):
@@ -8267,7 +8667,9 @@ class MergerLayerConfigDialog(QDialog):
         dropdown.addItem("Select Primary Layer", None)
 
         merger_type = merger_point_widget.merger_type_dropdown.currentText() if hasattr(merger_point_widget, 'merger_type_dropdown') else "Road & Road"
-        if merger_type == "Road & Pipeline":
+        # VEDANT CHANGE design_and_pipeline_merger_type START | 24-11-2026 14:32 support design & pipeline for primary layer
+        if merger_type in ("Road & Pipeline", "Design & Pipeline"):
+        # VEDANT CHANGE design_and_pipeline_merger_type END | 24-11-2026 14:32
             candidates = getattr(merger_point_widget, 'design_layers', [])
         else:
             candidates = getattr(merger_point_widget, 'all_available_layers', [])
@@ -8546,6 +8948,11 @@ class MergerLayerConfigDialog(QDialog):
                                     json_path = possible_path
                                     break
                     
+                    # VEDANT CHANGE bypass_chainage_verification_for_design_pipeline START | 24-11-2026 14:55 auto-verify design & pipeline layers in config
+                    if merger_type in ("Road & Pipeline", "Design & Pipeline"):
+                        verification_status = "verified"
+                    # VEDANT CHANGE bypass_chainage_verification_for_design_pipeline END | 24-11-2026 14:55
+
                     layer_info = {
                         "user_id": user_id,
                         "worksheet_name": worksheet_name,
@@ -8561,6 +8968,15 @@ class MergerLayerConfigDialog(QDialog):
                     if layer_cat == "pipeline":
                         layer_info["pipeline_material_config_path"] = json_path
                     # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
+                    # VEDANT CHANGE design_and_pipeline_digging_merger START | 24-11-2026 14:35 record selected digging name in merger config
+                    if hasattr(widget, 'digging_combo') and widget.digging_combo:
+                        d_txt = widget.digging_combo.currentText().strip()
+                        if d_txt and d_txt not in ("Select Digging", "No Digging Available"):
+                            layer_info["digging_name"] = d_txt
+                            layer_info["digging_data"] = widget.digging_combo.currentData()
+                            merger_point_data["digging_name"] = d_txt
+                            merger_point_data["digging_data"] = widget.digging_combo.currentData()
+                    # VEDANT CHANGE design_and_pipeline_digging_merger END | 24-11-2026 14:35
                     
                     if world_coordinates:
                         layer_info["world_coordinates"] = world_coordinates
@@ -8836,7 +9252,9 @@ class MergerLayerConfigDialog(QDialog):
 
         merger_type = widget.merger_type_dropdown.currentText() if hasattr(widget, 'merger_type_dropdown') else "Road & Road"
         # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 discover worksheets with design or pipeline subfolders
-        if merger_type in ("Road & Road", "Road & Pipeline"):
+        # VEDANT CHANGE design_and_pipeline_merger_type START | 24-11-2026 14:32 include design & pipeline subfolders
+        if merger_type in ("Road & Road", "Road & Pipeline", "Design & Pipeline"):
+        # VEDANT CHANGE design_and_pipeline_merger_type END | 24-11-2026 14:32
             subfolders = ["road"]
         else:  # "Road & Bridge"
             subfolders = ["road", "bridge"]
@@ -8858,8 +9276,10 @@ class MergerLayerConfigDialog(QDialog):
                     ws_full = os.path.join(sub_path, ws_name)
                     has_designs = os.path.isdir(ws_full) and os.path.exists(os.path.join(ws_full, "designs"))
                     has_pipeline = os.path.isdir(ws_full) and (os.path.exists(os.path.join(ws_full, "pipeline")) or os.path.exists(os.path.join(ws_full, "pipelines")))
-                    if has_designs or (merger_type == "Road & Pipeline" and has_pipeline):
+                    # VEDANT CHANGE design_and_pipeline_worksheet_discovery START | 25-11-2026 10:18 allow pipeline-only worksheets for Design & Pipeline merger
+                    if has_designs or (merger_type in ("Road & Pipeline", "Design & Pipeline") and has_pipeline):
                         worksheet_set.add((user_id, ws_name, sub))  # sub = 'road' or 'bridge'
+                    # VEDANT CHANGE design_and_pipeline_worksheet_discovery END | 25-11-2026 10:18
         # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
         widget.worksheet_combo.clear()
@@ -37485,6 +37905,333 @@ class Plan2DSketchDialog(QDialog):
         # ===== VEDANT CHANGE fix_2d_empty_design_layer_no_duplicate_pipeline END | 30-10-2026 14:25 =====
 # ===== VEDANT CHANGE 2d_plan_worksheet_design_construction_selection END | 23-10-2026 =====
 
+# ===== VEDANT CHANGE digging_polygon_option_and_dialog START | 23-11-2026 14:40 digging dialog with non-editable length and editable width/depth =====
+class DiggingPolygonDialog(QDialog):
+    """Dialog to configure digging dimensions based on user-picked polygon."""
+    # ===== VEDANT CHANGE dynamic_digging_edit_and_merger_pipeline_autocopy START | 24-11-2026 16:35 support dynamic editing with init_depth and calculated_width =====
+    def __init__(self, calc_length=0.0, calc_width=0.0, calc_area=0.0, default_name="Digging 1", init_depth=1.5, parent=None, calculated_width=None):
+        super().__init__(parent)
+        from PyQt5.QtWidgets import QFormLayout
+        self.setWindowTitle("Digging Configuration")
+        self.setFixedWidth(440)
+        self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
+
+        if calculated_width is not None and float(calc_width) == 0.0:
+            calc_width = float(calculated_width)
+
+        self.calc_length = float(calc_length)
+        self.calc_width = float(calc_width)
+        self.calc_area = float(calc_area)
+        self.default_name = str(default_name)
+        self.init_depth = float(init_depth) if init_depth is not None else 1.500
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(14)
+        layout.setContentsMargins(22, 20, 22, 20)
+
+        # Header Title
+        title_label = QLabel("⛏ Digging Parameters")
+        title_label.setStyleSheet("font-size: 17px; font-weight: bold; color: #2c3e50;")
+        title_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(title_label)
+
+        sub_label = QLabel("Length is decided based on your polygon (read-only). Width and Depth are editable.")
+        sub_label.setWordWrap(True)
+        sub_label.setStyleSheet("font-size: 11px; color: #7f8c8d; margin-bottom: 6px;")
+        sub_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(sub_label)
+
+        form_layout = QFormLayout()
+        form_layout.setSpacing(12)
+        form_layout.setLabelAlignment(Qt.AlignRight)
+
+        # Digging Name Field
+        self.name_edit = QLineEdit(self.default_name)
+        self.name_edit.setStyleSheet("background-color: #ffffff; color: #2c3e50; font-weight: bold; border: 1px solid #3498db; border-radius: 4px; padding: 6px 10px;")
+        form_layout.addRow("Digging Name:", self.name_edit)
+        # ===== VEDANT CHANGE fast_click_multi_digging_and_restore END | 24-11-2026 09:35 =====
+
+        # Calculated Length (Not Editable)
+        self.length_edit = QLineEdit(f"{self.calc_length:.3f}")
+        self.length_edit.setReadOnly(True)
+        self.length_edit.setStyleSheet("background-color: #f0f3f4; color: #2c3e50; font-weight: bold; border: 1px solid #bdc3c7; border-radius: 4px; padding: 6px 10px;")
+        form_layout.addRow("Calculated Length (m):", self.length_edit)
+
+        # Calculated Width (Editable)
+        self.width_edit = QLineEdit(f"{self.calc_width:.3f}")
+        self.width_edit.setValidator(QDoubleValidator(0.01, 10000.0, 3, self))
+        self.width_edit.setStyleSheet("background-color: #ffffff; color: #2c3e50; font-weight: bold; border: 1px solid #3498db; border-radius: 4px; padding: 6px 10px;")
+        form_layout.addRow("Width (m):", self.width_edit)
+
+        # Digging Depth (Editable)
+        self.depth_edit = QLineEdit(f"{self.init_depth:.3f}")
+        self.depth_edit.setValidator(QDoubleValidator(0.01, 10000.0, 3, self))
+        self.depth_edit.setStyleSheet("background-color: #ffffff; color: #2c3e50; font-weight: bold; border: 1px solid #3498db; border-radius: 4px; padding: 6px 10px;")
+        form_layout.addRow("Digging Depth (m):", self.depth_edit)
+
+        # Surface Area
+        self.area_label = QLabel(f"{self.calc_area:.3f} m²")
+        self.area_label.setStyleSheet("font-size: 12px; font-weight: bold; color: #2980b9; padding: 4px 0;")
+        form_layout.addRow("Polygon Surface Area:", self.area_label)
+
+        # Estimated Volume
+        init_depth = self.init_depth
+        init_vol = (self.calc_area * init_depth) if self.calc_area > 0.01 else (self.calc_length * self.calc_width * init_depth)
+        self.volume_label = QLabel(f"{init_vol:.3f} m³")
+        self.volume_label.setStyleSheet("font-size: 13px; font-weight: bold; color: #27ae60; padding: 4px 0;")
+        form_layout.addRow("Estimated Volume:", self.volume_label)
+
+        layout.addLayout(form_layout)
+
+        # Live recalculation
+        self.width_edit.textChanged.connect(self._recalc_volume)
+        self.depth_edit.textChanged.connect(self._recalc_volume)
+        # ===== VEDANT CHANGE dynamic_digging_edit_and_merger_pipeline_autocopy END | 24-11-2026 16:05 =====
+
+        # Action Buttons
+        btn_layout = QHBoxLayout()
+        btn_layout.setSpacing(12)
+
+        self.confirm_btn = QPushButton("Confirm Digging")
+        self.confirm_btn.setCursor(Qt.PointingHandCursor)
+        self.confirm_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #27ae60;
+                color: white;
+                font-weight: bold;
+                font-size: 13px;
+                padding: 9px 18px;
+                border-radius: 5px;
+                border: none;
+            }
+            QPushButton:hover {
+                background-color: #219150;
+            }
+        """)
+        self.confirm_btn.clicked.connect(self.accept)
+
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.setCursor(Qt.PointingHandCursor)
+        self.cancel_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #95a5a6;
+                color: white;
+                font-weight: bold;
+                font-size: 13px;
+                padding: 9px 18px;
+                border-radius: 5px;
+                border: none;
+            }
+            QPushButton:hover {
+                background-color: #7f8c8d;
+            }
+        """)
+        self.cancel_btn.clicked.connect(self.reject)
+
+        btn_layout.addWidget(self.cancel_btn)
+        btn_layout.addWidget(self.confirm_btn)
+        layout.addLayout(btn_layout)
+
+    def _recalc_volume(self):
+        try:
+            w = float(self.width_edit.text()) if self.width_edit.text() else 0.0
+            d = float(self.depth_edit.text()) if self.depth_edit.text() else 0.0
+            if self.calc_width > 0.001:
+                eff_area = self.calc_area * (w / self.calc_width)
+            else:
+                eff_area = self.calc_length * w
+            vol = eff_area * d
+            self.volume_label.setText(f"{vol:.3f} m³")
+        except Exception:
+            pass
+
+    def get_digging_parameters(self):
+        try:
+            w = float(self.width_edit.text()) if self.width_edit.text() else self.calc_width
+        except Exception:
+            w = self.calc_width
+        try:
+            d = float(self.depth_edit.text()) if self.depth_edit.text() else 1.50
+        except Exception:
+            d = 1.50
+        try:
+            vol_str = self.volume_label.text().replace(" m³", "").strip()
+            vol = float(vol_str)
+        except Exception:
+            vol = self.calc_length * w * d
+
+        # ===== VEDANT CHANGE digging_name_field START | 23-11-2026 15:58 include digging name in returned parameters =====
+        name_val = self.name_edit.text().strip() if (hasattr(self, 'name_edit') and self.name_edit.text()) else "Digging 1"
+        return {
+            "name": name_val,
+            "length_m": float(self.calc_length),
+            "width_m": float(w),
+            "depth_m": float(d),
+            "area_m2": float(self.calc_area),
+            "volume_m3": float(vol)
+        }
+        # ===== VEDANT CHANGE digging_name_field END | 23-11-2026 15:58 =====
+# ===== VEDANT CHANGE digging_polygon_option_and_dialog END | 23-11-2026 14:40 =====
+
+# ===== VEDANT CHANGE digging_define_line_option START | 24-11-2026 11:35 digging line dialog with length shown and user-defined name, width, depth =====
+class DiggingLineDialog(QDialog):
+    """Dialog to configure digging dimensions based on user-defined centerline."""
+    def __init__(self, calc_length=0.0, default_name="Digging 1", parent=None):
+        super().__init__(parent)
+        from PyQt5.QtWidgets import QFormLayout, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton
+        from PyQt5.QtGui import QDoubleValidator
+        from PyQt5.QtCore import Qt
+
+        self.setWindowTitle("Digging Configuration (Define Line)")
+        self.setFixedWidth(440)
+        self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
+
+        self.calc_length = float(calc_length)
+        self.default_name = str(default_name)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(14)
+        layout.setContentsMargins(22, 20, 22, 20)
+
+        # Header Title
+        title_label = QLabel("⛏ Digging Parameters (Define Line)")
+        title_label.setStyleSheet("font-size: 17px; font-weight: bold; color: #2c3e50;")
+        title_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(title_label)
+
+        sub_label = QLabel("Length is calculated from the drawn line. Please define Name, Width, and Depth/Height.")
+        sub_label.setWordWrap(True)
+        sub_label.setStyleSheet("font-size: 11px; color: #7f8c8d; margin-bottom: 6px;")
+        sub_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(sub_label)
+
+        form_layout = QFormLayout()
+        form_layout.setSpacing(12)
+        form_layout.setLabelAlignment(Qt.AlignRight)
+
+        # Digging Name Field
+        self.name_edit = QLineEdit(self.default_name)
+        self.name_edit.setStyleSheet("background-color: #ffffff; color: #2c3e50; font-weight: bold; border: 1px solid #3498db; border-radius: 4px; padding: 6px 10px;")
+        form_layout.addRow("Digging Name:", self.name_edit)
+
+        # Calculated Length (Not Editable)
+        self.length_edit = QLineEdit(f"{self.calc_length:.3f}")
+        self.length_edit.setReadOnly(True)
+        self.length_edit.setStyleSheet("background-color: #f0f3f4; color: #2c3e50; font-weight: bold; border: 1px solid #bdc3c7; border-radius: 4px; padding: 6px 10px;")
+        form_layout.addRow("Calculated Length (m):", self.length_edit)
+
+        # Width (Editable)
+        self.width_edit = QLineEdit("2.000")
+        self.width_edit.setValidator(QDoubleValidator(0.01, 10000.0, 3, self))
+        self.width_edit.setStyleSheet("background-color: #ffffff; color: #2c3e50; font-weight: bold; border: 1px solid #3498db; border-radius: 4px; padding: 6px 10px;")
+        form_layout.addRow("Width (m):", self.width_edit)
+
+        # Digging Depth / Height (Editable)
+        self.depth_edit = QLineEdit("1.500")
+        self.depth_edit.setValidator(QDoubleValidator(0.01, 10000.0, 3, self))
+        self.depth_edit.setStyleSheet("background-color: #ffffff; color: #2c3e50; font-weight: bold; border: 1px solid #3498db; border-radius: 4px; padding: 6px 10px;")
+        form_layout.addRow("Digging Depth / Height (m):", self.depth_edit)
+
+        # Surface Area
+        init_width = 2.000
+        init_area = self.calc_length * init_width
+        self.area_label = QLabel(f"{init_area:.3f} m²")
+        self.area_label.setStyleSheet("font-size: 12px; font-weight: bold; color: #2980b9; padding: 4px 0;")
+        form_layout.addRow("Estimated Surface Area:", self.area_label)
+
+        # Estimated Volume
+        init_depth = 1.500
+        init_vol = init_area * init_depth
+        self.volume_label = QLabel(f"{init_vol:.3f} m³")
+        self.volume_label.setStyleSheet("font-size: 13px; font-weight: bold; color: #27ae60; padding: 4px 0;")
+        form_layout.addRow("Estimated Volume:", self.volume_label)
+
+        layout.addLayout(form_layout)
+
+        # Live recalculation
+        self.width_edit.textChanged.connect(self._recalc_volume)
+        self.depth_edit.textChanged.connect(self._recalc_volume)
+        # ===== VEDANT CHANGE dynamic_digging_edit_and_merger_pipeline_autocopy END | 24-11-2026 16:05 =====
+
+        # Action Buttons
+        btn_layout = QHBoxLayout()
+        btn_layout.setSpacing(12)
+
+        self.confirm_btn = QPushButton("Confirm Digging")
+        self.confirm_btn.setCursor(Qt.PointingHandCursor)
+        self.confirm_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #27ae60;
+                color: white;
+                font-weight: bold;
+                font-size: 13px;
+                padding: 9px 18px;
+                border-radius: 5px;
+                border: none;
+            }
+            QPushButton:hover {
+                background-color: #219150;
+            }
+        """)
+        self.confirm_btn.clicked.connect(self.accept)
+
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.setCursor(Qt.PointingHandCursor)
+        self.cancel_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #95a5a6;
+                color: white;
+                font-weight: bold;
+                font-size: 13px;
+                padding: 9px 18px;
+                border-radius: 5px;
+                border: none;
+            }
+            QPushButton:hover {
+                background-color: #7f8c8d;
+            }
+        """)
+        self.cancel_btn.clicked.connect(self.reject)
+
+        btn_layout.addWidget(self.cancel_btn)
+        btn_layout.addWidget(self.confirm_btn)
+        layout.addLayout(btn_layout)
+
+    def _recalc_volume(self):
+        try:
+            w = float(self.width_edit.text()) if self.width_edit.text() else 0.0
+            d = float(self.depth_edit.text()) if self.depth_edit.text() else 0.0
+            area = self.calc_length * w
+            vol = area * d
+            self.area_label.setText(f"{area:.3f} m²")
+            self.volume_label.setText(f"{vol:.3f} m³")
+        except Exception:
+            pass
+
+    def get_digging_parameters(self):
+        try:
+            w = float(self.width_edit.text()) if self.width_edit.text() else 2.0
+        except Exception:
+            w = 2.0
+        try:
+            d = float(self.depth_edit.text()) if self.depth_edit.text() else 1.50
+        except Exception:
+            d = 1.50
+        name_val = self.name_edit.text().strip() if (hasattr(self, 'name_edit') and self.name_edit.text()) else self.default_name
+        area = self.calc_length * w
+        vol = area * d
+        return {
+            "name": name_val,
+            "length_m": float(self.calc_length),
+            "width_m": float(w),
+            "depth_m": float(d),
+            "area_m2": float(area),
+            "volume_m3": float(vol),
+            "mode": "line"
+        }
+# ===== VEDANT CHANGE digging_define_line_option END | 24-11-2026 11:35 =====
+
+
 
 import math
 import copy
@@ -39774,6 +40521,37 @@ class DesignNewDialog(QDialog):
         cb_type_layout.addStretch()
         layout.addLayout(cb_type_layout)
 
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 add pipeline domain selection =====
+        # Pipeline Type / Domain Selection (Highway vs Urban)
+        self.pipeline_domain_container = QWidget()
+        pipe_domain_layout = QVBoxLayout(self.pipeline_domain_container)
+        pipe_domain_layout.setContentsMargins(0, 2, 0, 2)
+        pipe_domain_layout.setSpacing(4)
+
+        pipe_type_row = QHBoxLayout()
+        lbl_pipe_type = QLabel("Pipeline Type:")
+        lbl_pipe_type.setStyleSheet("font-weight: bold; color: #4A148C;")
+        pipe_type_row.addWidget(lbl_pipe_type)
+
+        self.radio_highway = QRadioButton("Highway")
+        self.radio_urban = QRadioButton("Urban")
+        self.radio_highway.setChecked(True)
+        self.radio_highway.toggled.connect(self.on_pipeline_domain_changed)
+        self.radio_urban.toggled.connect(self.on_pipeline_domain_changed)
+        pipe_type_row.addWidget(self.radio_highway)
+        pipe_type_row.addWidget(self.radio_urban)
+        pipe_type_row.addStretch()
+        pipe_domain_layout.addLayout(pipe_type_row)
+
+        self.lbl_urban_info = QLabel("• Urban Free Pipeline: No reference or design layer required. Direct 3D placement on point cloud.")
+        self.lbl_urban_info.setStyleSheet("color: #0288D1; font-weight: 500; font-size: 11px;")
+        self.lbl_urban_info.setVisible(False)
+        pipe_domain_layout.addWidget(self.lbl_urban_info)
+
+        self.pipeline_domain_container.setVisible(False)
+        layout.addWidget(self.pipeline_domain_container)
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
+
         # Pipeline Reference Group (Loaded dynamically when Pipeline checkbox is checked)
         self.pipeline_ref_group = QGroupBox("Pipeline Reference Settings")
         pipe_group_layout = QVBoxLayout(self.pipeline_ref_group)
@@ -39943,14 +40721,40 @@ class DesignNewDialog(QDialog):
         if is_checked:
             if hasattr(self, 'cb_pipeline') and self.cb_pipeline.isChecked():
                 self.cb_pipeline.setChecked(False)
+            # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 hide pipeline containers on road select =====
+            if hasattr(self, 'pipeline_domain_container'):
+                self.pipeline_domain_container.setVisible(False)
+            if hasattr(self, 'pipeline_ref_group'):
+                self.pipeline_ref_group.setVisible(False)
+            # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
         self.update_reference_dropdown()
+
+    # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 handle domain change =====
+    def on_pipeline_domain_changed(self):
+        is_urban = hasattr(self, 'radio_urban') and self.radio_urban.isChecked()
+        if hasattr(self, 'lbl_urban_info'):
+            self.lbl_urban_info.setVisible(is_urban)
+        if hasattr(self, 'pipeline_ref_group'):
+            self.pipeline_ref_group.setVisible(not is_urban)
+        if not is_urban:
+            self.load_pipeline_reference_layers()
+        self.updateGeometry()
+    # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
 
     def on_pipeline_toggled(self, state):
         is_checked = bool(state)
         if is_checked:
             if hasattr(self, 'cb_road') and self.cb_road.isChecked():
                 self.cb_road.setChecked(False)
-        self.pipeline_ref_group.setVisible(is_checked)
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 toggle domain and ref group =====
+        if hasattr(self, 'pipeline_domain_container'):
+            self.pipeline_domain_container.setVisible(is_checked)
+        if is_checked:
+            self.on_pipeline_domain_changed()
+        else:
+            if hasattr(self, 'pipeline_ref_group'):
+                self.pipeline_ref_group.setVisible(False)
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
         if is_checked:
             curr_text = self.name_edit.text().strip()
             if not curr_text or curr_text.startswith("pipelayer"):
@@ -39961,7 +40765,8 @@ class DesignNewDialog(QDialog):
                     idx += 1
                     cand = f"pipelayer{idx}"
                 self.name_edit.setText(cand)
-            self.load_pipeline_reference_layers()
+            if hasattr(self, 'radio_highway') and self.radio_highway.isChecked():
+                self.load_pipeline_reference_layers()
         # ===== VEDANT CHANGE compact_scrollable_design_new_dialog START | 31-10-2026 17:12 =====
         # Update geometry smoothly without forcing dialog off-screen
         self.updateGeometry()
@@ -40273,14 +41078,19 @@ class DesignNewDialog(QDialog):
         # ===== VEDANT CHANGE pipeline_layer_ui START | 28-10-2026 =====
         # Include pipeline configuration state and selected reference layers
         is_pipeline = bool(self.cb_pipeline.isChecked()) if hasattr(self, 'cb_pipeline') else False
-        selected_design = self.combo_pipeline_design.currentText().strip() if (is_pipeline and hasattr(self, 'combo_pipeline_design')) else "None"
-        selected_material = self.combo_pipeline_material.currentText().strip() if (is_pipeline and hasattr(self, 'combo_pipeline_material')) else "None"
-        selected_pipe = self.combo_pipeline_pipe.currentText().strip() if (is_pipeline and hasattr(self, 'combo_pipeline_pipe')) else "First Pipeline"
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 determine pipeline domain =====
+        pipeline_domain = "highway"
+        if is_pipeline:
+            pipeline_domain = "urban" if (hasattr(self, 'radio_urban') and self.radio_urban.isChecked()) else "highway"
+
+        selected_design = self.combo_pipeline_design.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_design')) else "None"
+        selected_material = self.combo_pipeline_material.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_material')) else "None"
+        selected_pipe = self.combo_pipeline_pipe.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_pipe')) else "First Pipeline"
 
         # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference START | 31-10-2026 16:52 =====
         # Extract selected baseline reference and pipeline axis relative position & distance
-        selected_baseline = "road_surface_baseline"
-        if is_pipeline and hasattr(self, 'combo_baseline_ref'):
+        selected_baseline = "road_surface_baseline" if pipeline_domain == "highway" else "None"
+        if is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_baseline_ref'):
             selected_baseline = self.combo_baseline_ref.currentData() or self.combo_baseline_ref.currentText().strip()
             if not selected_baseline:
                 selected_baseline = "road_surface_baseline"
@@ -40304,6 +41114,7 @@ class DesignNewDialog(QDialog):
             "master_layer": bool(self.cb_master.isChecked()),
             "creation_mode": "design_with_material" if self.mode_design_with_material_radio.isChecked() else "design",
             "is_pipeline": is_pipeline,
+            "pipeline_domain": pipeline_domain,
             "pipeline_design_layer": selected_design,
             "pipeline_material_layer": selected_material,
             "pipeline_pipe_layer": selected_pipe,
@@ -40313,6 +41124,7 @@ class DesignNewDialog(QDialog):
             "pipeline_offset_distance_m": pipe_dist,
             # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:52 =====
         }
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
         # ===== VEDANT CHANGE pipeline_layer_ui END | 28-10-2026 =====
 
 # ===========================================================================================================================
@@ -41822,14 +42634,16 @@ class ExistingWorksheetDialog(QDialog):
                 QMessageBox.warning(self, "Cloud Only", "This worksheet is only available on the server. Please download it first.")
                 return
 
+            # ===== VEDANT CHANGE reopen_worksheet_design_or_pipeline START | 23-11-2026 13:32 include pipeline in section folder list =====
             self.subfolder_list.clear()
-            for sub in ["designs", "construction"]:
+            for sub in ["designs", "pipeline", "pipelines", "construction"]:
                 sub_path = os.path.join(self.selected_worksheet_folder, sub)
                 if os.path.exists(sub_path):
                     self.subfolder_list.addItem(sub)
 
             if self.subfolder_list.count() == 0:
                 self.subfolder_list.addItem("(No section folders found)")
+            # ===== VEDANT CHANGE reopen_worksheet_design_or_pipeline END | 23-11-2026 13:32 =====
 
             self.page1.hide()
             self.page2.show()
@@ -42037,25 +42851,38 @@ class ExistingWorksheetDialog(QDialog):
             QMessageBox.warning(self, "Cloud Only", "This worksheet is only available on the server. Please download it to open.")
             return
         
-        # New logic: Auto-select the latest design layer instead of relying on selected_config.txt
+        # ===== VEDANT CHANGE reopen_worksheet_design_or_pipeline START | 23-11-2026 13:32 check design layer or pipelayer to reopen worksheet =====
+        # 1. Check for design layers
         designs_path = os.path.join(self.selected_worksheet_folder, "designs")
         if os.path.exists(designs_path):
             try:
-                # Get all directories in the designs folder
                 layers = [d for d in os.listdir(designs_path) if os.path.isdir(os.path.join(designs_path, d))]
                 if layers:
-                    # Sort by modification time to get the latest worked-on layer
                     layers.sort(key=lambda x: os.path.getmtime(os.path.join(designs_path, x)), reverse=True)
-                    
                     self.selected_subfolder_type = "designs"
-                    self.selected_layer_name = layers[0] # Latest layer
-                    
+                    self.selected_layer_name = layers[0]
                     self.accept()
                     return
             except Exception as e:
-                print(f"Error auto-resolving latest layer: {e}")
-                
-        QMessageBox.warning(self, "No Design Layer", "No design layers found for this worksheet. Please click 'Next' to manually select a layer.")
+                print(f"Error auto-resolving latest design layer: {e}")
+
+        # 2. If design layer not available, check for pipeline layer (either one present reopens worksheet)
+        for p_sub in ["pipeline", "pipelines"]:
+            pipe_path = os.path.join(self.selected_worksheet_folder, p_sub)
+            if os.path.exists(pipe_path):
+                try:
+                    p_layers = [d for d in os.listdir(pipe_path) if os.path.isdir(os.path.join(pipe_path, d))]
+                    if p_layers:
+                        p_layers.sort(key=lambda x: os.path.getmtime(os.path.join(pipe_path, x)), reverse=True)
+                        self.selected_subfolder_type = p_sub
+                        self.selected_layer_name = p_layers[0]
+                        self.accept()
+                        return
+                except Exception as e:
+                    print(f"Error auto-resolving latest pipeline layer: {e}")
+
+        QMessageBox.warning(self, "No Layers Found", "No design or pipeline layers found for this worksheet. Please click 'Next' to manually select a section.")
+        # ===== VEDANT CHANGE reopen_worksheet_design_or_pipeline END | 23-11-2026 13:32 =====
 
 # ===== Aniket added code for the download the worksheet which are the only available on the server ===== 23 Sept 2026 =====
 
@@ -42399,6 +43226,112 @@ class WorksheetNewDialog(QDialog):
         self.cb_master_layer = QCheckBox("Master layer")
         self.cb_master_layer.setStyleSheet("margin-left: 5px;")
         layout.addWidget(self.cb_master_layer)
+
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 add Road vs Pipeline and Highway vs Urban options =====
+        cb_type_layout = QHBoxLayout()
+        self.cb_road = QCheckBox("Road")
+        self.cb_road.setChecked(True)
+        self.cb_road.stateChanged.connect(self.on_road_toggled)
+        cb_type_layout.addWidget(self.cb_road)
+
+        self.cb_pipeline = QCheckBox("Pipeline")
+        self.cb_pipeline.setChecked(False)
+        self.cb_pipeline.stateChanged.connect(self.on_pipeline_toggled)
+        cb_type_layout.addWidget(self.cb_pipeline)
+        cb_type_layout.addStretch()
+        layout.addLayout(cb_type_layout)
+
+        # Pipeline Container
+        self.pipeline_container = QWidget()
+        pipeline_container_layout = QVBoxLayout(self.pipeline_container)
+        pipeline_container_layout.setContentsMargins(0, 2, 0, 2)
+        pipeline_container_layout.setSpacing(6)
+
+        # Pipeline Domain: Highway vs Urban
+        pipe_type_layout = QHBoxLayout()
+        lbl_pipe_domain = QLabel("Pipeline Type:")
+        lbl_pipe_domain.setStyleSheet("font-weight: bold; color: #4A148C;")
+        pipe_type_layout.addWidget(lbl_pipe_domain)
+
+        self.radio_highway = QRadioButton("Highway")
+        self.radio_urban = QRadioButton("Urban")
+        self.radio_highway.setChecked(True)
+        self.radio_highway.toggled.connect(self.on_pipeline_domain_changed)
+        self.radio_urban.toggled.connect(self.on_pipeline_domain_changed)
+        pipe_type_layout.addWidget(self.radio_highway)
+        pipe_type_layout.addWidget(self.radio_urban)
+        pipe_type_layout.addStretch()
+        pipeline_container_layout.addLayout(pipe_type_layout)
+
+        self.lbl_urban_info = QLabel("• Urban Free Pipeline: Standalone layer for direct 3D point cloud placement (no road or design reference).")
+        self.lbl_urban_info.setStyleSheet("color: #0288D1; font-weight: 500; font-size: 11px;")
+        self.lbl_urban_info.setVisible(False)
+        pipeline_container_layout.addWidget(self.lbl_urban_info)
+
+        # Highway reference group
+        self.pipeline_ref_group = QGroupBox("Pipeline Reference Settings")
+        pipe_ref_layout = QVBoxLayout(self.pipeline_ref_group)
+        pipe_ref_layout.setSpacing(6)
+
+        lbl_pipe_design = QLabel("Select Design Layer:")
+        self.combo_pipeline_design = QComboBox()
+        pipe_ref_layout.addWidget(lbl_pipe_design)
+        pipe_ref_layout.addWidget(self.combo_pipeline_design)
+
+        lbl_pipe_mat = QLabel("Select Material Layer:")
+        self.combo_pipeline_material = QComboBox()
+        pipe_ref_layout.addWidget(lbl_pipe_mat)
+        pipe_ref_layout.addWidget(self.combo_pipeline_material)
+
+        lbl_pipe_ref = QLabel("Select Pipe Layer:")
+        self.combo_pipeline_pipe = QComboBox()
+        pipe_ref_layout.addWidget(lbl_pipe_ref)
+        pipe_ref_layout.addWidget(self.combo_pipeline_pipe)
+
+        # Baseline reference container
+        self.baseline_ref_container = QWidget()
+        baseline_ref_layout = QVBoxLayout(self.baseline_ref_container)
+        baseline_ref_layout.setContentsMargins(0, 4, 0, 0)
+        lbl_baseline_ref = QLabel("Select Reference Baseline:")
+        self.combo_baseline_ref = QComboBox()
+        baseline_ref_layout.addWidget(lbl_baseline_ref)
+        baseline_ref_layout.addWidget(self.combo_baseline_ref)
+        pipe_ref_layout.addWidget(self.baseline_ref_container)
+
+        # Axis placement container
+        self.pipeline_axis_container = QWidget()
+        pipeline_axis_layout = QVBoxLayout(self.pipeline_axis_container)
+        pipeline_axis_layout.setContentsMargins(0, 4, 0, 0)
+        lbl_axis_pos = QLabel("Placement Relative to Pipeline Axis:")
+        pipeline_axis_layout.addWidget(lbl_axis_pos)
+        axis_radio_layout = QHBoxLayout()
+        self.radio_pipe_up = QRadioButton("Up")
+        self.radio_pipe_down = QRadioButton("Down")
+        self.radio_pipe_down.setChecked(True)
+        axis_radio_layout.addWidget(self.radio_pipe_up)
+        axis_radio_layout.addWidget(self.radio_pipe_down)
+        axis_radio_layout.addStretch()
+        pipeline_axis_layout.addLayout(axis_radio_layout)
+
+        axis_dist_layout = QHBoxLayout()
+        lbl_pipe_dist = QLabel("Distance between Pipelines (min 1.0 m):")
+        self.pipe_dist_spin = QDoubleSpinBox()
+        self.pipe_dist_spin.setRange(1.0, 1000.0)
+        self.pipe_dist_spin.setValue(1.0)
+        self.pipe_dist_spin.setSingleStep(0.5)
+        self.pipe_dist_spin.setDecimals(2)
+        self.pipe_dist_spin.setSuffix(" m")
+        axis_dist_layout.addWidget(lbl_pipe_dist)
+        axis_dist_layout.addWidget(self.pipe_dist_spin)
+        pipe_ref_layout.addWidget(self.pipeline_axis_container)
+
+        self.combo_pipeline_pipe.currentIndexChanged.connect(self.on_pipe_layer_selection_changed)
+        self.combo_pipeline_design.currentIndexChanged.connect(self.update_available_baselines)
+
+        pipeline_container_layout.addWidget(self.pipeline_ref_group)
+        self.pipeline_container.setVisible(False)
+        layout.addWidget(self.pipeline_container)
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
 
         layout.addStretch(1)
 
@@ -42750,6 +43683,76 @@ class WorksheetNewDialog(QDialog):
         # No longer needed to load point cloud files, as we now auto-determine path per KM
         pass
 
+    # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 pipeline handlers in WorksheetNewDialog =====
+    def on_road_toggled(self, state):
+        is_checked = bool(state)
+        if is_checked:
+            if hasattr(self, 'cb_pipeline') and self.cb_pipeline.isChecked():
+                self.cb_pipeline.setChecked(False)
+            if hasattr(self, 'pipeline_container'):
+                self.pipeline_container.setVisible(False)
+            if hasattr(self, 'pipeline_ref_group'):
+                self.pipeline_ref_group.setVisible(False)
+
+    def on_pipeline_toggled(self, state):
+        is_checked = bool(state)
+        if is_checked:
+            if hasattr(self, 'cb_road') and self.cb_road.isChecked():
+                self.cb_road.setChecked(False)
+        if hasattr(self, 'pipeline_container'):
+            self.pipeline_container.setVisible(is_checked)
+        if is_checked:
+            self.on_pipeline_domain_changed()
+            curr_text = self.layer_name_edit.text().strip()
+            if not curr_text or curr_text.startswith("pipelayer"):
+                self.layer_name_edit.setText("pipelayer1")
+        else:
+            if hasattr(self, 'pipeline_ref_group'):
+                self.pipeline_ref_group.setVisible(False)
+
+    def on_pipeline_domain_changed(self):
+        is_urban = hasattr(self, 'radio_urban') and self.radio_urban.isChecked()
+        if hasattr(self, 'lbl_urban_info'):
+            self.lbl_urban_info.setVisible(is_urban)
+        if hasattr(self, 'pipeline_ref_group'):
+            self.pipeline_ref_group.setVisible(not is_urban)
+        if not is_urban:
+            self.load_pipeline_reference_layers()
+
+    def load_pipeline_reference_layers(self):
+        if not hasattr(self, 'combo_pipeline_design'):
+            return
+        self.combo_pipeline_design.clear()
+        self.combo_pipeline_material.clear()
+        self.combo_pipeline_pipe.clear()
+
+        # Since this is a new worksheet being created, existing designs/constructions are initially None
+        self.combo_pipeline_design.addItem("None")
+        self.combo_pipeline_material.addItem("None")
+        self.combo_pipeline_pipe.addItem("First Pipeline")
+        self.update_available_baselines()
+        self.on_pipe_layer_selection_changed()
+
+    def on_pipe_layer_selection_changed(self, index=None):
+        pipe_choice = self.combo_pipeline_pipe.currentText().strip() if hasattr(self, 'combo_pipeline_pipe') else "First Pipeline"
+        if pipe_choice == "First Pipeline":
+            if hasattr(self, 'baseline_ref_container'):
+                self.baseline_ref_container.setVisible(True)
+            if hasattr(self, 'pipeline_axis_container'):
+                self.pipeline_axis_container.setVisible(False)
+            self.update_available_baselines()
+        else:
+            if hasattr(self, 'baseline_ref_container'):
+                self.baseline_ref_container.setVisible(False)
+            if hasattr(self, 'pipeline_axis_container'):
+                self.pipeline_axis_container.setVisible(True)
+
+    def update_available_baselines(self, index=None):
+        if not hasattr(self, 'combo_baseline_ref'):
+            return
+        self.combo_baseline_ref.clear()
+        self.combo_baseline_ref.addItem("Road Surface Baseline", "road_surface_baseline")
+    # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
 
     # ------------------------------------------------------------------
     # Final accept
@@ -42788,6 +43791,14 @@ class WorksheetNewDialog(QDialog):
         data = self.file_combo.currentData()
         point_cloud_file = data.get("local_path") if data else ""
 
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 handle pipeline in final_accept =====
+        is_pipeline = hasattr(self, 'cb_pipeline') and self.cb_pipeline.isChecked()
+        pipeline_domain = "highway"
+        if is_pipeline:
+            pipeline_domain = "urban" if (hasattr(self, 'radio_urban') and self.radio_urban.isChecked()) else "highway"
+
+        self.reference_type = "Pipeline" if is_pipeline else "Road"
+
         layer_config_data = {
             "layer_name": layer_name,
             "dimension": "2D",
@@ -42800,6 +43811,13 @@ class WorksheetNewDialog(QDialog):
             "created_by": getattr(self.parent, 'current_user_full_name', getattr(self.parent, 'current_user', "Unknown")) if self.parent else "Unknown",
             "created_at": datetime.now().isoformat()
         }
+        if is_pipeline:
+            layer_config_data["is_pipeline"] = True
+            layer_config_data["pipeline_domain"] = pipeline_domain
+            layer_config_data["pipeline_design_layer"] = self.combo_pipeline_design.currentText().strip() if (pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_design')) else "None"
+            layer_config_data["pipeline_material_layer"] = self.combo_pipeline_material.currentText().strip() if (pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_material')) else "None"
+            layer_config_data["pipeline_pipe_layer"] = self.combo_pipeline_pipe.currentText().strip() if (pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_pipe')) else "First Pipeline"
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
 
         payload = {
             "mode": 2,
@@ -42860,7 +43878,10 @@ class WorksheetNewDialog(QDialog):
                 except Exception:
                     pass
 
-        self.reference_type = "Road"
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 preserve pipeline reference_type =====
+        if not hasattr(self, 'reference_type') or not self.reference_type:
+            self.reference_type = "Pipeline" if is_pipeline else "Road"
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
         self.accept()
 
     # ------------------------------------------------------------------
@@ -42894,25 +43915,59 @@ class WorksheetNewDialog(QDialog):
             except:
                 km_final = str(self.allocated_from_km)
 
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 return pipeline fields in get_data =====
+        is_pipeline = hasattr(self, 'cb_pipeline') and self.cb_pipeline.isChecked()
+        pipeline_domain = "highway"
+        if is_pipeline:
+            pipeline_domain = "urban" if (hasattr(self, 'radio_urban') and self.radio_urban.isChecked()) else "highway"
+
+        selected_design = self.combo_pipeline_design.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_design')) else "None"
+        selected_material = self.combo_pipeline_material.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_material')) else "None"
+        selected_pipe = self.combo_pipeline_pipe.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_pipe')) else "First Pipeline"
+        selected_baseline = "road_surface_baseline" if pipeline_domain == "highway" else "None"
+        if is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_baseline_ref'):
+            selected_baseline = self.combo_baseline_ref.currentData() or self.combo_baseline_ref.currentText().strip()
+            if not selected_baseline:
+                selected_baseline = "road_surface_baseline"
+
+        pipe_rel_pos = "Down"
+        if is_pipeline and hasattr(self, 'radio_pipe_up') and self.radio_pipe_up.isChecked():
+            pipe_rel_pos = "Up"
+
+        pipe_dist = 1.0
+        if is_pipeline and hasattr(self, 'pipe_dist_spin'):
+            pipe_dist = float(self.pipe_dist_spin.value())
+            if pipe_dist < 1.0:
+                pipe_dist = 1.0
+
         return {
             "worksheet_name": worksheet_name,
             "project_name": project_name,
             "ph_id": ph_id,
             "worksheet_type": worksheet_type,
-            "worksheet_category": self.reference_type or "Road",
+            "worksheet_category": self.reference_type or ("Pipeline" if is_pipeline else "Road"),
             "data_category": data_category,
             "dimension": dimension,
             "initial_layer_name": layer_name,
-            "reference_type": self.reference_type or "Road",
+            "reference_type": self.reference_type or ("Pipeline" if is_pipeline else "Road"),
             "reference_line": None,
             "point_cloud_file": point_cloud_file,
             "from_km": km_final,
             "to_km": km_final,
+            "is_pipeline": is_pipeline,
+            "pipeline_domain": pipeline_domain,
+            "pipeline_design_layer": selected_design,
+            "pipeline_material_layer": selected_material,
+            "pipeline_pipe_layer": selected_pipe,
+            "selected_baseline_reference": selected_baseline,
+            "pipeline_relative_position": pipe_rel_pos,
+            "pipeline_offset_distance_m": pipe_dist,
             # ==== Aniket added code for the layer id and worksheet id ==== 23 Sept 2026 ====
             "master_layer": bool(self.cb_master_layer.isChecked()),
             "worksheet_id": getattr(self, 'created_worksheet_id', None),
             "layer_id": getattr(self, 'created_layer_id', None)
         }
+        # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
     
 
 
@@ -44599,6 +45654,9 @@ class MergerLayerConfigDialog(QDialog):
         merger_type_dropdown.addItem("Road & Bridge")  # New option for bridge+road merging
         # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 add road and pipeline merger option
         merger_type_dropdown.addItem("Road & Pipeline")  # Option for road and pipeline merging
+        # VEDANT CHANGE design_and_pipeline_merger_type START | 24-11-2026 14:32 add design and pipeline merger type option
+        merger_type_dropdown.addItem("Design & Pipeline")  # Option for design and pipeline merging
+        # VEDANT CHANGE design_and_pipeline_merger_type END | 24-11-2026 14:32
         merger_type_dropdown.currentIndexChanged.connect(lambda: self.refresh_worksheets_for_point(point_number))
         # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
         merger_type_dropdown.setStyleSheet("""
@@ -44816,6 +45874,11 @@ class MergerLayerConfigDialog(QDialog):
                 chainage_value = widget.chainage_input.text().strip() if hasattr(widget, 'chainage_input') else ""
                 verification_status = widget.verify_btn.text() if hasattr(widget, 'verify_btn') else "Not Verified"
                 is_verified = widget.verify_btn.text() == "✓" if hasattr(widget, 'verify_btn') else False
+                # VEDANT CHANGE bypass_chainage_verification_for_design_pipeline START | 24-11-2026 14:55 auto-verify design & pipeline layers without chainage
+                if hasattr(merger_point_widget, 'merger_type_dropdown') and merger_point_widget.merger_type_dropdown.currentText() in ("Road & Pipeline", "Design & Pipeline"):
+                    is_verified = True
+                    verification_status = "verified"
+                # VEDANT CHANGE bypass_chainage_verification_for_design_pipeline END | 24-11-2026 14:55
 
                 # Build correct filesystem path using subfolder_type and layer_category
                 if user_id and worksheet_name and actual_layer_name:
@@ -45085,8 +46148,10 @@ class MergerLayerConfigDialog(QDialog):
                         design_layers.append(entry)
                         all_layers.append(entry)
             
-            # 2. Collect Pipeline layers if Road & Pipeline
-            if merger_type == "Road & Pipeline":
+            # 2. Collect Pipeline layers if Road & Pipeline or Design & Pipeline
+            # VEDANT CHANGE design_and_pipeline_merger_type START | 24-11-2026 14:32 support design & pipeline merger type
+            if merger_type in ("Road & Pipeline", "Design & Pipeline"):
+            # VEDANT CHANGE design_and_pipeline_merger_type END | 24-11-2026 14:32
                 for p_sub in ["pipeline", "pipelines"]:
                     pipe_path = os.path.join(r"C:\3D_Tool\user", user_id, sub, ws_name, p_sub)
                     if os.path.exists(pipe_path):
@@ -45101,13 +46166,15 @@ class MergerLayerConfigDialog(QDialog):
             QMessageBox.warning(self, "No Layers Found", "No layer folders found in the selected worksheets.")
             return
 
-        if merger_type == "Road & Pipeline":
+        # VEDANT CHANGE design_and_pipeline_merger_type START | 24-11-2026 14:32 validate layers for design & pipeline
+        if merger_type in ("Road & Pipeline", "Design & Pipeline"):
             if not design_layers:
-                QMessageBox.warning(self, "No Road Layers Found", "No Road (Design) layers found in the selected worksheets.")
+                QMessageBox.warning(self, "No Design Layers Found", "No Design layers found in the selected worksheets.")
                 return
             if not pipeline_layers:
                 QMessageBox.warning(self, "No Pipeline Layers Found", "No Pipeline layers found in the selected worksheets.")
                 return
+        # VEDANT CHANGE design_and_pipeline_merger_type END | 24-11-2026 14:32
 
         # Store lists on widget
         merger_point_widget.all_available_layers = all_layers
@@ -45119,13 +46186,15 @@ class MergerLayerConfigDialog(QDialog):
 
         # Create exactly 'expected_layers' layer widgets
         for i in range(1, expected_layers + 1):
-            if merger_type == "Road & Pipeline":
+            # VEDANT CHANGE design_and_pipeline_merger_type START | 24-11-2026 14:32 route role-specific widget for design & pipeline
+            if merger_type in ("Road & Pipeline", "Design & Pipeline"):
                 if i == 1:
-                    # Layer 1 is Road Design Layer only
-                    layer_widget = self.create_layer_widget(i, design_layers, layer_role="road")
+                    # Layer 1 is Design Layer
+                    layer_widget = self.create_layer_widget(i, design_layers, layer_role="design")
                 else:
                     # Layer 2 and beyond are Pipeline Layers only
                     layer_widget = self.create_layer_widget(i, pipeline_layers, layer_role="pipeline")
+            # VEDANT CHANGE design_and_pipeline_merger_type END | 24-11-2026 14:32
             else:
                 layer_widget = self.create_layer_widget(i, all_layers)
             merger_point_widget.layers_container.layers_layout.addWidget(layer_widget)
@@ -45136,7 +46205,13 @@ class MergerLayerConfigDialog(QDialog):
 
         merger_point_widget.confirm_btn.setEnabled(False)
         merger_point_widget.selection_info_label.setText(f"Created {expected_layers} layer(s). Add/remove worksheets and confirm again to regenerate.")
-        merger_point_widget.connect_layers_btn.setVisible(False)
+        # VEDANT CHANGE bypass_chainage_verification_for_design_pipeline START | 24-11-2026 14:55 connect layers button visible without chainage verify
+        if merger_type in ("Road & Pipeline", "Design & Pipeline"):
+            merger_point_widget.connect_layers_btn.setVisible(True)
+            merger_point_widget.connect_layers_btn.setEnabled(True)
+        else:
+            merger_point_widget.connect_layers_btn.setVisible(False)
+        # VEDANT CHANGE bypass_chainage_verification_for_design_pipeline END | 24-11-2026 14:55
             
     # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 role-specific layer widget creation
     def create_layer_widget(self, layer_number, all_layers, layer_role=None):
@@ -45144,24 +46219,23 @@ class MergerLayerConfigDialog(QDialog):
         layout.setContentsMargins(10, 5, 10, 5)
         layout.setSpacing(15)
 
-        if layer_role == "road":
-            layer_label = QLabel(f"Road Layer:")
+        # VEDANT CHANGE design_and_pipeline_digging_merger START | 24-11-2026 14:35 add digging name selection for design layer
+        if layer_role in ("road", "design"):
+            layer_label = QLabel("Design Layer:")
         elif layer_role == "pipeline":
-            layer_label = QLabel(f"Pipeline Layer:")
+            layer_label = QLabel("Pipeline Layer:")
         else:
             layer_label = QLabel(f"layer {layer_number}:")
         layer_label.setStyleSheet("font-weight: bold;")
         layout.addWidget(layer_label)
 
         layer_dropdown = QComboBox()
-        layer_dropdown.setFixedWidth(350)
-        # VEDANT CHANGE remove_invalid_dummy_stylesheet START | 23-11-2026 09:51 remove invalid placeholder stylesheet strings causing Qt parsing errors
-        # // VEDANT CHANGE remove_invalid_dummy_stylesheet END | 23-11-2026 09:51
+        layer_dropdown.setFixedWidth(280 if layer_role in ("road", "design") else 350)
         layout.addWidget(layer_dropdown)
 
         layer_dropdown.clear()
-        if layer_role == "road":
-            layer_dropdown.addItem("Select Road Layer", None)
+        if layer_role in ("road", "design"):
+            layer_dropdown.addItem("Select Design Layer", None)
         elif layer_role == "pipeline":
             layer_dropdown.addItem("Select Pipeline Layer", None)
         else:
@@ -45183,6 +46257,66 @@ class MergerLayerConfigDialog(QDialog):
         if layer_dropdown.count() == 1:
             layer_dropdown.addItem("No layers found", None)
             layer_dropdown.setEnabled(False)
+
+        digging_combo = None
+        if layer_role in ("road", "design"):
+            dig_label = QLabel("Digging Name:")
+            dig_label.setStyleSheet("font-weight: bold;")
+            layout.addWidget(dig_label)
+
+            digging_combo = QComboBox()
+            digging_combo.setFixedWidth(160)
+            digging_combo.addItem("Select Digging", None)
+            layout.addWidget(digging_combo)
+
+            def _populate_diggings_for_layer():
+                digging_combo.clear()
+                digging_combo.addItem("Select Digging", None)
+                sel_data = layer_dropdown.currentData()
+                if not sel_data or not isinstance(sel_data, tuple) or len(sel_data) < 3:
+                    return
+                u_id, w_name, l_name = sel_data[0], sel_data[1], sel_data[2]
+                sub_f = sel_data[3] if len(sel_data) > 3 else "road"
+                cat_f = sel_data[4] if len(sel_data) > 4 else "designs"
+                des_dir = os.path.join(r"C:\3D_Tool\user", u_id, sub_f, w_name, cat_f, l_name)
+                if not os.path.exists(des_dir):
+                    des_dir = os.path.join(r"C:\3D_Tool\user", u_id, w_name, cat_f, l_name)
+                cfg_f = os.path.join(des_dir, "design_construction_config.json")
+                if not os.path.exists(cfg_f):
+                    for alt_name in ["Design_construction_config.json", "design_cunstrution_config.json"]:
+                        alt_p = os.path.join(des_dir, alt_name)
+                        if os.path.exists(alt_p):
+                            cfg_f = alt_p
+                            break
+                if os.path.exists(cfg_f):
+                    try:
+                        with open(cfg_f, 'r', encoding='utf-8') as cf:
+                            d_json = json.load(cf)
+                        d_design = d_json.get("design", {}) if isinstance(d_json, dict) else {}
+                        found_names = []
+                        if isinstance(d_design.get("diggings"), dict):
+                            for d_k, d_v in d_design["diggings"].items():
+                                if isinstance(d_v, dict):
+                                    nm = d_v.get("name") or (d_v.get("parameters") or {}).get("name") or str(d_k)
+                                    found_names.append((str(nm), d_v))
+                        elif isinstance(d_design.get("digging"), dict):
+                            d_v = d_design["digging"]
+                            nm = d_v.get("name") or (d_v.get("parameters") or {}).get("name") or "Digging 1"
+                            found_names.append((str(nm), d_v))
+                        elif isinstance(d_design.get("digging_list"), list):
+                            for d_v in d_design["digging_list"]:
+                                if isinstance(d_v, dict):
+                                    nm = d_v.get("name") or (d_v.get("parameters") or {}).get("name") or "Digging"
+                                    found_names.append((str(nm), d_v))
+                        for nm_str, d_rec in found_names:
+                            digging_combo.addItem(nm_str, d_rec)
+                        if not found_names:
+                            digging_combo.addItem("No Digging Available", None)
+                    except Exception as err:
+                        print(f"Error extracting digging names: {err}")
+
+            layer_dropdown.currentIndexChanged.connect(lambda: _populate_diggings_for_layer())
+        # VEDANT CHANGE design_and_pipeline_digging_merger END | 24-11-2026 14:35
         # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
         # Chainage label and input (unchanged)
@@ -45210,11 +46344,22 @@ class MergerLayerConfigDialog(QDialog):
         layout.addWidget(verify_btn)
         layout.addStretch()
 
+        # ===== VEDANT CHANGE bypass_chainage_verification_for_design_pipeline START | 24-11-2026 14:55 hide chainage input and verify button for design & pipeline =====
+        if layer_role in ("design", "pipeline"):
+            chainage_label.setVisible(False)
+            chainage_input.setVisible(False)
+            verify_btn.setVisible(False)
+            verify_btn.setText("✓")
+        # ===== VEDANT CHANGE bypass_chainage_verification_for_design_pipeline END | 24-11-2026 14:55 =====
+
         container = QWidget()
         container.setLayout(layout)
         container.layer_dropdown = layer_dropdown
         container.chainage_input = chainage_input
         container.verify_btn = verify_btn
+        # VEDANT CHANGE design_and_pipeline_digging_merger START | 24-11-2026 14:35 store digging combo reference
+        container.digging_combo = digging_combo
+        # VEDANT CHANGE design_and_pipeline_digging_merger END | 24-11-2026 14:35
         return container
     
     def verify_layer_chainage(self, layer_number, layer_dropdown, chainage_input, verify_btn):
@@ -45273,8 +46418,10 @@ class MergerLayerConfigDialog(QDialog):
         is_pipeline = False
         data_used = None
 
-        # 0. Check pipeline configuration if layer_category is pipeline or merger_type is Road & Pipeline
-        if layer_category == "pipeline" or merger_type == "Road & Pipeline":
+        # 0. Check pipeline configuration if layer_category is pipeline or merger_type is Road & Pipeline or Design & Pipeline
+        # VEDANT CHANGE design_and_pipeline_merger_type START | 24-11-2026 14:32 support design & pipeline verification
+        if layer_category == "pipeline" or merger_type in ("Road & Pipeline", "Design & Pipeline"):
+        # VEDANT CHANGE design_and_pipeline_merger_type END | 24-11-2026 14:32
             for cfg_name in ["pipeline_material_config.json", "pipeline_construction_config.json", "pipeline_cunstruction_config.json"]:
                 pipe_cfg = os.path.join(layer_folder_path, cfg_name)
                 if os.path.exists(pipe_cfg):
@@ -45754,7 +46901,9 @@ class MergerLayerConfigDialog(QDialog):
         dropdown.addItem("Select Primary Layer", None)
 
         merger_type = merger_point_widget.merger_type_dropdown.currentText() if hasattr(merger_point_widget, 'merger_type_dropdown') else "Road & Road"
-        if merger_type == "Road & Pipeline":
+        # VEDANT CHANGE design_and_pipeline_merger_type START | 24-11-2026 14:32 support design & pipeline for primary layer
+        if merger_type in ("Road & Pipeline", "Design & Pipeline"):
+        # VEDANT CHANGE design_and_pipeline_merger_type END | 24-11-2026 14:32
             candidates = getattr(merger_point_widget, 'design_layers', [])
         else:
             candidates = getattr(merger_point_widget, 'all_available_layers', [])
@@ -46033,6 +47182,11 @@ class MergerLayerConfigDialog(QDialog):
                                     json_path = possible_path
                                     break
                     
+                    # VEDANT CHANGE bypass_chainage_verification_for_design_pipeline START | 24-11-2026 14:55 auto-verify design & pipeline layers in config
+                    if merger_type in ("Road & Pipeline", "Design & Pipeline"):
+                        verification_status = "verified"
+                    # VEDANT CHANGE bypass_chainage_verification_for_design_pipeline END | 24-11-2026 14:55
+
                     layer_info = {
                         "user_id": user_id,
                         "worksheet_name": worksheet_name,
@@ -46048,6 +47202,15 @@ class MergerLayerConfigDialog(QDialog):
                     if layer_cat == "pipeline":
                         layer_info["pipeline_material_config_path"] = json_path
                     # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
+                    # VEDANT CHANGE design_and_pipeline_digging_merger START | 24-11-2026 14:35 record selected digging name in merger config
+                    if hasattr(widget, 'digging_combo') and widget.digging_combo:
+                        d_txt = widget.digging_combo.currentText().strip()
+                        if d_txt and d_txt not in ("Select Digging", "No Digging Available"):
+                            layer_info["digging_name"] = d_txt
+                            layer_info["digging_data"] = widget.digging_combo.currentData()
+                            merger_point_data["digging_name"] = d_txt
+                            merger_point_data["digging_data"] = widget.digging_combo.currentData()
+                    # VEDANT CHANGE design_and_pipeline_digging_merger END | 24-11-2026 14:35
                     
                     if world_coordinates:
                         layer_info["world_coordinates"] = world_coordinates
@@ -46323,7 +47486,9 @@ class MergerLayerConfigDialog(QDialog):
 
         merger_type = widget.merger_type_dropdown.currentText() if hasattr(widget, 'merger_type_dropdown') else "Road & Road"
         # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 discover worksheets with design or pipeline subfolders
-        if merger_type in ("Road & Road", "Road & Pipeline"):
+        # VEDANT CHANGE design_and_pipeline_merger_type START | 24-11-2026 14:32 include design & pipeline subfolders
+        if merger_type in ("Road & Road", "Road & Pipeline", "Design & Pipeline"):
+        # VEDANT CHANGE design_and_pipeline_merger_type END | 24-11-2026 14:32
             subfolders = ["road"]
         else:  # "Road & Bridge"
             subfolders = ["road", "bridge"]
@@ -46345,8 +47510,10 @@ class MergerLayerConfigDialog(QDialog):
                     ws_full = os.path.join(sub_path, ws_name)
                     has_designs = os.path.isdir(ws_full) and os.path.exists(os.path.join(ws_full, "designs"))
                     has_pipeline = os.path.isdir(ws_full) and (os.path.exists(os.path.join(ws_full, "pipeline")) or os.path.exists(os.path.join(ws_full, "pipelines")))
-                    if has_designs or (merger_type == "Road & Pipeline" and has_pipeline):
+                    # VEDANT CHANGE design_and_pipeline_worksheet_discovery START | 25-11-2026 10:18 allow pipeline-only worksheets for Design & Pipeline merger
+                    if has_designs or (merger_type in ("Road & Pipeline", "Design & Pipeline") and has_pipeline):
                         worksheet_set.add((user_id, ws_name, sub))  # sub = 'road' or 'bridge'
+                    # VEDANT CHANGE design_and_pipeline_worksheet_discovery END | 25-11-2026 10:18
         # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
         widget.worksheet_combo.clear()
@@ -75015,3 +76182,329 @@ class Plan2DSketchDialog(QDialog):
         )
         # ===== VEDANT CHANGE fix_2d_empty_design_layer_no_duplicate_pipeline END | 30-10-2026 14:25 =====
 # ===== VEDANT CHANGE 2d_plan_worksheet_design_construction_selection END | 23-10-2026 =====
+
+# ===== VEDANT CHANGE digging_polygon_option_and_dialog START | 23-11-2026 14:40 digging dialog with non-editable length and editable width/depth =====
+class DiggingPolygonDialog(QDialog):
+    """Dialog to configure digging dimensions based on user-picked polygon."""
+    # ===== VEDANT CHANGE dynamic_digging_edit_and_merger_pipeline_autocopy START | 24-11-2026 16:35 support dynamic editing with init_depth and calculated_width =====
+    def __init__(self, calc_length=0.0, calc_width=0.0, calc_area=0.0, default_name="Digging 1", init_depth=1.5, parent=None, calculated_width=None):
+        super().__init__(parent)
+        from PyQt5.QtWidgets import QFormLayout
+        self.setWindowTitle("Digging Configuration")
+        self.setFixedWidth(440)
+        self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
+
+        if calculated_width is not None and float(calc_width) == 0.0:
+            calc_width = float(calculated_width)
+
+        self.calc_length = float(calc_length)
+        self.calc_width = float(calc_width)
+        self.calc_area = float(calc_area)
+        self.default_name = str(default_name)
+        self.init_depth = float(init_depth) if init_depth is not None else 1.500
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(14)
+        layout.setContentsMargins(22, 20, 22, 20)
+
+        # Header Title
+        title_label = QLabel("⛏ Digging Parameters")
+        title_label.setStyleSheet("font-size: 17px; font-weight: bold; color: #2c3e50;")
+        title_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(title_label)
+
+        sub_label = QLabel("Length is decided based on your polygon (read-only). Width and Depth are editable.")
+        sub_label.setWordWrap(True)
+        sub_label.setStyleSheet("font-size: 11px; color: #7f8c8d; margin-bottom: 6px;")
+        sub_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(sub_label)
+
+        form_layout = QFormLayout()
+        form_layout.setSpacing(12)
+        form_layout.setLabelAlignment(Qt.AlignRight)
+
+        # Digging Name Field
+        self.name_edit = QLineEdit(self.default_name)
+        self.name_edit.setStyleSheet("background-color: #ffffff; color: #2c3e50; font-weight: bold; border: 1px solid #3498db; border-radius: 4px; padding: 6px 10px;")
+        form_layout.addRow("Digging Name:", self.name_edit)
+        # ===== VEDANT CHANGE fast_click_multi_digging_and_restore END | 24-11-2026 09:35 =====
+
+        # Calculated Length (Not Editable)
+        self.length_edit = QLineEdit(f"{self.calc_length:.3f}")
+        self.length_edit.setReadOnly(True)
+        self.length_edit.setStyleSheet("background-color: #f0f3f4; color: #2c3e50; font-weight: bold; border: 1px solid #bdc3c7; border-radius: 4px; padding: 6px 10px;")
+        form_layout.addRow("Calculated Length (m):", self.length_edit)
+
+        # Calculated Width (Editable)
+        self.width_edit = QLineEdit(f"{self.calc_width:.3f}")
+        self.width_edit.setValidator(QDoubleValidator(0.01, 10000.0, 3, self))
+        self.width_edit.setStyleSheet("background-color: #ffffff; color: #2c3e50; font-weight: bold; border: 1px solid #3498db; border-radius: 4px; padding: 6px 10px;")
+        form_layout.addRow("Width (m):", self.width_edit)
+
+        # Digging Depth (Editable)
+        self.depth_edit = QLineEdit(f"{self.init_depth:.3f}")
+        self.depth_edit.setValidator(QDoubleValidator(0.01, 10000.0, 3, self))
+        self.depth_edit.setStyleSheet("background-color: #ffffff; color: #2c3e50; font-weight: bold; border: 1px solid #3498db; border-radius: 4px; padding: 6px 10px;")
+        form_layout.addRow("Digging Depth (m):", self.depth_edit)
+
+        # Surface Area
+        self.area_label = QLabel(f"{self.calc_area:.3f} m²")
+        self.area_label.setStyleSheet("font-size: 12px; font-weight: bold; color: #2980b9; padding: 4px 0;")
+        form_layout.addRow("Polygon Surface Area:", self.area_label)
+
+        # Estimated Volume
+        init_depth = self.init_depth
+        init_vol = (self.calc_area * init_depth) if self.calc_area > 0.01 else (self.calc_length * self.calc_width * init_depth)
+        self.volume_label = QLabel(f"{init_vol:.3f} m³")
+        self.volume_label.setStyleSheet("font-size: 13px; font-weight: bold; color: #27ae60; padding: 4px 0;")
+        form_layout.addRow("Estimated Volume:", self.volume_label)
+
+        layout.addLayout(form_layout)
+
+        # Live recalculation
+        self.width_edit.textChanged.connect(self._recalc_volume)
+        self.depth_edit.textChanged.connect(self._recalc_volume)
+        # ===== VEDANT CHANGE dynamic_digging_edit_and_merger_pipeline_autocopy END | 24-11-2026 16:05 =====
+
+        # Action Buttons
+        btn_layout = QHBoxLayout()
+        btn_layout.setSpacing(12)
+
+        self.confirm_btn = QPushButton("Confirm Digging")
+        self.confirm_btn.setCursor(Qt.PointingHandCursor)
+        self.confirm_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #27ae60;
+                color: white;
+                font-weight: bold;
+                font-size: 13px;
+                padding: 9px 18px;
+                border-radius: 5px;
+                border: none;
+            }
+            QPushButton:hover {
+                background-color: #219150;
+            }
+        """)
+        self.confirm_btn.clicked.connect(self.accept)
+
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.setCursor(Qt.PointingHandCursor)
+        self.cancel_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #95a5a6;
+                color: white;
+                font-weight: bold;
+                font-size: 13px;
+                padding: 9px 18px;
+                border-radius: 5px;
+                border: none;
+            }
+            QPushButton:hover {
+                background-color: #7f8c8d;
+            }
+        """)
+        self.cancel_btn.clicked.connect(self.reject)
+
+        btn_layout.addWidget(self.cancel_btn)
+        btn_layout.addWidget(self.confirm_btn)
+        layout.addLayout(btn_layout)
+
+    def _recalc_volume(self):
+        try:
+            w = float(self.width_edit.text()) if self.width_edit.text() else 0.0
+            d = float(self.depth_edit.text()) if self.depth_edit.text() else 0.0
+            if self.calc_width > 0.001:
+                eff_area = self.calc_area * (w / self.calc_width)
+            else:
+                eff_area = self.calc_length * w
+            vol = eff_area * d
+            self.volume_label.setText(f"{vol:.3f} m³")
+        except Exception:
+            pass
+
+    def get_digging_parameters(self):
+        try:
+            w = float(self.width_edit.text()) if self.width_edit.text() else self.calc_width
+        except Exception:
+            w = self.calc_width
+        try:
+            d = float(self.depth_edit.text()) if self.depth_edit.text() else 1.50
+        except Exception:
+            d = 1.50
+        try:
+            vol_str = self.volume_label.text().replace(" m³", "").strip()
+            vol = float(vol_str)
+        except Exception:
+            vol = self.calc_length * w * d
+
+        # ===== VEDANT CHANGE digging_name_field START | 23-11-2026 15:58 include digging name in returned parameters =====
+        name_val = self.name_edit.text().strip() if (hasattr(self, 'name_edit') and self.name_edit.text()) else "Digging 1"
+        return {
+            "name": name_val,
+            "length_m": float(self.calc_length),
+            "width_m": float(w),
+            "depth_m": float(d),
+            "area_m2": float(self.calc_area),
+            "volume_m3": float(vol)
+        }
+        # ===== VEDANT CHANGE digging_name_field END | 23-11-2026 15:58 =====
+# ===== VEDANT CHANGE digging_polygon_option_and_dialog END | 23-11-2026 14:40 =====
+
+# ===== VEDANT CHANGE digging_define_line_option START | 24-11-2026 11:35 digging line dialog with length shown and user-defined name, width, depth =====
+class DiggingLineDialog(QDialog):
+    """Dialog to configure digging dimensions based on user-defined centerline."""
+    def __init__(self, calc_length=0.0, default_name="Digging 1", parent=None):
+        super().__init__(parent)
+        from PyQt5.QtWidgets import QFormLayout, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton
+        from PyQt5.QtGui import QDoubleValidator
+        from PyQt5.QtCore import Qt
+
+        self.setWindowTitle("Digging Configuration (Define Line)")
+        self.setFixedWidth(440)
+        self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
+
+        self.calc_length = float(calc_length)
+        self.default_name = str(default_name)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(14)
+        layout.setContentsMargins(22, 20, 22, 20)
+
+        # Header Title
+        title_label = QLabel("⛏ Digging Parameters (Define Line)")
+        title_label.setStyleSheet("font-size: 17px; font-weight: bold; color: #2c3e50;")
+        title_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(title_label)
+
+        sub_label = QLabel("Length is calculated from the drawn line. Please define Name, Width, and Depth/Height.")
+        sub_label.setWordWrap(True)
+        sub_label.setStyleSheet("font-size: 11px; color: #7f8c8d; margin-bottom: 6px;")
+        sub_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(sub_label)
+
+        form_layout = QFormLayout()
+        form_layout.setSpacing(12)
+        form_layout.setLabelAlignment(Qt.AlignRight)
+
+        # Digging Name Field
+        self.name_edit = QLineEdit(self.default_name)
+        self.name_edit.setStyleSheet("background-color: #ffffff; color: #2c3e50; font-weight: bold; border: 1px solid #3498db; border-radius: 4px; padding: 6px 10px;")
+        form_layout.addRow("Digging Name:", self.name_edit)
+
+        # Calculated Length (Not Editable)
+        self.length_edit = QLineEdit(f"{self.calc_length:.3f}")
+        self.length_edit.setReadOnly(True)
+        self.length_edit.setStyleSheet("background-color: #f0f3f4; color: #2c3e50; font-weight: bold; border: 1px solid #bdc3c7; border-radius: 4px; padding: 6px 10px;")
+        form_layout.addRow("Calculated Length (m):", self.length_edit)
+
+        # Width (Editable)
+        self.width_edit = QLineEdit("2.000")
+        self.width_edit.setValidator(QDoubleValidator(0.01, 10000.0, 3, self))
+        self.width_edit.setStyleSheet("background-color: #ffffff; color: #2c3e50; font-weight: bold; border: 1px solid #3498db; border-radius: 4px; padding: 6px 10px;")
+        form_layout.addRow("Width (m):", self.width_edit)
+
+        # Digging Depth / Height (Editable)
+        self.depth_edit = QLineEdit("1.500")
+        self.depth_edit.setValidator(QDoubleValidator(0.01, 10000.0, 3, self))
+        self.depth_edit.setStyleSheet("background-color: #ffffff; color: #2c3e50; font-weight: bold; border: 1px solid #3498db; border-radius: 4px; padding: 6px 10px;")
+        form_layout.addRow("Digging Depth / Height (m):", self.depth_edit)
+
+        # Surface Area
+        init_width = 2.000
+        init_area = self.calc_length * init_width
+        self.area_label = QLabel(f"{init_area:.3f} m²")
+        self.area_label.setStyleSheet("font-size: 12px; font-weight: bold; color: #2980b9; padding: 4px 0;")
+        form_layout.addRow("Estimated Surface Area:", self.area_label)
+
+        # Estimated Volume
+        init_depth = 1.500
+        init_vol = init_area * init_depth
+        self.volume_label = QLabel(f"{init_vol:.3f} m³")
+        self.volume_label.setStyleSheet("font-size: 13px; font-weight: bold; color: #27ae60; padding: 4px 0;")
+        form_layout.addRow("Estimated Volume:", self.volume_label)
+
+        layout.addLayout(form_layout)
+
+        # Live recalculation
+        self.width_edit.textChanged.connect(self._recalc_volume)
+        self.depth_edit.textChanged.connect(self._recalc_volume)
+        # ===== VEDANT CHANGE dynamic_digging_edit_and_merger_pipeline_autocopy END | 24-11-2026 16:05 =====
+
+        # Action Buttons
+        btn_layout = QHBoxLayout()
+        btn_layout.setSpacing(12)
+
+        self.confirm_btn = QPushButton("Confirm Digging")
+        self.confirm_btn.setCursor(Qt.PointingHandCursor)
+        self.confirm_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #27ae60;
+                color: white;
+                font-weight: bold;
+                font-size: 13px;
+                padding: 9px 18px;
+                border-radius: 5px;
+                border: none;
+            }
+            QPushButton:hover {
+                background-color: #219150;
+            }
+        """)
+        self.confirm_btn.clicked.connect(self.accept)
+
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.setCursor(Qt.PointingHandCursor)
+        self.cancel_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #95a5a6;
+                color: white;
+                font-weight: bold;
+                font-size: 13px;
+                padding: 9px 18px;
+                border-radius: 5px;
+                border: none;
+            }
+            QPushButton:hover {
+                background-color: #7f8c8d;
+            }
+        """)
+        self.cancel_btn.clicked.connect(self.reject)
+
+        btn_layout.addWidget(self.cancel_btn)
+        btn_layout.addWidget(self.confirm_btn)
+        layout.addLayout(btn_layout)
+
+    def _recalc_volume(self):
+        try:
+            w = float(self.width_edit.text()) if self.width_edit.text() else 0.0
+            d = float(self.depth_edit.text()) if self.depth_edit.text() else 0.0
+            area = self.calc_length * w
+            vol = area * d
+            self.area_label.setText(f"{area:.3f} m²")
+            self.volume_label.setText(f"{vol:.3f} m³")
+        except Exception:
+            pass
+
+    def get_digging_parameters(self):
+        try:
+            w = float(self.width_edit.text()) if self.width_edit.text() else 2.0
+        except Exception:
+            w = 2.0
+        try:
+            d = float(self.depth_edit.text()) if self.depth_edit.text() else 1.50
+        except Exception:
+            d = 1.50
+        name_val = self.name_edit.text().strip() if (hasattr(self, 'name_edit') and self.name_edit.text()) else self.default_name
+        area = self.calc_length * w
+        vol = area * d
+        return {
+            "name": name_val,
+            "length_m": float(self.calc_length),
+            "width_m": float(w),
+            "depth_m": float(d),
+            "area_m2": float(area),
+            "volume_m3": float(vol),
+            "mode": "line"
+        }
+# ===== VEDANT CHANGE digging_define_line_option END | 24-11-2026 11:35 =====

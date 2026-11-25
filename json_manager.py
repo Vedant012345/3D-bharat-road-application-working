@@ -86,9 +86,16 @@ class DesignConstructionManager:
         
         if os.path.exists(path):
             try:
+                # ===== VEDANT CHANGE handle_empty_master_json START | 24-11-2026 14:55 handle empty 0-byte master JSON safely =====
+                if os.path.getsize(path) == 0:
+                    return DesignConstructionManager.get_default_structure()
                 with open(path, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
+                    content = f.read().strip()
+                    if not content:
+                        return DesignConstructionManager.get_default_structure()
+                    data = json.loads(content)
                     return data
+                # ===== VEDANT CHANGE handle_empty_master_json END | 24-11-2026 14:55 =====
             except Exception as e:
                 print(f"ERROR loading master JSON from {path}: {str(e)}")
                 return DesignConstructionManager.get_default_structure()
@@ -869,14 +876,27 @@ class DesignConstructionManager:
             }
 
         # ===== VEDANT CHANGE preserve_pipeline_design_link START | 03-11-2026 11:58 =====
-        # Ensure selected_design_layer is preserved from design_layer_config.txt if missing
-        if not pipe_data.get("selected_design_layer") or pipe_data.get("selected_design_layer") == "None":
+        # Ensure selected_design_layer is preserved from design_layer_config.txt if missing (unless urban domain)
+        # ===== VEDANT CHANGE urban_pipeline_domain_json_support START | 23-11-2026 11:28 preserve urban domain and None design layer for urban pipeline =====
+        is_urban_domain = (
+            str(pipe_data.get("pipeline_domain", "")).lower() == "urban"
+            or str(drainage_data.get("pipeline_domain", "")).lower() == "urban"
+            or str(drainage_data.get("reference_mode", "")).lower() == "urban"
+        )
+        if is_urban_domain:
+            pipe_data["pipeline_domain"] = "urban"
+            pipe_data["selected_design_layer"] = "None"
+        elif not pipe_data.get("selected_design_layer") or pipe_data.get("selected_design_layer") == "None":
             txt_cfg = os.path.join(os.path.dirname(pipe_cfg_path), "design_layer_config.txt")
             if os.path.exists(txt_cfg):
                 try:
                     with open(txt_cfg, 'r', encoding='utf-8') as tf:
                         tdata = json.load(tf)
-                    pipe_data["selected_design_layer"] = tdata.get("pipeline_design_layer") or tdata.get("selected_design_layer", "design layer 1")
+                    if str(tdata.get("pipeline_domain", "")).lower() == "urban" or str(tdata.get("pipeline_type", "")).lower() == "urban":
+                        pipe_data["pipeline_domain"] = "urban"
+                        pipe_data["selected_design_layer"] = "None"
+                    else:
+                        pipe_data["selected_design_layer"] = tdata.get("pipeline_design_layer") or tdata.get("selected_design_layer", "design layer 1")
                     if "pipeline_material_layer" in tdata:
                         pipe_data["selected_material_layer"] = tdata["pipeline_material_layer"]
                     if "pipeline_pipe_layer" in tdata:
@@ -885,6 +905,7 @@ class DesignConstructionManager:
                         pipe_data["selected_baseline_reference"] = tdata["selected_baseline_reference"]
                 except Exception:
                     pass
+        # ===== VEDANT CHANGE urban_pipeline_domain_json_support END | 23-11-2026 11:28 =====
         # ===== VEDANT CHANGE preserve_pipeline_design_link END | 03-11-2026 11:58 =====
 
         # ===== VEDANT CHANGE clean_drainage_json_pos_id START | 03-11-2026 12:20 =====
@@ -1525,6 +1546,12 @@ class DesignConstructionManager:
             
             # Load existing master JSON to preserve other sections
             master_data = DesignConstructionManager.load_master(layer_root)
+            # ===== VEDANT CHANGE preserve_diggings_in_master_save START | 24-11-2026 10:18 preserve all diggings and custom design keys =====
+            existing_design = master_data.get("design", {}) if isinstance(master_data.get("design"), dict) else {}
+            for k, v in existing_design.items():
+                if k not in design_data and v is not None:
+                    design_data[k] = v
+            # ===== VEDANT CHANGE preserve_diggings_in_master_save END | 24-11-2026 10:18 =====
             master_data["design"] = design_data
             master_data["saved_at"] = datetime.now().isoformat()
             master_data["saved_by"] = saved_by

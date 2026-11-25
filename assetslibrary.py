@@ -1061,8 +1061,13 @@ def get_default_drainage_system_json(
     3D Bharat IRC & MoRTH specifications.
     """
     total_len = max(1.0, float(to_ch - from_ch))
-    ref_side = str(side or "Right").capitalize()
+    # ===== VEDANT CHANGE urban_pipelayer_hide_road_placement START | 23-11-2026 11:28 support urban mode in default json =====
     ref_mode = str(mode or "side_of_road").lower()
+    if ref_mode == "urban":
+        ref_side = "Center"
+    else:
+        ref_side = str(side or "Right").capitalize()
+    # ===== VEDANT CHANGE urban_pipelayer_hide_road_placement END | 23-11-2026 11:28 =====
     pos_key = f"{pipelayer_name}_{ref_mode}_{ref_side.lower()}"
     ts_now = datetime.datetime.now().isoformat()
     uid = f"drainage_{int(time.time())}"
@@ -1115,6 +1120,7 @@ def get_default_drainage_system_json(
         "source_asset_id": str(asset_id),
         "drainage_system_type": d_sys_type,
         "drainage_type": d_type,
+        "pipeline_domain": "urban" if ref_mode == "urban" else "highway",
         "selected_pipeline_layer": pipelayer_name,
         "pipeline_layer_folder": pipeline_folder,
         "created_at": ts_now,
@@ -4367,6 +4373,7 @@ class AddDrainageSystemDialog(QDialog):
         viewer = self.parent()
         while viewer and not hasattr(viewer, 'current_worksheet_name') and not hasattr(viewer, 'WORKSHEETS_BASE_DIR'):
             viewer = getattr(viewer, 'parent', lambda: None)()
+        self.viewer = viewer
 
         # ===== VEDANT CHANGE pipelayer_show_only_if_available_in_worksheet START | 18-11-2026 14:47 do not hardcode pipelayer1 or pipelayer2, show only worksheet layers =====
         avail_pipelayers = []
@@ -4533,7 +4540,17 @@ class AddDrainageSystemDialog(QDialog):
         self.cmb_placement_mode.currentIndexChanged.connect(self._on_placement_mode_changed)
         self._on_placement_mode_changed(0)
 
+        self.grp_ref = grp_ref
         layout.addWidget(grp_ref)
+
+        # ===== VEDANT CHANGE urban_pipelayer_hide_road_placement START | 23-11-2026 11:28 hide road reference for urban pipelayer =====
+        self.lbl_urban_info = QLabel("🌐 Urban Free Placement: Placed directly in 3D Point Cloud scene (No road reference required).")
+        self.lbl_urban_info.setWordWrap(True)
+        self.lbl_urban_info.setStyleSheet("color: #38bdf8; font-size: 12px; font-weight: bold; padding: 10px; background-color: #0f2744; border: 1px solid #0288d1; border-radius: 6px;")
+        layout.addWidget(self.lbl_urban_info)
+        self.cmb_pipelayer.currentIndexChanged.connect(self._on_pipelayer_changed)
+        self._on_pipelayer_changed(self.cmb_pipelayer.currentIndex())
+        # ===== VEDANT CHANGE urban_pipelayer_hide_road_placement END | 23-11-2026 11:28 =====
 
         # Action Buttons
         btn_box = QHBoxLayout()
@@ -4570,6 +4587,44 @@ class AddDrainageSystemDialog(QDialog):
             else:
                 self.cmb_placement_target.addItem("No Lane Available", None)
                 self.cmb_placement_target.setEnabled(False)
+
+    # ===== VEDANT CHANGE urban_pipelayer_hide_road_placement START | 23-11-2026 11:28 check if pipelayer is urban and toggle road reference UI =====
+    def _is_pipelayer_urban(self, pipelayer_name: str) -> bool:
+        if not pipelayer_name or pipelayer_name == "No Pipeline Layer Available":
+            return False
+        viewer = getattr(self, 'viewer', None)
+        base_dir = getattr(viewer, 'WORKSHEETS_BASE_DIR', '') if viewer else ''
+        ws_name = getattr(viewer, 'current_worksheet_name', '') if viewer else ''
+        user_id = str(getattr(viewer, 'current_user_id', '126158')) if viewer else '126158'
+        cand_dirs = []
+        if base_dir and ws_name:
+            cand_dirs.append(os.path.join(base_dir, ws_name, "pipeline", pipelayer_name))
+            cand_dirs.append(os.path.join(base_dir, ws_name, pipelayer_name))
+        if ws_name:
+            cand_dirs.append(os.path.join(r"C:\3D_Tool\user", user_id, "road", ws_name, "pipeline", pipelayer_name))
+            cand_dirs.append(os.path.join(r"C:\3D_Tool\user", user_id, "road", ws_name, pipelayer_name))
+        for p_dir in cand_dirs:
+            if os.path.exists(p_dir):
+                for cfg_cand in ["pipeline_material_config.json", "design_layer_config.txt"]:
+                    cf_p = os.path.join(p_dir, cfg_cand)
+                    if os.path.exists(cf_p) and os.path.getsize(cf_p) > 0:
+                        try:
+                            with open(cf_p, 'r', encoding='utf-8') as cf:
+                                dj = json.load(cf)
+                            if str(dj.get("pipeline_domain", "")).lower() == "urban" or str(dj.get("pipeline_type", "")).lower() == "urban" or str(dj.get("selected_design_layer", "")).strip().lower() in ["none", ""]:
+                                return True
+                        except Exception:
+                            pass
+        return False
+
+    def _on_pipelayer_changed(self, index=0):
+        pipelayer_name = str(self.cmb_pipelayer.currentText()).strip()
+        is_urban = self._is_pipelayer_urban(pipelayer_name)
+        if hasattr(self, 'grp_ref') and self.grp_ref:
+            self.grp_ref.setVisible(not is_urban)
+        if hasattr(self, 'lbl_urban_info') and self.lbl_urban_info:
+            self.lbl_urban_info.setVisible(is_urban)
+    # ===== VEDANT CHANGE urban_pipelayer_hide_road_placement END | 23-11-2026 11:28 =====
 
     def _scan_road_design_lanes_and_length(self, viewer):
         """Scans the active road worksheet to find maximum road chainage and available road lanes."""
@@ -4672,23 +4727,32 @@ class AddDrainageSystemDialog(QDialog):
             return
         pipelayer_name = sel_pipe_txt
         # // VEDANT CHANGE pipelayer_show_only_if_available_in_worksheet END | 18-11-2026 14:47
-        mode_data = self.cmb_placement_mode.currentData() or "side_of_road"
-        target_val = self.cmb_placement_target.currentData()
 
-        if mode_data == "lane":
-            if not target_val:
-                QMessageBox.warning(
-                    self,
-                    "No Lane Available",
-                    "No lane is available in the current road design.\n"
-                    "Please select 'Side of Road' or configure road lanes first."
-                )
-                return
-            lane = str(target_val)
-            side = "Left" if any(w in lane.lower() for w in ("left", "l1", "l2", "l3", "l4", "f1")) else "Right"
-        else:
+        # ===== VEDANT CHANGE urban_pipelayer_hide_road_placement START | 23-11-2026 11:28 bypass road placement reference when pipelayer is urban =====
+        is_urban = self._is_pipelayer_urban(pipelayer_name)
+        if is_urban:
+            mode_data = "urban"
             lane = None
-            side = str(target_val or "Right")
+            side = "Center"
+        else:
+            mode_data = self.cmb_placement_mode.currentData() or "side_of_road"
+            target_val = self.cmb_placement_target.currentData()
+
+            if mode_data == "lane":
+                if not target_val:
+                    QMessageBox.warning(
+                        self,
+                        "No Lane Available",
+                        "No lane is available in the current road design.\n"
+                        "Please select 'Side of Road' or configure road lanes first."
+                    )
+                    return
+                lane = str(target_val)
+                side = "Left" if any(w in lane.lower() for w in ("left", "l1", "l2", "l3", "l4", "f1")) else "Right"
+            else:
+                lane = None
+                side = str(target_val or "Right")
+        # ===== VEDANT CHANGE urban_pipelayer_hide_road_placement END | 23-11-2026 11:28 =====
 
         # ===== VEDANT CHANGE drainage_culvert_all_components_and_pipeline_only_pipe START | 16-11-2026 16:30 preserve drainage culvert vs pipeline system identity =====
         orig_aid = str(self.asset_data.get("id", "SYS-DR-001"))

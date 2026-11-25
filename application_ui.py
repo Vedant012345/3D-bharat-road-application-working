@@ -425,7 +425,7 @@ class ApplicationUI(QMainWindow):
         buttons = [
             'edit_button', 'clear_button', 'copy_button', 'paste_button',
             'save_file_button', 'save_worksheet_button', 'tunnel_excavation_button',
-            'expanding_road_button', 'excavation_btn'
+            'expanding_road_button', 'excavation_btn', 'digging_menu_btn'
         ]
         for btn_name in buttons:
             if hasattr(self, btn_name):
@@ -689,6 +689,40 @@ class ApplicationUI(QMainWindow):
         if hasattr(self, 'handle_excavation_clicked'):
             self.excavation_btn.clicked.connect(self.handle_excavation_clicked)
         menu_bar_dd_layout.addWidget(self.excavation_btn)
+
+        # ===== VEDANT CHANGE digging_define_line_option START | 24-11-2026 11:35 trigger digging options menu from menu bar =====
+        self.digging_menu_btn = QPushButton("⛏ Digging")
+        self.digging_menu_btn.setFixedHeight(40)
+        self.digging_menu_btn.setFixedWidth(120)
+        self.digging_menu_btn.setCursor(Qt.PointingHandCursor)
+        self.digging_menu_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #28a745;
+                color: white;
+                font-weight: bold;
+                border: none;
+                border-radius: 4px;
+            }
+            QPushButton:hover {
+                background-color: #218838;
+            }
+            QPushButton:disabled {
+                background-color: #d6d8db;
+                color: #6c757d;
+            }
+        """)
+        menu_bar_dd_layout.addWidget(self.digging_menu_btn)
+
+        def on_digging_btn_clicked():
+            if hasattr(self, 'show_digging_options_menu'):
+                self.show_digging_options_menu()
+            elif hasattr(self, 'start_digging_polygon_mode'):
+                menu_bar_dropdown.hide()
+                self.menu_bar_button.setChecked(False)
+                self.start_digging_polygon_mode()
+
+        self.digging_menu_btn.clicked.connect(on_digging_btn_clicked)
+        # ===== VEDANT CHANGE digging_define_line_option END | 24-11-2026 11:35 =====
 
         # ===== VEDANT CHANGE simulation_button_in_menu_bar START | 17-10-2026 =====
         # Simulation Button added inside Menu dropdown
@@ -1173,6 +1207,56 @@ class ApplicationUI(QMainWindow):
         self.earning_frame.mousePressEvent = self.show_how_to_earn_dialog
         
         top_layout.addWidget(self.earning_frame)
+
+        # ===== VEDANT CHANGE digging_buttons_to_top_menu START | 24-11-2026 10:20 move undo and stop digging buttons to top menu =====
+        self.digging_undo_btn = QPushButton("↩ Undo")
+        self.digging_undo_btn.setObjectName("DiggingUndoButton")
+        self.digging_undo_btn.setFixedHeight(50)
+        self.digging_undo_btn.setCursor(Qt.PointingHandCursor)
+        self.digging_undo_btn.setStyleSheet("""
+            QPushButton#DiggingUndoButton {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #f39c12, stop:1 #d68910);
+                color: white;
+                font-size: 13px;
+                font-weight: bold;
+                border: 1px solid #ffffff;
+                border-radius: 6px;
+                padding: 4px 12px;
+            }
+            QPushButton#DiggingUndoButton:hover {
+                background: #f5b041;
+            }
+            QPushButton#DiggingUndoButton:pressed {
+                background: #b9770e;
+            }
+        """)
+        self.digging_undo_btn.setVisible(False)
+        top_layout.addWidget(self.digging_undo_btn)
+
+        self.digging_stop_btn = QPushButton("⏹ Stop Digging")
+        self.digging_stop_btn.setObjectName("DiggingStopButton")
+        self.digging_stop_btn.setFixedHeight(50)
+        self.digging_stop_btn.setCursor(Qt.PointingHandCursor)
+        self.digging_stop_btn.setStyleSheet("""
+            QPushButton#DiggingStopButton {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #e74c3c, stop:1 #c0392b);
+                color: white;
+                font-size: 13px;
+                font-weight: bold;
+                border: 1px solid #ffffff;
+                border-radius: 6px;
+                padding: 4px 14px;
+            }
+            QPushButton#DiggingStopButton:hover {
+                background: #ff6b6b;
+            }
+            QPushButton#DiggingStopButton:pressed {
+                background: #962d22;
+            }
+        """)
+        self.digging_stop_btn.setVisible(False)
+        top_layout.addWidget(self.digging_stop_btn)
+        # ===== VEDANT CHANGE digging_buttons_to_top_menu END | 24-11-2026 10:20 =====
 
         top_layout.addStretch()          # push everything to the left  
 
@@ -2245,6 +2329,10 @@ class ApplicationUI(QMainWindow):
         self.view_digging_button.setVisible(False)
         self.view_digging_button.raise_()
         # ===== VEDANT CHANGE digging_robot_camera_view END | 21-11-2026 14:15 =====
+
+        # ===== VEDANT CHANGE digging_buttons_to_top_menu START | 24-11-2026 10:20 undo and stop digging buttons moved to top_layout =====
+        # self.digging_undo_btn and self.digging_stop_btn are instantiated in top_layout
+        # ===== VEDANT CHANGE digging_buttons_to_top_menu END | 24-11-2026 10:20 =====
 
         # State flag — whether the three view buttons are currently shown
         self._view_buttons_open = False
@@ -4734,6 +4822,10 @@ class ApplicationUI(QMainWindow):
                 btn.move(bx, by)
                 btn.raise_()
             # ===== VEDANT CHANGE digging_robot_camera_view END | 21-11-2026 14:15 =====
+
+            # ===== VEDANT CHANGE digging_buttons_to_top_menu START | 24-11-2026 10:20 undo and stop digging buttons sit in top menu =====
+            # No floating screen repositioning needed; buttons are in top_layout
+            # ===== VEDANT CHANGE digging_buttons_to_top_menu END | 24-11-2026 10:20 =====
 
     def update_rotation_state_badge(self):
         """Refresh the lock/unlock badge text and colors."""
