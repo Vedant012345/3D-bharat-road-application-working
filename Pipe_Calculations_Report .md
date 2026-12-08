@@ -72,13 +72,14 @@ Passes material class, nominal diameter ($D$), and profile thickness ($t$) varia
 Hydraulic calculations evaluate if the inside diameter of the conduit can successfully clear flash-flood discharge parameters without initiating surcharging conditions at the inlet.
 
 ### 1. Peak Runoff Hydro-Discharge Volume (Rational Framework - IRC:SP:13)
-$$Q_{	ext{peak}} = 0.028 	imes C 	imes I 	imes A$$
+$$Q_{\text{peak}} = \frac{C \times I \times A}{360} \approx 0.00278 \times C \times I \times A$$
+*   **Simple Explanation:** Because rainfall $I$ is entered in **mm/hour** and area $A$ is in **Hectares** ($1\text{ ha} = 10,000\text{ m}^2$, $1\text{ mm/hr} = 0.001/3600\text{ m/s}$), we divide by **$360$** ($10,000 / 3,600,000 = 1/360$). *(Note: In IRC:SP:13, the constant `0.028` is only used when rainfall $I$ is entered in **cm/hour**, because $1\text{ cm} = 10\text{ mm}$.)*
 *   **Application:** Determines peak stormwater volume migrating toward the cross-drainage culvert.
 *   **Variables Matrix:**
-    *   $Q_{	ext{peak}}$: Peak design flood runoff discharge ($	ext{m}^3/	ext{sec}$).
+    *   $Q_{\text{peak}}$: Peak design flood runoff discharge ($\text{m}^3/\text{sec}$).
     *   $C$: Surface Runoff Coefficient (Dimensionless ratio representing ground infiltration retention capabilities).
-    *   $I$: Localized Rainfall Intensity ($	ext{mm/hour}$).
-    *   $A$: Upstream Catchment Catch-basin Area ($	ext{Hectares}$).
+    *   $I$: Localized Rainfall Intensity ($\text{mm/hour}$).
+    *   $A$: Upstream Catchment Catch-basin Area ($\text{Hectares}$).
 
 ### 2. Manning's Closed-Conduit Gravity Uniform Open Flow Equation
 $$Q_{	ext{pipe}} = rac{1}{n} 	imes A_f 	imes R^{2/3} 	imes S^{1/2}$$
@@ -131,6 +132,9 @@ $$	ext{Required TEBS Test Value} = rac{(W_{	ext{Dead}} + W_{	ext{Live}}) 	imes 
     *   $W_{	ext{Live}}$: Dynamic vehicular wheel force matrices mapped directly from **IRC:6 Class 70R Tracked / Class A heavy vehicle loading distribution profiles**.
     *   $	ext{FoS}$: Structural safety factor cushion (Standard rule constant set to **$1.5$**).
     *   $	ext{Bedding Factor}$: Base foundation support distribution coefficient. Concrete cradle arches reduce internal shear stress paths by spreading load footprints evenly.
+*   **Real-World Pipe Crushing Strength Calculation (Rigid vs. Flexible):**
+    *   **Rigid RCC Pipes (IS 458):** Safe hairline-crack load (0.25 mm crack load, $\text{kN/m}$) comes from **IS 458 NP3 / NP4** three-edge bearing test tables (or thickness-to-diameter scaling from the 1200 mm × 100 mm NP3 baseline of `52.0 kN/m`), and Ultimate Collapse Load = $1.5 \times \text{Crack Load}$.
+    *   **Flexible Pipes (Steel / HDPE / uPVC / CMP):** Crushing resistance uses ring stiffness $W_{\text{crush}} = \frac{8 \cdot E \cdot I}{R^3}$ (with $I = t^3 / 12$, $R = D / 2$), and Safe Load = $W_{\text{crush}} / 1.5$.
 
 #### Quantitative Verification of Mass Load Limits Conversion (From Force to Mass):
 To bridge the gap between abstract force parameters ($	ext{kN/m}$) and clear physical weight metrics on site, the acceleration due to gravity constant ($g = 9.81	ext{ m/s}^2$) is processed:

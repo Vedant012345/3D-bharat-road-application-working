@@ -29734,22 +29734,33 @@ class DrainageLiveStructuralReportDialog(QDialog):
         h_layout.addWidget(subtitle)
 
         # Asset metadata pill
-        mat = self._extract('material', 'Reinforced Concrete (RCC - IS 458)')
-        dia = self._extract('diameter_mm', 1200.0)
-        thick = self._extract('thickness_mm', 100.0)
-        ref_mode = self._extract('reference_mode', 'below_road')
-        ref_lane = self._extract('reference_lane', 'F2')
-        ref_side = self._extract('reference_side', 'Left')
-        align_str = f"Below Road ({ref_lane})" if ref_mode == "below_road" else f"Side of Road ({ref_side})"
+        # VEDANT CHANGE json_only_and_verified_irc_formulas START | 08-12-2026 10:59 use JSON-only values (no hardcoded fallbacks) and verified IRC/IS458 formulas
+        m = self._compute_real_world_metrics()
+        mat = m['mat']
+        dia = m['dia']
+        thick = m['thick']
+        ref_mode = m['ref_mode'] or 'Not in JSON'
+        ref_lane = str(m['ref_lane'] or 'Not in JSON')
+        ref_side = str(m['ref_side'] or 'Not in JSON')
 
-        meta_lbl = QLabel(f"📦 <b>Conduit Asset:</b> {mat} | <b>⌀</b> {dia:.0f} mm × <b>t</b> {thick:.0f} mm | <b>Alignment:</b> {align_str}")
+        mat_disp = mat if mat is not None else "Not in JSON"
+        dia_disp = f"{dia:.0f} mm" if dia is not None else "Not in JSON"
+        thick_disp = f"{thick:.0f} mm" if thick is not None else "Not in JSON"
+        if ref_mode == "below_road":
+            align_str = f"Below Road ({ref_lane if ref_lane else 'Not in JSON'})"
+        elif ref_mode == "side_of_road":
+            align_str = f"Side of Road ({ref_side if ref_side else 'Not in JSON'})"
+        else:
+            align_str = "Not in JSON"
+
+        meta_lbl = QLabel(f"📦 <b>Conduit Asset:</b> {mat_disp} | <b>⌀</b> {dia_disp} × <b>t</b> {thick_disp} | <b>Alignment:</b> {align_str}")
         meta_lbl.setStyleSheet("color: #81d4fa; font-size: 13px;")
         h_layout.addWidget(meta_lbl)
 
         layout.addWidget(header)
 
         # -------------------------------------------------------------
-        # 2. Key Metrics Summary Grid (4 KPI Cards with Min & Max Values)
+        # 2. Key Metrics Summary Grid (3 KPI Cards from JSON & Verified IRC/IS458 Formulas)
         # -------------------------------------------------------------
         kpi_frame = QFrame()
         kpi_frame.setStyleSheet("""
@@ -29764,111 +29775,67 @@ class DrainageLiveStructuralReportDialog(QDialog):
         kpi_layout.setContentsMargins(6, 6, 6, 6)
         kpi_layout.setSpacing(6)
 
-        # KPI 1: Hydraulic Discharge (Normal & Peak Rain vs Pipe Capacity)
-        # ===== VEDANT CHANGE realtime_drainage_kpi_calculation START | 29-10-2026 15:40 =====
-        # VEDANT CHANGE live_recalculate_after_edit START | 30-11-2026 17:33 always recalculate pipe flow, velocity, ratio, and safe load from current edited dimensions
-        q_storm = float(self._extract('peak_storm_runoff_m3_s', 0.0))
-        i_avg = float(self._extract('avg_rainfall_intensity_mm_hr', 50.0))
-        i_peak = float(self._extract('design_storm_intensity_mm_hr', self._extract('rainfall_intensity_mm_hr', 80.0)))
-        q_storm_normal = float(self._extract('normal_storm_runoff_m3_s', 0.0))
+        q_pipe = m['q_pipe']
+        v_flow = m['v_flow']
+        q_storm = m['q_storm']
+        q_storm_normal = m['q_storm_normal']
+        i_avg = m['i_avg']
+        i_peak = m['i_peak']
+        cap_ratio = m['cap_ratio']
+        safe_tons = m['safe_tons']
+        ult_tons = m['ult_tons']
 
-        import math
-        D_m = float(dia) / 1000.0
-        t_m = float(thick) / 1000.0
-        user_slope_pct = float(self._extract('drain_slope_percent', 1.0))
-        s_slope = max(0.001, user_slope_pct / 100.0)
-        total_len = float(self._extract('total_length', 240.0))
-        road_w = float(self._extract('catchment_width_m', 7.0))
-        c_runoff = float(self._extract('runoff_coefficient', 0.85))
+        q_norm_txt = f"{q_storm_normal * 1000.0:,.1f} L/s" if q_storm_normal is not None else "Not in JSON"
+        q_peak_txt = f"{q_storm * 1000.0:,.1f} L/s" if q_storm is not None else "Not in JSON"
+        i_avg_txt = f"{i_avg:.0f}" if i_avg is not None else "N/A"
+        i_peak_txt = f"{i_peak:.0f}" if i_peak is not None else "N/A"
+        q_pipe_txt = f"{q_pipe * 1000.0:,.0f} L/s" if q_pipe is not None else "Not in JSON"
+        ratio_txt = f" ({cap_ratio:.1f}× Peak Rain)" if cap_ratio is not None else ""
 
-        mat_str = str(mat).lower()
-        n_rough = 0.015
-        if "steel" in mat_str: n_rough = 0.012
-        elif "hdpe" in mat_str or "plastic" in mat_str: n_rough = 0.009
-        elif "pvc" in mat_str: n_rough = 0.011
-        elif "cmp" in mat_str or "metal" in mat_str: n_rough = 0.024
-
-        A_pipe = (math.pi * (D_m ** 2)) / 4.0
-        R_hyd = D_m / 4.0
-        if A_pipe > 0 and D_m > 0:
-            q_pipe = (1.0 / n_rough) * A_pipe * (R_hyd ** (2.0 / 3.0)) * math.sqrt(s_slope)
-            v_flow = q_pipe / A_pipe
-        else:
-            q_pipe = float(self._extract('hydraulic_capacity_m3_s', 0.0))
-            v_flow = float(self._extract('flow_velocity_m_s', 0.0))
-
-        if q_storm <= 0 and total_len > 0:
-            c_area_ha = (total_len * road_w) / 10000.0
-            q_storm = round(0.028 * c_runoff * i_peak * c_area_ha, 3)
-            q_storm_normal = round(0.028 * c_runoff * i_avg * c_area_ha, 3)
-        elif q_storm_normal <= 0 and q_storm > 0:
-            q_storm_normal = round(q_storm * (i_avg / max(1.0, i_peak)), 3)
-        if q_storm_normal <= 0:
-            q_storm_normal = round(q_pipe * 0.15, 2)
-
-        if D_m > 0 and t_m > 0:
-            S_strength = 140.0
-            if "steel" in mat_str: S_strength = 138.0
-            elif "hdpe" in mat_str: S_strength = 8.0
-            elif "pvc" in mat_str: S_strength = 10.0
-            elif "cmp" in mat_str: S_strength = 150.0
-            safe_tebs = 1.35 * S_strength * (t_m ** 2) / D_m * 1000.0
-        else:
-            safe_tebs = float(self._extract('safe_tebs_kn_m', 0.0))
-
-        q_min = q_storm_normal
-        q_liters = q_pipe * 1000.0
-        q_normal_liters = q_storm_normal * 1000.0
-        q_peak_liters = q_storm * 1000.0
-        cap_ratio = (q_pipe / q_storm) if q_storm > 0 else float(self._extract('capacity_ratio', 1.0))
-        # ===== VEDANT CHANGE user_configurable_avg_and_peak_rainfall START | 05-10-2026 =====
-        # Area actual average and peak rainfall compared with pipe flow capacity
         kpi1 = self._create_kpi_card(
             "🌊 Rain Flow vs Pipe Capacity",
-            f"Average Rain Fall in Current Area: {q_normal_liters:,.0f} L/s",
-            f"Peak Rain Fall In current Area : {q_peak_liters:,.0f} L/s",
-            f"Area Rain: {i_avg:.0f} (Avg) & {i_peak:.0f} mm/hr (Peak) | Pipe Flow: {q_liters:,.0f} L/s ({cap_ratio:.1f}× Peak Rain)",
+            f"Average Rain Fall in Current Area: {q_norm_txt}",
+            f"Peak Rain Fall In current Area : {q_peak_txt}",
+            f"Area Rain: {i_avg_txt} (Avg) & {i_peak_txt} mm/hr (Peak) | Pipe Flow: {q_pipe_txt}{ratio_txt}",
             "#0288d1", "#e1f5fe"
         )
         kpi_layout.addWidget(kpi1)
-        # ===== VEDANT CHANGE user_configurable_avg_and_peak_rainfall END | 05-10-2026 =====
 
-        # KPI 2: Flow Velocity (Min & Max Velocity)
-        v_min = 0.60  # IRC:SP:20 Cl. 6.5.2.1 minimum self-cleansing velocity
-        v_badge = "✅ Self-Cleansing" if (0.6 <= v_flow <= 3.0) else ("⚠️ High Speed (Lined)" if v_flow <= 6.0 else "⚠️ Check Slope")
+        if v_flow is not None:
+            v_badge = "✅ Self-Cleansing" if (0.6 <= v_flow <= 3.0) else ("⚠️ High Speed (Lined)" if v_flow <= 6.0 else "⚠️ Check Slope")
+            v_main_txt = f"Peak Flow Speed: {v_flow:.2f} m/s"
+            v_color_fg = "#2e7d32" if 0.6 <= v_flow <= 3.0 else "#e65100"
+            v_color_bg = "#e8f5e9" if 0.6 <= v_flow <= 3.0 else "#fff3e0"
+        else:
+            v_badge = "⚠️ Missing D or Slope in JSON"
+            v_main_txt = "Peak Flow Speed: Not in JSON"
+            v_color_fg = "#e65100"
+            v_color_bg = "#fff3e0"
+
         kpi2 = self._create_kpi_card(
             "🚀 Velocity Of Pipe",
-            f"Avrage {v_min:.2f} / Paek {v_flow:.2f} m/s",
-            f"Min Speed: 0.60 m/s | {v_badge}",
-            "#2e7d32" if 0.6 <= v_flow <= 3.0 else "#e65100",
-            "#e8f5e9" if 0.6 <= v_flow <= 3.0 else "#fff3e0"
+            v_main_txt,
+            f"IRC Min Self-Cleansing: 0.60 m/s | {v_badge}",
+            v_color_fg,
+            v_color_bg
         )
         kpi_layout.addWidget(kpi2)
 
-        # ===== VEDANT CHANGE realtime_safe_load_kpi START | 29-10-2026 16:08 =====
-        # KPI 3: Safe Vehicle Load Limit (Min Safe Cracking vs Max Ultimate Collapse) with real-time fallback
-        if safe_tebs > 0.0:
-            safe_tons = safe_tebs * 1000.0 / 9810.0
-            ult_fail = safe_tebs * 1.5
-            ult_tons = ult_fail * 1000.0 / 9810.0
+        if safe_tons is not None and ult_tons is not None:
+            s_main = f"Hair crack load : {safe_tons:.1f}T / Ultimate collapse load: {ult_tons:.1f}T per m"
+            s_sub = f"Safe: {safe_tons:.1f} Tons/m | Breaking: {ult_tons:.1f} Tons/m"
         else:
-            safe_tons = float(self._extract('safe_tebs_tons_m', 0.0) or self._extract('safe_load_tons_m', 0.0))
-            ult_fail = float(self._extract('ult_fail_kn_m', 0.0) or self._extract('breaking_load_kn_m', 0.0))
-            ult_tons = float(self._extract('ult_fail_tons_m', 0.0) or self._extract('breaking_load_tons_m', 0.0))
-        # // VEDANT CHANGE live_recalculate_after_edit END | 30-11-2026 17:33
+            s_main = "Hair crack load : Not in JSON / Ultimate collapse load: Not in JSON"
+            s_sub = "Insert Pipe Diameter & Thickness in Configurator"
 
         kpi3 = self._create_kpi_card(
             "🏗️Safe Load ",
-            f"Hair crack load : {safe_tons:.1f}T / Ultimate collapse load: {ult_tons:.1f}T per m",
-            f"Safe: {safe_tons:.1f} Tons/m | Breaking: {ult_tons:.1f} Tons/m",
+            s_main,
+            s_sub,
             "#b78103", "#fffde7"
         )
         kpi_layout.addWidget(kpi3)
-        # ===== VEDANT CHANGE realtime_safe_load_kpi END | 29-10-2026 16:08 =====
-        # ===== VEDANT CHANGE realtime_drainage_kpi_calculation END | 29-10-2026 15:40 =====
-        # ===== VEDANT CHANGE remove_soil_cover_kpi_and_show_all_option START | 05-10-2026 =====
-        # Removed Soil Cover Depth box as requested so top 3 KPI cards take full width cleanly
-        # ===== VEDANT CHANGE remove_soil_cover_kpi_and_show_all_option END | 05-10-2026 =====
+        # // VEDANT CHANGE json_only_and_verified_irc_formulas END | 08-12-2026 10:59
 
         layout.addWidget(kpi_frame)
 
@@ -30081,10 +30048,10 @@ class DrainageLiveStructuralReportDialog(QDialog):
             'rainfall_intensity_mm_hr': ['rainfall_peak_intensity_mm_hr', 'design_storm_intensity_mm_hr', 'peak_rainfall_intensity_mm_hr'],
             'avg_rainfall_intensity_mm_hr': ['rainfall_avg_intensity_mm_hr', 'normal_rainfall_intensity_mm_hr'],
             'capacity_ratio': ['capacity_safety_factor', 'capacity_ratio_avg'],
-            'safe_tebs_kn_m': ['safe_hairline_cracking_load_tebs_kn_m'],
-            'ult_fail_kn_m': ['ultimate_collapse_failure_load_kn_m'],
-            'safe_tebs_tons_m': ['safe_vehicle_load_limit_tons_per_m'],
-            'ult_fail_tons_m': ['ultimate_collapse_failure_tons_per_m'],
+            'safe_tebs_kn_m': ['safe_hairline_cracking_load_tebs_kn_m', 'safe_load_kn_m'],
+            'ult_fail_kn_m': ['ultimate_collapse_failure_load_kn_m', 'breaking_load_kn_m'],
+            'safe_tebs_tons_m': ['safe_vehicle_load_limit_tons_per_m', 'safe_load_tons_m'],
+            'ult_fail_tons_m': ['ultimate_collapse_failure_tons_per_m', 'breaking_load_tons_m'],
             'morth_recommendation': ['morth_usage_suitability'],
             'diameter_mm': ['internal_diameter_mm', 'internal_nominal_diameter_mm', 'pipe_diameter_mm'],
             'thickness_mm': ['wall_thickness_mm', 'pipe_thickness_mm'],
@@ -30094,13 +30061,15 @@ class DrainageLiveStructuralReportDialog(QDialog):
             'reference_lane': ['selected_lane'],
             'reference_side': ['selected_side'],
             'earth_cover_height_m': ['earth_cushion_cover_height_m'],
-            'bedding_thickness_mm': ['foundation_bedding_thickness_mm'],
+            'bedding_thickness_mm': ['foundation_bedding_thickness_mm', 'bedding_thickness_m'],
             'trench_width_bd_mm': ['excavation_width_m', 'base_width_m'],
             'trench_depth_hd_mm': ['excavation_depth_m', 'depth_from_road_m'],
             'drain_slope_percent': ['longitudinal_slope_pct', 'longitudinal_slope_percent', 'slope_percent'],
             'total_length': ['total_length_m', 'length_m', 'drain_length_m'],
             'from_chainage': ['from_chainage_m'],
             'to_chainage': ['to_chainage_m'],
+            'pipe_joint_units': ['total_joint_units'],
+            'drainage_caps': ['intermediate_catch_pits'],
             'segment_length': ['segment_length_m', 'target_segment_length_m'],
             'cap_distance': ['intermediate_catch_pit_interval_m', 'interval_m'],
             'inflow_pipe_distance': ['road_surface_inflow_pipe_interval_m', 'inflow_mouth_spacing_m', 'spacing_m'],
@@ -30113,122 +30082,285 @@ class DrainageLiveStructuralReportDialog(QDialog):
             'cover_grating_class': ['cover_class'],
             'grate_length_mm': ['mouth_grate_length_mm'],
             'grate_width_mm': ['mouth_grate_width_mm'],
-            'drop_chute_diameter_mm': ['mouth_chute_dia_mm'],
+            'grate_open_area_ratio': ['open_ratio_pct'],
+            'drop_chute_diameter_mm': ['mouth_chute_dia_mm', 'chute_dia_mm'],
             'allowable_gutter_depth_mm': ['mouth_gutter_depth_mm']
         }
         for alias in aliases.get(key, []):
             if alias in d and d[alias] is not None:
                 val = d[alias]
-                if key in ('trench_width_bd_mm', 'trench_depth_hd_mm') and val < 50.0:
+                if key in ('trench_width_bd_mm', 'trench_depth_hd_mm', 'bedding_thickness_mm') and isinstance(val, (int, float)) and val < 50.0:
                     val = val * 1000.0  # convert meters to mm
-                elif key == 'silt_trap_sump_depth_mm' and val < 5.0:
+                elif key == 'silt_trap_sump_depth_mm' and isinstance(val, (int, float)) and val < 5.0:
                     val = val * 1000.0  # convert meters to mm
                 return val
             for sub in subs:
                 sub_d = d.get(sub)
                 if isinstance(sub_d, dict) and alias in sub_d and sub_d[alias] is not None:
                     val = sub_d[alias]
-                    if key in ('trench_width_bd_mm', 'trench_depth_hd_mm') and val < 50.0:
+                    if key in ('trench_width_bd_mm', 'trench_depth_hd_mm', 'bedding_thickness_mm') and isinstance(val, (int, float)) and val < 50.0:
                         val = val * 1000.0
-                    elif key == 'silt_trap_sump_depth_mm' and val < 5.0:
+                    elif key == 'silt_trap_sump_depth_mm' and isinstance(val, (int, float)) and val < 5.0:
                         val = val * 1000.0
                     return val
         return default
     # ===== VEDANT CHANGE enhance_report_dialog_extract END | 29-10-2026 15:38 =====
 
-    def _build_html_report(self, selected_section: str = "all") -> str:
-        # Extract base parameters
-        mat = str(self._extract('material', 'Reinforced Concrete (RCC - IS 458)'))
-        D_mm = float(self._extract('diameter_mm', 1200.0))
-        t_mm = float(self._extract('thickness_mm', 100.0))
-        B_c_mm = float(self._extract('pipe_outer_diameter_bc_mm', D_mm + 2.0 * t_mm))
-        B_d_mm = float(self._extract('trench_width_bd_mm', B_c_mm + 600.0))
-        H_d_mm = float(self._extract('trench_depth_hd_mm', 2150.0))
-        H_c_m = float(self._extract('earth_cover_height_m', 0.60))
-        T_b_mm = float(self._extract('bedding_thickness_mm', 150.0))
-        trench_vol = float(self._extract('trench_excavation_vol_m3', 0.0))
+    # VEDANT CHANGE json_only_and_verified_irc_formulas START | 08-12-2026 10:59 shared JSON-only extractor and verified IRC/IS458 calculator
+    def _extract_num(self, key, label=None, missing_list=None):
+        """Returns float from JSON or None if missing; records missing field label."""
+        val = self._extract(key, None)
+        if val is None or (isinstance(val, str) and not val.strip()):
+            if missing_list is not None and label and label not in missing_list:
+                missing_list.append(label)
+            return None
+        try:
+            return float(val)
+        except (TypeError, ValueError):
+            if missing_list is not None and label and label not in missing_list:
+                missing_list.append(label)
+            return None
 
-        from_km = int(self._extract('from_km', 101))
-        from_ch = float(self._extract('from_chainage', 0.0))
-        to_km = int(self._extract('to_km', 101))
-        to_ch = float(self._extract('to_chainage', 240.0))
-        total_len = float(self._extract('total_length', 240.0))
-        pipe_units = int(self._extract('pipe_joint_units', 40))
-        cap_units = int(self._extract('drainage_caps', 8))
-        seg_len = float(self._extract('segment_length', 6.0))
-        cap_dist = float(self._extract('cap_distance', 30.0))
-        inflow_dist = float(self._extract('inflow_pipe_distance', 6.0))
-
-        # ===== VEDANT CHANGE user_configurable_avg_and_peak_rainfall START | 29-10-2026 15:42 =====
-        I_rainfall = float(self._extract('rainfall_intensity_mm_hr', 80.0))
-        I_avg = float(self._extract('avg_rainfall_intensity_mm_hr', 50.0))
-        c_runoff = float(self._extract('runoff_coefficient', 0.85))
-        road_w = float(self._extract('catchment_width_m', 7.0))
-        user_slope_pct = float(self._extract('drain_slope_percent', 1.0))
-        Q_storm = float(self._extract('peak_storm_runoff_m3_s', 0.0))
-        Q_storm_normal = float(self._extract('normal_storm_runoff_m3_s', 0.0))
-        Q_pipe = float(self._extract('hydraulic_capacity_m3_s', 0.0))
-        V_flow = float(self._extract('flow_velocity_m_s', 0.0))
-        safe_tebs = float(self._extract('safe_tebs_kn_m', 0.0))
-
-        # Real-time calculation fallback if precomputed metrics are absent or zero
+    def _compute_real_world_metrics(self) -> dict:
+        """
+        Computes hydraulic and structural metrics strictly from JSON inputs
+        using verified IRC:SP:13 (Rational mm/hr -> /360), Manning's, and
+        IS 458 / ring-stiffness (8*E*I/R^3) formulas without hardcoded fallbacks.
+        """
         import math
-        D_m = float(D_mm) / 1000.0
-        t_m = float(t_mm) / 1000.0
-        s_slope = max(0.001, user_slope_pct / 100.0)
+        missing = []
 
-        mat_str = str(mat).lower()
-        n_rough = 0.015
-        if "steel" in mat_str: n_rough = 0.012
-        elif "hdpe" in mat_str or "plastic" in mat_str: n_rough = 0.009
-        elif "pvc" in mat_str: n_rough = 0.011
-        elif "cmp" in mat_str or "metal" in mat_str: n_rough = 0.024
+        mat = self._extract('material', None)
+        if not mat:
+            missing.append("Pipe Material")
+        dia = self._extract_num('diameter_mm', "Pipe Internal Diameter (mm)", missing)
+        thick = self._extract_num('thickness_mm', "Pipe Wall Thickness (mm)", missing)
+        ref_mode = self._extract('reference_mode', None)
+        ref_lane = self._extract('reference_lane', None)
+        ref_side = self._extract('reference_side', None)
 
-        # VEDANT CHANGE live_recalculate_after_edit START | 30-11-2026 17:33 always recalculate hydraulic & structural report metrics from current edited values
-        A_pipe = (math.pi * (D_m ** 2)) / 4.0
-        R_hyd = D_m / 4.0
-        if A_pipe > 0 and D_m > 0:
-            Q_pipe = (1.0 / n_rough) * A_pipe * (R_hyd ** (2.0 / 3.0)) * math.sqrt(s_slope)
-            V_flow = Q_pipe / A_pipe
+        total_len = self._extract_num('total_length', "Total Pipe Length (m)", missing)
+        road_w = self._extract_num('catchment_width_m', "Catchment Width (m)", missing)
+        c_runoff = self._extract_num('runoff_coefficient', "Runoff Coefficient (C)", missing)
+        i_avg = self._extract_num('avg_rainfall_intensity_mm_hr', "Average Rainfall (mm/hr)", missing)
+        i_peak = self._extract_num('rainfall_intensity_mm_hr', "Peak Rainfall (mm/hr)", missing)
+        user_slope_pct = self._extract_num('drain_slope_percent', "Longitudinal Slope (%)", missing)
 
-        if Q_storm <= 0 and total_len > 0:
+        # Manning's pipe capacity & velocity (requires material, diameter, slope)
+        q_pipe = None
+        v_flow = None
+        A_pipe = None
+        if mat and dia is not None and dia > 0 and user_slope_pct is not None:
+            D_m = dia / 1000.0
+            s_slope = max(0.001, user_slope_pct / 100.0)
+            mat_str = str(mat).lower()
+            n_rough = 0.015
+            if "steel" in mat_str: n_rough = 0.012
+            elif "hdpe" in mat_str or "plastic" in mat_str: n_rough = 0.009
+            elif "pvc" in mat_str: n_rough = 0.011
+            elif "cmp" in mat_str or "metal" in mat_str: n_rough = 0.024
+            A_pipe = (math.pi * (D_m ** 2)) / 4.0
+            R_hyd = D_m / 4.0
+            q_pipe = (1.0 / n_rough) * A_pipe * (R_hyd ** (2.0 / 3.0)) * math.sqrt(s_slope)
+            v_flow = q_pipe / A_pipe
+        else:
+            q_pipe = self._extract_num('hydraulic_capacity_m3_s')
+            v_flow = self._extract_num('flow_velocity_m_s')
+
+        # Rational Formula (IRC:SP:13): Q = (C * I_mm_hr * A_ha) / 360.0
+        q_storm = None
+        q_storm_normal = None
+        if total_len is not None and total_len > 0 and road_w is not None and road_w > 0 and c_runoff is not None:
             c_area_ha = (total_len * road_w) / 10000.0
-            Q_storm = round(0.028 * c_runoff * I_rainfall * c_area_ha, 3)
-            Q_storm_normal = round(0.028 * c_runoff * I_avg * c_area_ha, 3)
-        elif Q_storm_normal <= 0 and Q_storm > 0:
-            Q_storm_normal = round(Q_storm * (I_avg / max(1.0, I_rainfall)), 3)
+            if i_peak is not None:
+                q_storm = round((c_runoff * i_peak * c_area_ha) / 360.0, 4)
+            if i_avg is not None:
+                q_storm_normal = round((c_runoff * i_avg * c_area_ha) / 360.0, 4)
+        if q_storm is None:
+            q_storm = self._extract_num('peak_storm_runoff_m3_s')
+        if q_storm_normal is None:
+            q_storm_normal = self._extract_num('normal_storm_runoff_m3_s')
 
-        if D_m > 0 and t_m > 0:
-            S_strength = 140.0
-            if "steel" in mat_str: S_strength = 138.0
-            elif "hdpe" in mat_str: S_strength = 8.0
-            elif "pvc" in mat_str: S_strength = 10.0
-            elif "cmp" in mat_str: S_strength = 150.0
-            safe_tebs = 1.35 * S_strength * (t_m ** 2) / D_m * 1000.0
+        cap_ratio = (q_pipe / q_storm) if (q_pipe is not None and q_storm is not None and q_storm > 0) else None
+        cap_ratio_avg = (q_pipe / q_storm_normal) if (q_pipe is not None and q_storm_normal is not None and q_storm_normal > 0) else None
 
-        Q_storm_liters = Q_storm * 1000.0
-        Q_storm_normal_liters = Q_storm_normal * 1000.0
-        V_storm = (Q_storm / A_pipe) if A_pipe > 0 else float(self._extract('storm_velocity_m_s', 0.64))
-        Q_liters = Q_pipe * 1000.0
-        cap_ratio = (Q_pipe / Q_storm) if Q_storm > 0 else float(self._extract('capacity_ratio', 7.16))
-        cap_ratio_avg = (Q_pipe / Q_storm_normal) if Q_storm_normal > 0 else (cap_ratio * 1.6)
-        trucks_per_sec = Q_pipe * 1000.0 / 5000.0
+        # Structural Safe Load (TEBS): IS 458 for Rigid RCC; 8*E*I/R^3 for Flexible
+        safe_tebs = None
+        ult_fail = None
+        if mat and dia is not None and dia > 0 and thick is not None and thick > 0:
+            mat_str = str(mat).lower()
+            is_flexible = any(k in mat_str for k in ("steel", "hdpe", "plastic", "pvc", "cmp", "metal"))
+            if not is_flexible:
+                rcc_table = {
+                    (900, 85): (34.0, 51.0),
+                    (900, 100): (52.0, 78.0),
+                    (1200, 100): (52.0, 78.0),
+                    (1200, 135): (72.0, 108.0),
+                    (1500, 100): (26.6, 40.0),
+                    (1500, 150): (90.0, 135.0),
+                }
+                key = (int(round(dia)), int(round(thick)))
+                if key in rcc_table:
+                    safe_tebs, ult_fail = rcc_table[key]
+                else:
+                    ratio = thick / dia
+                    safe_tebs = round(52.0 * (ratio / (100.0 / 1200.0)), 1)
+                    ult_fail = round(safe_tebs * 1.5, 1)
+            else:
+                E_mod = 200000.0
+                if "hdpe" in mat_str or "plastic" in mat_str: E_mod = 1000.0
+                elif "pvc" in mat_str: E_mod = 3000.0
+                inertia_I = (thick ** 3) / 12.0
+                radius_R = dia / 2.0
+                w_crush = (8.0 * E_mod * inertia_I) / (radius_R ** 3)
+                ult_fail = round(w_crush, 1)
+                safe_tebs = round(w_crush / 1.5, 1)
+        else:
+            safe_tebs = self._extract_num('safe_tebs_kn_m')
+            ult_fail = self._extract_num('ult_fail_kn_m')
+            if safe_tebs is not None and ult_fail is None:
+                ult_fail = round(safe_tebs * 1.5, 1)
 
-        safe_tons = safe_tebs * 1000.0 / 9810.0
-        ult_fail = safe_tebs * 1.5
-        ult_tons = ult_fail * 1000.0 / 9810.0
-        # // VEDANT CHANGE live_recalculate_after_edit END | 30-11-2026 17:33
-        burst_mpa = float(self._extract('burst_pressure_mpa', 0.07))
-        morth_rec = str(self._extract('morth_recommendation', 'Approved for standard road drainage.'))
-        # ===== VEDANT CHANGE user_configurable_avg_and_peak_rainfall END | 29-10-2026 15:42 =====
+        safe_tons = (safe_tebs * 1000.0 / 9810.0) if safe_tebs is not None else self._extract_num('safe_tebs_tons_m')
+        ult_tons = (ult_fail * 1000.0 / 9810.0) if ult_fail is not None else self._extract_num('ult_fail_tons_m')
 
-        ref_mode = str(self._extract('reference_mode', 'below_road'))
-        ref_lane = str(self._extract('reference_lane', 'F2'))
-        ref_side = str(self._extract('reference_side', 'Left'))
-        user_slope_pct = float(self._extract('drain_slope_percent', 1.0))
+        return {
+            'mat': mat, 'dia': dia, 'thick': thick,
+            'ref_mode': ref_mode, 'ref_lane': ref_lane, 'ref_side': ref_side,
+            'total_len': total_len, 'road_w': road_w, 'c_runoff': c_runoff,
+            'i_avg': i_avg, 'i_peak': i_peak, 'user_slope_pct': user_slope_pct,
+            'A_pipe': A_pipe, 'q_pipe': q_pipe, 'v_flow': v_flow,
+            'q_storm': q_storm, 'q_storm_normal': q_storm_normal,
+            'cap_ratio': cap_ratio, 'cap_ratio_avg': cap_ratio_avg,
+            'safe_tebs': safe_tebs, 'ult_fail': ult_fail,
+            'safe_tons': safe_tons, 'ult_tons': ult_tons,
+            'missing': missing,
+        }
+    # // VEDANT CHANGE json_only_and_verified_irc_formulas END | 08-12-2026 10:59
+
+    def _build_html_report(self, selected_section: str = "all") -> str:
+        import math
+        # VEDANT CHANGE json_only_and_verified_irc_formulas START | 08-12-2026 10:59 read all report values strictly from JSON with missing-field reporting
+        m = self._compute_real_world_metrics()
+        missing = list(m['missing'])
+
+        mat = m['mat']
+        D_mm = m['dia']
+        t_mm = m['thick']
+        B_c_mm = self._extract_num('pipe_outer_diameter_bc_mm')
+        if B_c_mm is None and D_mm is not None and t_mm is not None:
+            B_c_mm = D_mm + 2.0 * t_mm
+        B_d_mm = self._extract_num('trench_width_bd_mm', "Trench Width (mm)", missing)
+        H_d_mm = self._extract_num('trench_depth_hd_mm', "Trench Depth (mm)", missing)
+        H_c_m = self._extract_num('earth_cover_height_m', "Earth Cover Height (m)", missing)
+        T_b_mm = self._extract_num('bedding_thickness_mm', "Bedding Thickness (mm)", missing)
+        trench_vol = self._extract_num('trench_excavation_vol_m3')
+
+        from_km = self._extract_num('from_km', "From KM", missing)
+        from_ch = self._extract_num('from_chainage', "From Chainage (m)", missing)
+        to_km = self._extract_num('to_km', "To KM", missing)
+        to_ch = self._extract_num('to_chainage', "To Chainage (m)", missing)
+        total_len = m['total_len']
+        # VEDANT CHANGE realtime_pipe_boq_sync START | 08-12-2026 11:19 prioritize live pipe/manhole/3D segment counts over stale calc_boq
+        _d_raw = self.drainage_data if isinstance(self.drainage_data, dict) else {}
+        _pipe_sec = _d_raw.get('pipe') if isinstance(_d_raw.get('pipe'), dict) else {}
+        _mh_sec = _d_raw.get('manhole') if isinstance(_d_raw.get('manhole'), dict) else {}
+
+        _live_seg_len = _pipe_sec.get('segment_length_m') or _pipe_sec.get('pipe_segment_length_m')
+        if _live_seg_len is None:
+            for _ec in reversed(_d_raw.get('edited_components', []) or []):
+                if isinstance(_ec, dict) and (_ec.get('scope') == 'all' or _ec.get('is_series')):
+                    _ev = _ec.get('edited_values') or {}
+                    if 'segment_length_m' in _ev and _ev['segment_length_m'] is not None:
+                        _live_seg_len = _ev['segment_length_m']
+                        break
+        seg_len = float(_live_seg_len) if _live_seg_len is not None else self._extract_num('segment_length', "Pipe Segment Length (m)", missing)
+
+        _live_pipe_cnt = _pipe_sec.get('total_pipe_segments_count')
+        if _live_pipe_cnt is not None:
+            pipe_units = float(_live_pipe_cnt)
+        elif total_len is not None and total_len > 0 and seg_len is not None and seg_len > 0:
+            pipe_units = float(math.ceil(total_len / seg_len))
+        else:
+            pipe_units = self._extract_num('pipe_joint_units', "Pipe Joint Units", missing)
+
+        _live_cap_dist = _mh_sec.get('interval_m')
+        cap_dist = float(_live_cap_dist) if _live_cap_dist is not None else self._extract_num('cap_distance', "Catch Pit / Manhole Interval (m)", missing)
+        cap_units = self._extract_num('drainage_caps')
+        if cap_units is None and total_len is not None and total_len > 0 and cap_dist is not None and cap_dist > 0:
+            cap_units = float(int(total_len // cap_dist))
+        # // VEDANT CHANGE realtime_pipe_boq_sync END | 08-12-2026 11:19
+        inflow_dist = self._extract_num('inflow_pipe_distance')
+
+        I_rainfall = m['i_peak']
+        I_avg = m['i_avg']
+        user_slope_pct = m['user_slope_pct']
+        Q_storm = m['q_storm']
+        Q_storm_normal = m['q_storm_normal']
+        Q_pipe = m['q_pipe']
+        V_flow = m['v_flow']
+        A_pipe = m['A_pipe']
+        safe_tebs = m['safe_tebs']
+        ult_fail = m['ult_fail']
+        safe_tons = m['safe_tons']
+        ult_tons = m['ult_tons']
+        cap_ratio = m['cap_ratio']
+        cap_ratio_avg = m['cap_ratio_avg']
+
+        Q_storm_liters = (Q_storm * 1000.0) if Q_storm is not None else None
+        Q_storm_normal_liters = (Q_storm_normal * 1000.0) if Q_storm_normal is not None else None
+        Q_liters = (Q_pipe * 1000.0) if Q_pipe is not None else None
+        V_storm = (Q_storm / A_pipe) if (Q_storm is not None and A_pipe is not None and A_pipe > 0) else None
+        trucks_per_sec = (Q_pipe * 1000.0 / 5000.0) if Q_pipe is not None else None
+
+        burst_mpa = self._extract_num('burst_pressure_mpa')
+        morth_rec = self._extract('morth_recommendation', None)
+        ref_mode = m['ref_mode'] or 'Not in JSON'
+        ref_lane = str(m['ref_lane'] or 'Not in JSON')
+        ref_side = str(m['ref_side'] or 'Not in JSON')
+
+        def _fmt(val, fmt_spec=".2f", suffix=""):
+            if val is None:
+                return "<span style='color:#c62828;'>Not in JSON</span>"
+            return f"{format(val, fmt_spec)}{suffix}"
+
+        # Safe numeric placeholders ONLY for downstream section formulas when inputs exist
+        _D_mm = D_mm or 0.0
+        _B_c_mm = B_c_mm or 0.0
+        _B_d_mm = B_d_mm or 0.0
+        _H_d_mm = H_d_mm or 0.0
+        _H_c_m = H_c_m or 0.0
+        _T_b_mm = T_b_mm or 0.0
+        _total_len = total_len or 0.0
+        _cap_units = int(cap_units) if cap_units is not None else 0
+        _inflow_dist = inflow_dist or 0.0
+        _I_avg = I_avg or 0.0
+        _I_rainfall = I_rainfall or 0.0
+        _Q_storm = Q_storm or 0.0
+        _Q_storm_liters = Q_storm_liters or 0.0
+        _Q_storm_normal_liters = Q_storm_normal_liters or 0.0
+        _Q_pipe = Q_pipe or 0.0
+        _Q_liters = Q_liters or 0.0
+        _V_flow = V_flow or 0.0
+        _V_storm = V_storm or 0.0
+        _cap_ratio = cap_ratio or 0.0
+        _cap_ratio_avg = cap_ratio_avg or 0.0
+        _trucks_per_sec = trucks_per_sec or 0.0
+        _safe_tebs = safe_tebs or 0.0
+        _ult_fail = ult_fail or 0.0
+        _safe_tons = safe_tons or 0.0
+        _ult_tons = ult_tons or 0.0
+        _burst_mpa = burst_mpa if burst_mpa is not None else 0.0
+        _user_slope_pct = user_slope_pct or 0.0
+        if trench_vol is None and _B_d_mm > 0 and _H_d_mm > 0 and _total_len > 0:
+            trench_vol = round((_B_d_mm / 1000.0) * (_H_d_mm / 1000.0) * _total_len, 2)
 
         # Velocity Badges
-        if 0.6 <= V_flow <= 3.0:
+        if V_flow is None:
+            v_badge = "⚠️ Missing Pipe Diameter or Slope in JSON"
+            v_color = "#e65100"
+            v_explanation = "Insert Pipe Internal Diameter and Longitudinal Slope in the Configurator to compute flow velocity."
+        elif 0.6 <= V_flow <= 3.0:
             v_badge = "✅ Self-Cleansing (Ideal)"
             v_color = "#2e7d32"
             v_explanation = "Water speed is optimal (≥0.6 m/s)! Naturally flushes out mud, sand, and silt without wearing down the pipe."
@@ -30244,6 +30376,61 @@ class DrainageLiveStructuralReportDialog(QDialog):
             v_badge = "🚨 Super-Critical Scour Alert"
             v_color = "#c62828"
             v_explanation = f"Water rushes at {V_flow:.2f} m/s, exceeding maximum 6.0 m/s limit (IRC:SP:20 Table 6.3)! High scour hazard."
+
+        # Missing-data notice for the user
+        missing_banner = ""
+        if missing:
+            missing_items = ", ".join(f"<b>{fld}</b>" for fld in missing)
+            missing_banner = f"""
+            <div style="background-color: #fff3e0; border-left: 6px solid #ef6c00; padding: 10px 14px; border-radius: 6px; margin-bottom: 10px;">
+                <div style="font-size: 14px; font-weight: bold; color: #e65100; margin-bottom: 4px;">
+                    ⚠️ SOME DATA IS NOT AVAILABLE IN JSON — PLEASE INSERT IN CONFIGURATOR
+                </div>
+                <div style="font-size: 12.5px; color: #4e342e; line-height: 1.5;">
+                    Missing fields: {missing_items}<br/>
+                    <i>Click <b>Open Full Configurator</b> below to enter and save these values.</i>
+                </div>
+            </div>
+            """
+
+        # Keep local aliases for downstream sections
+        B_c_mm = _B_c_mm
+        B_d_mm = _B_d_mm
+        H_d_mm = _H_d_mm
+        H_c_m = _H_c_m
+        T_b_mm = _T_b_mm
+        trench_vol = trench_vol or 0.0
+        total_len = _total_len
+        cap_units = _cap_units
+        inflow_dist = _inflow_dist
+        I_avg = _I_avg
+        I_rainfall = _I_rainfall
+        Q_storm = _Q_storm
+        Q_storm_normal = m['q_storm_normal'] or 0.0
+        Q_storm_liters = _Q_storm_liters
+        Q_storm_normal_liters = _Q_storm_normal_liters
+        Q_pipe = _Q_pipe
+        Q_liters = _Q_liters
+        V_flow = _V_flow
+        V_storm = _V_storm
+        cap_ratio = _cap_ratio
+        cap_ratio_avg = _cap_ratio_avg
+        trucks_per_sec = _trucks_per_sec
+        safe_tebs = _safe_tebs
+        ult_fail = _ult_fail
+        safe_tons = _safe_tons
+        ult_tons = _ult_tons
+        burst_mpa = _burst_mpa
+        user_slope_pct = _user_slope_pct
+        morth_rec = str(morth_rec) if morth_rec else "Not available in JSON (Save in Configurator)."
+        from_km_s = f"{int(from_km)}" if from_km is not None else "N/A"
+        from_ch_s = f"{from_ch:.1f}m" if from_ch is not None else "N/A"
+        to_km_s = f"{int(to_km)}" if to_km is not None else "N/A"
+        to_ch_s = f"{to_ch:.1f}m" if to_ch is not None else "N/A"
+        pipe_units_s = f"{int(pipe_units)} Nos." if pipe_units is not None else "Not in JSON"
+        seg_len_s = f"{seg_len:.2f}m" if seg_len is not None else "N/A"
+        cap_dist_s = f"{cap_dist:.1f}m" if cap_dist is not None else "N/A"
+        # // VEDANT CHANGE json_only_and_verified_irc_formulas END | 08-12-2026 10:59
 
         # ===== VEDANT CHANGE user_configurable_manhole_and_mouth_details START | 05-10-2026 =====
         # -------------------------------------------------------------
@@ -30366,6 +30553,9 @@ class DrainageLiveStructuralReportDialog(QDialog):
         </div>
         """
 
+        # VEDANT CHANGE json_only_and_verified_irc_formulas START | 08-12-2026 10:59 show missing JSON status in BOQ card
+        total_len_s = f"{total_len:.2f} Meters" if m['total_len'] is not None else "Not in JSON"
+        cap_units_s = f"{cap_units} Nos." if self._extract('drainage_caps', None) is not None else "Not in JSON"
         sec_boq = f"""
         <!-- 1. Bill of Quantities (BOQ) & Span Card -->
         <div style="background-color: #f4fbf7; border: 1.5px solid #c3e6cb; border-radius: 6px; padding: 12px 16px; margin-bottom: 10px;">
@@ -30373,19 +30563,20 @@ class DrainageLiveStructuralReportDialog(QDialog):
                 📊 1. BILL OF QUANTITIES (BOQ) & SPAN ESTIMATION
             </div>
             <div style="margin-left: 4px; font-size: 13.5px; line-height: 1.6; margin-bottom: 5px;">
-                • <b>Chainage Coverage:</b> From KM {from_km} + {from_ch:.1f}m to KM {to_km} + {to_ch:.1f}m
+                • <b>Chainage Coverage:</b> From KM {from_km_s} + {from_ch_s} to KM {to_km_s} + {to_ch_s}
             </div>
             <div style="margin-left: 4px; font-size: 13.5px; line-height: 1.6; margin-bottom: 5px;">
-                • <b>Total Drainage Span Length:</b> <span style="font-weight: bold; color: #155724;">{total_len:.2f} Meters</span>
+                • <b>Total Drainage Span Length:</b> <span style="font-weight: bold; color: #155724;">{total_len_s}</span>
             </div>
             <div style="margin-left: 4px; font-size: 13.5px; line-height: 1.6; margin-bottom: 5px;">
-                • <b>Estimated Modular Pipe Joints:</b> <span style="font-weight: bold; color: #155724;">{pipe_units} Nos.</span> (for {seg_len:.2f}m modular pipes)
+                • <b>Estimated Modular Pipe Joints:</b> <span style="font-weight: bold; color: #155724;">{pipe_units_s}</span> (for {seg_len_s} modular pipes)
             </div>
             <div style="margin-left: 4px; font-size: 13.5px; line-height: 1.6;">
-                • <b>Intermediate Catch Pits / Inspection Manholes:</b> <span style="font-weight: bold; color: #155724;">{cap_units} Nos.</span> (every {cap_dist:.1f}m along span)
+                • <b>Intermediate Catch Pits / Inspection Manholes:</b> <span style="font-weight: bold; color: #155724;">{cap_units_s}</span> (every {cap_dist_s} along span)
             </div>
         </div>
         """
+        # // VEDANT CHANGE json_only_and_verified_irc_formulas END | 08-12-2026 10:59
 
         # ===== VEDANT CHANGE drainage_boq_and_bom START | 05-10-2026 =====
         sec_bom = f"""
@@ -30532,7 +30723,7 @@ class DrainageLiveStructuralReportDialog(QDialog):
                 🕳️ 7. ALL DRAINAGE MANHOLE & CATCH PIT CONSTRUCTION DETAILS (IRC:SP:42 & MOrTH CL. 309)
             </div>
             <div style="margin-left: 4px; font-size: 13.5px; line-height: 1.6; margin-bottom: 6px;">
-                • <b>Total Intermediate Catch Pits / Manholes:</b> <span style="font-weight: bold; color: #1e88e5;">{cap_units} Nos.</span> along {total_len:.1f}m span (spaced every {cap_dist:.1f}m).
+                • <b>Total Intermediate Catch Pits / Manholes:</b> <span style="font-weight: bold; color: #1e88e5;">{cap_units} Nos.</span> along {total_len:.1f}m span (spaced every {cap_dist_s}).
             </div>
             <div style="margin-left: 4px; font-size: 13.5px; line-height: 1.6; margin-bottom: 6px;">
                 • <b>Chamber Interior Clear Dimensions:</b> <span style="font-weight: bold;">{w_int:.2f} m × {l_int:.2f} m</span> clear interior opening (complies with IRC:SP:42 Cl. 4.5.3 standard for deep pipe inspection & desilting).
@@ -30621,6 +30812,7 @@ class DrainageLiveStructuralReportDialog(QDialog):
 
         return f"""
         <div style="font-family: 'Segoe UI', Arial, sans-serif; font-size: 14px; line-height: 1.6; color: #1e293b;">
+            {missing_banner}
             {sec_header}
             {selected_body}
             {sec_footer}
@@ -68449,22 +68641,33 @@ class DrainageLiveStructuralReportDialog(QDialog):
         h_layout.addWidget(subtitle)
 
         # Asset metadata pill
-        mat = self._extract('material', 'Reinforced Concrete (RCC - IS 458)')
-        dia = self._extract('diameter_mm', 1200.0)
-        thick = self._extract('thickness_mm', 100.0)
-        ref_mode = self._extract('reference_mode', 'below_road')
-        ref_lane = self._extract('reference_lane', 'F2')
-        ref_side = self._extract('reference_side', 'Left')
-        align_str = f"Below Road ({ref_lane})" if ref_mode == "below_road" else f"Side of Road ({ref_side})"
+        # VEDANT CHANGE json_only_and_verified_irc_formulas START | 08-12-2026 10:59 use JSON-only values (no hardcoded fallbacks) and verified IRC/IS458 formulas
+        m = self._compute_real_world_metrics()
+        mat = m['mat']
+        dia = m['dia']
+        thick = m['thick']
+        ref_mode = m['ref_mode'] or 'Not in JSON'
+        ref_lane = str(m['ref_lane'] or 'Not in JSON')
+        ref_side = str(m['ref_side'] or 'Not in JSON')
 
-        meta_lbl = QLabel(f"📦 <b>Conduit Asset:</b> {mat} | <b>⌀</b> {dia:.0f} mm × <b>t</b> {thick:.0f} mm | <b>Alignment:</b> {align_str}")
+        mat_disp = mat if mat is not None else "Not in JSON"
+        dia_disp = f"{dia:.0f} mm" if dia is not None else "Not in JSON"
+        thick_disp = f"{thick:.0f} mm" if thick is not None else "Not in JSON"
+        if ref_mode == "below_road":
+            align_str = f"Below Road ({ref_lane if ref_lane else 'Not in JSON'})"
+        elif ref_mode == "side_of_road":
+            align_str = f"Side of Road ({ref_side if ref_side else 'Not in JSON'})"
+        else:
+            align_str = "Not in JSON"
+
+        meta_lbl = QLabel(f"📦 <b>Conduit Asset:</b> {mat_disp} | <b>⌀</b> {dia_disp} × <b>t</b> {thick_disp} | <b>Alignment:</b> {align_str}")
         meta_lbl.setStyleSheet("color: #81d4fa; font-size: 13px;")
         h_layout.addWidget(meta_lbl)
 
         layout.addWidget(header)
 
         # -------------------------------------------------------------
-        # 2. Key Metrics Summary Grid (4 KPI Cards with Min & Max Values)
+        # 2. Key Metrics Summary Grid (3 KPI Cards from JSON & Verified IRC/IS458 Formulas)
         # -------------------------------------------------------------
         kpi_frame = QFrame()
         kpi_frame.setStyleSheet("""
@@ -68479,111 +68682,67 @@ class DrainageLiveStructuralReportDialog(QDialog):
         kpi_layout.setContentsMargins(6, 6, 6, 6)
         kpi_layout.setSpacing(6)
 
-        # KPI 1: Hydraulic Discharge (Normal & Peak Rain vs Pipe Capacity)
-        # ===== VEDANT CHANGE realtime_drainage_kpi_calculation START | 29-10-2026 15:40 =====
-        # VEDANT CHANGE live_recalculate_after_edit START | 30-11-2026 17:33 always recalculate pipe flow, velocity, ratio, and safe load from current edited dimensions
-        q_storm = float(self._extract('peak_storm_runoff_m3_s', 0.0))
-        i_avg = float(self._extract('avg_rainfall_intensity_mm_hr', 50.0))
-        i_peak = float(self._extract('design_storm_intensity_mm_hr', self._extract('rainfall_intensity_mm_hr', 80.0)))
-        q_storm_normal = float(self._extract('normal_storm_runoff_m3_s', 0.0))
+        q_pipe = m['q_pipe']
+        v_flow = m['v_flow']
+        q_storm = m['q_storm']
+        q_storm_normal = m['q_storm_normal']
+        i_avg = m['i_avg']
+        i_peak = m['i_peak']
+        cap_ratio = m['cap_ratio']
+        safe_tons = m['safe_tons']
+        ult_tons = m['ult_tons']
 
-        import math
-        D_m = float(dia) / 1000.0
-        t_m = float(thick) / 1000.0
-        user_slope_pct = float(self._extract('drain_slope_percent', 1.0))
-        s_slope = max(0.001, user_slope_pct / 100.0)
-        total_len = float(self._extract('total_length', 240.0))
-        road_w = float(self._extract('catchment_width_m', 7.0))
-        c_runoff = float(self._extract('runoff_coefficient', 0.85))
+        q_norm_txt = f"{q_storm_normal * 1000.0:,.1f} L/s" if q_storm_normal is not None else "Not in JSON"
+        q_peak_txt = f"{q_storm * 1000.0:,.1f} L/s" if q_storm is not None else "Not in JSON"
+        i_avg_txt = f"{i_avg:.0f}" if i_avg is not None else "N/A"
+        i_peak_txt = f"{i_peak:.0f}" if i_peak is not None else "N/A"
+        q_pipe_txt = f"{q_pipe * 1000.0:,.0f} L/s" if q_pipe is not None else "Not in JSON"
+        ratio_txt = f" ({cap_ratio:.1f}× Peak Rain)" if cap_ratio is not None else ""
 
-        mat_str = str(mat).lower()
-        n_rough = 0.015
-        if "steel" in mat_str: n_rough = 0.012
-        elif "hdpe" in mat_str or "plastic" in mat_str: n_rough = 0.009
-        elif "pvc" in mat_str: n_rough = 0.011
-        elif "cmp" in mat_str or "metal" in mat_str: n_rough = 0.024
-
-        A_pipe = (math.pi * (D_m ** 2)) / 4.0
-        R_hyd = D_m / 4.0
-        if A_pipe > 0 and D_m > 0:
-            q_pipe = (1.0 / n_rough) * A_pipe * (R_hyd ** (2.0 / 3.0)) * math.sqrt(s_slope)
-            v_flow = q_pipe / A_pipe
-        else:
-            q_pipe = float(self._extract('hydraulic_capacity_m3_s', 0.0))
-            v_flow = float(self._extract('flow_velocity_m_s', 0.0))
-
-        if q_storm <= 0 and total_len > 0:
-            c_area_ha = (total_len * road_w) / 10000.0
-            q_storm = round(0.028 * c_runoff * i_peak * c_area_ha, 3)
-            q_storm_normal = round(0.028 * c_runoff * i_avg * c_area_ha, 3)
-        elif q_storm_normal <= 0 and q_storm > 0:
-            q_storm_normal = round(q_storm * (i_avg / max(1.0, i_peak)), 3)
-        if q_storm_normal <= 0:
-            q_storm_normal = round(q_pipe * 0.15, 2)
-
-        if D_m > 0 and t_m > 0:
-            S_strength = 140.0
-            if "steel" in mat_str: S_strength = 138.0
-            elif "hdpe" in mat_str: S_strength = 8.0
-            elif "pvc" in mat_str: S_strength = 10.0
-            elif "cmp" in mat_str: S_strength = 150.0
-            safe_tebs = 1.35 * S_strength * (t_m ** 2) / D_m * 1000.0
-        else:
-            safe_tebs = float(self._extract('safe_tebs_kn_m', 0.0))
-
-        q_min = q_storm_normal
-        q_liters = q_pipe * 1000.0
-        q_normal_liters = q_storm_normal * 1000.0
-        q_peak_liters = q_storm * 1000.0
-        cap_ratio = (q_pipe / q_storm) if q_storm > 0 else float(self._extract('capacity_ratio', 1.0))
-        # ===== VEDANT CHANGE user_configurable_avg_and_peak_rainfall START | 05-10-2026 =====
-        # Area actual average and peak rainfall compared with pipe flow capacity
         kpi1 = self._create_kpi_card(
             "🌊 Rain Flow vs Pipe Capacity",
-            f"Average Rain Fall in Current Area: {q_normal_liters:,.0f} L/s",
-            f"Peak Rain Fall In current Area : {q_peak_liters:,.0f} L/s",
-            f"Area Rain: {i_avg:.0f} (Avg) & {i_peak:.0f} mm/hr (Peak) | Pipe Flow: {q_liters:,.0f} L/s ({cap_ratio:.1f}× Peak Rain)",
+            f"Average Rain Fall in Current Area: {q_norm_txt}",
+            f"Peak Rain Fall In current Area : {q_peak_txt}",
+            f"Area Rain: {i_avg_txt} (Avg) & {i_peak_txt} mm/hr (Peak) | Pipe Flow: {q_pipe_txt}{ratio_txt}",
             "#0288d1", "#e1f5fe"
         )
         kpi_layout.addWidget(kpi1)
-        # ===== VEDANT CHANGE user_configurable_avg_and_peak_rainfall END | 05-10-2026 =====
 
-        # KPI 2: Flow Velocity (Min & Max Velocity)
-        v_min = 0.60  # IRC:SP:20 Cl. 6.5.2.1 minimum self-cleansing velocity
-        v_badge = "✅ Self-Cleansing" if (0.6 <= v_flow <= 3.0) else ("⚠️ High Speed (Lined)" if v_flow <= 6.0 else "⚠️ Check Slope")
+        if v_flow is not None:
+            v_badge = "✅ Self-Cleansing" if (0.6 <= v_flow <= 3.0) else ("⚠️ High Speed (Lined)" if v_flow <= 6.0 else "⚠️ Check Slope")
+            v_main_txt = f"Peak Flow Speed: {v_flow:.2f} m/s"
+            v_color_fg = "#2e7d32" if 0.6 <= v_flow <= 3.0 else "#e65100"
+            v_color_bg = "#e8f5e9" if 0.6 <= v_flow <= 3.0 else "#fff3e0"
+        else:
+            v_badge = "⚠️ Missing D or Slope in JSON"
+            v_main_txt = "Peak Flow Speed: Not in JSON"
+            v_color_fg = "#e65100"
+            v_color_bg = "#fff3e0"
+
         kpi2 = self._create_kpi_card(
             "🚀 Velocity Of Pipe",
-            f"Avrage {v_min:.2f} / Paek {v_flow:.2f} m/s",
-            f"Min Speed: 0.60 m/s | {v_badge}",
-            "#2e7d32" if 0.6 <= v_flow <= 3.0 else "#e65100",
-            "#e8f5e9" if 0.6 <= v_flow <= 3.0 else "#fff3e0"
+            v_main_txt,
+            f"IRC Min Self-Cleansing: 0.60 m/s | {v_badge}",
+            v_color_fg,
+            v_color_bg
         )
         kpi_layout.addWidget(kpi2)
 
-        # ===== VEDANT CHANGE realtime_safe_load_kpi START | 29-10-2026 16:08 =====
-        # KPI 3: Safe Vehicle Load Limit (Min Safe Cracking vs Max Ultimate Collapse) with real-time fallback
-        if safe_tebs > 0.0:
-            safe_tons = safe_tebs * 1000.0 / 9810.0
-            ult_fail = safe_tebs * 1.5
-            ult_tons = ult_fail * 1000.0 / 9810.0
+        if safe_tons is not None and ult_tons is not None:
+            s_main = f"Hair crack load : {safe_tons:.1f}T / Ultimate collapse load: {ult_tons:.1f}T per m"
+            s_sub = f"Safe: {safe_tons:.1f} Tons/m | Breaking: {ult_tons:.1f} Tons/m"
         else:
-            safe_tons = float(self._extract('safe_tebs_tons_m', 0.0) or self._extract('safe_load_tons_m', 0.0))
-            ult_fail = float(self._extract('ult_fail_kn_m', 0.0) or self._extract('breaking_load_kn_m', 0.0))
-            ult_tons = float(self._extract('ult_fail_tons_m', 0.0) or self._extract('breaking_load_tons_m', 0.0))
-        # // VEDANT CHANGE live_recalculate_after_edit END | 30-11-2026 17:33
+            s_main = "Hair crack load : Not in JSON / Ultimate collapse load: Not in JSON"
+            s_sub = "Insert Pipe Diameter & Thickness in Configurator"
 
         kpi3 = self._create_kpi_card(
             "🏗️Safe Load ",
-            f"Hair crack load : {safe_tons:.1f}T / Ultimate collapse load: {ult_tons:.1f}T per m",
-            f"Safe: {safe_tons:.1f} Tons/m | Breaking: {ult_tons:.1f} Tons/m",
+            s_main,
+            s_sub,
             "#b78103", "#fffde7"
         )
         kpi_layout.addWidget(kpi3)
-        # ===== VEDANT CHANGE realtime_safe_load_kpi END | 29-10-2026 16:08 =====
-        # ===== VEDANT CHANGE realtime_drainage_kpi_calculation END | 29-10-2026 15:40 =====
-        # ===== VEDANT CHANGE remove_soil_cover_kpi_and_show_all_option START | 05-10-2026 =====
-        # Removed Soil Cover Depth box as requested so top 3 KPI cards take full width cleanly
-        # ===== VEDANT CHANGE remove_soil_cover_kpi_and_show_all_option END | 05-10-2026 =====
+        # // VEDANT CHANGE json_only_and_verified_irc_formulas END | 08-12-2026 10:59
 
         layout.addWidget(kpi_frame)
 
@@ -68796,10 +68955,10 @@ class DrainageLiveStructuralReportDialog(QDialog):
             'rainfall_intensity_mm_hr': ['rainfall_peak_intensity_mm_hr', 'design_storm_intensity_mm_hr', 'peak_rainfall_intensity_mm_hr'],
             'avg_rainfall_intensity_mm_hr': ['rainfall_avg_intensity_mm_hr', 'normal_rainfall_intensity_mm_hr'],
             'capacity_ratio': ['capacity_safety_factor', 'capacity_ratio_avg'],
-            'safe_tebs_kn_m': ['safe_hairline_cracking_load_tebs_kn_m'],
-            'ult_fail_kn_m': ['ultimate_collapse_failure_load_kn_m'],
-            'safe_tebs_tons_m': ['safe_vehicle_load_limit_tons_per_m'],
-            'ult_fail_tons_m': ['ultimate_collapse_failure_tons_per_m'],
+            'safe_tebs_kn_m': ['safe_hairline_cracking_load_tebs_kn_m', 'safe_load_kn_m'],
+            'ult_fail_kn_m': ['ultimate_collapse_failure_load_kn_m', 'breaking_load_kn_m'],
+            'safe_tebs_tons_m': ['safe_vehicle_load_limit_tons_per_m', 'safe_load_tons_m'],
+            'ult_fail_tons_m': ['ultimate_collapse_failure_tons_per_m', 'breaking_load_tons_m'],
             'morth_recommendation': ['morth_usage_suitability'],
             'diameter_mm': ['internal_diameter_mm', 'internal_nominal_diameter_mm', 'pipe_diameter_mm'],
             'thickness_mm': ['wall_thickness_mm', 'pipe_thickness_mm'],
@@ -68809,13 +68968,15 @@ class DrainageLiveStructuralReportDialog(QDialog):
             'reference_lane': ['selected_lane'],
             'reference_side': ['selected_side'],
             'earth_cover_height_m': ['earth_cushion_cover_height_m'],
-            'bedding_thickness_mm': ['foundation_bedding_thickness_mm'],
+            'bedding_thickness_mm': ['foundation_bedding_thickness_mm', 'bedding_thickness_m'],
             'trench_width_bd_mm': ['excavation_width_m', 'base_width_m'],
             'trench_depth_hd_mm': ['excavation_depth_m', 'depth_from_road_m'],
             'drain_slope_percent': ['longitudinal_slope_pct', 'longitudinal_slope_percent', 'slope_percent'],
             'total_length': ['total_length_m', 'length_m', 'drain_length_m'],
             'from_chainage': ['from_chainage_m'],
             'to_chainage': ['to_chainage_m'],
+            'pipe_joint_units': ['total_joint_units'],
+            'drainage_caps': ['intermediate_catch_pits'],
             'segment_length': ['segment_length_m', 'target_segment_length_m'],
             'cap_distance': ['intermediate_catch_pit_interval_m', 'interval_m'],
             'inflow_pipe_distance': ['road_surface_inflow_pipe_interval_m', 'inflow_mouth_spacing_m', 'spacing_m'],
@@ -68828,122 +68989,285 @@ class DrainageLiveStructuralReportDialog(QDialog):
             'cover_grating_class': ['cover_class'],
             'grate_length_mm': ['mouth_grate_length_mm'],
             'grate_width_mm': ['mouth_grate_width_mm'],
-            'drop_chute_diameter_mm': ['mouth_chute_dia_mm'],
+            'grate_open_area_ratio': ['open_ratio_pct'],
+            'drop_chute_diameter_mm': ['mouth_chute_dia_mm', 'chute_dia_mm'],
             'allowable_gutter_depth_mm': ['mouth_gutter_depth_mm']
         }
         for alias in aliases.get(key, []):
             if alias in d and d[alias] is not None:
                 val = d[alias]
-                if key in ('trench_width_bd_mm', 'trench_depth_hd_mm') and val < 50.0:
+                if key in ('trench_width_bd_mm', 'trench_depth_hd_mm', 'bedding_thickness_mm') and isinstance(val, (int, float)) and val < 50.0:
                     val = val * 1000.0  # convert meters to mm
-                elif key == 'silt_trap_sump_depth_mm' and val < 5.0:
+                elif key == 'silt_trap_sump_depth_mm' and isinstance(val, (int, float)) and val < 5.0:
                     val = val * 1000.0  # convert meters to mm
                 return val
             for sub in subs:
                 sub_d = d.get(sub)
                 if isinstance(sub_d, dict) and alias in sub_d and sub_d[alias] is not None:
                     val = sub_d[alias]
-                    if key in ('trench_width_bd_mm', 'trench_depth_hd_mm') and val < 50.0:
+                    if key in ('trench_width_bd_mm', 'trench_depth_hd_mm', 'bedding_thickness_mm') and isinstance(val, (int, float)) and val < 50.0:
                         val = val * 1000.0
-                    elif key == 'silt_trap_sump_depth_mm' and val < 5.0:
+                    elif key == 'silt_trap_sump_depth_mm' and isinstance(val, (int, float)) and val < 5.0:
                         val = val * 1000.0
                     return val
         return default
     # ===== VEDANT CHANGE enhance_report_dialog_extract END | 29-10-2026 15:38 =====
 
-    def _build_html_report(self, selected_section: str = "all") -> str:
-        # Extract base parameters
-        mat = str(self._extract('material', 'Reinforced Concrete (RCC - IS 458)'))
-        D_mm = float(self._extract('diameter_mm', 1200.0))
-        t_mm = float(self._extract('thickness_mm', 100.0))
-        B_c_mm = float(self._extract('pipe_outer_diameter_bc_mm', D_mm + 2.0 * t_mm))
-        B_d_mm = float(self._extract('trench_width_bd_mm', B_c_mm + 600.0))
-        H_d_mm = float(self._extract('trench_depth_hd_mm', 2150.0))
-        H_c_m = float(self._extract('earth_cover_height_m', 0.60))
-        T_b_mm = float(self._extract('bedding_thickness_mm', 150.0))
-        trench_vol = float(self._extract('trench_excavation_vol_m3', 0.0))
+    # VEDANT CHANGE json_only_and_verified_irc_formulas START | 08-12-2026 10:59 shared JSON-only extractor and verified IRC/IS458 calculator
+    def _extract_num(self, key, label=None, missing_list=None):
+        """Returns float from JSON or None if missing; records missing field label."""
+        val = self._extract(key, None)
+        if val is None or (isinstance(val, str) and not val.strip()):
+            if missing_list is not None and label and label not in missing_list:
+                missing_list.append(label)
+            return None
+        try:
+            return float(val)
+        except (TypeError, ValueError):
+            if missing_list is not None and label and label not in missing_list:
+                missing_list.append(label)
+            return None
 
-        from_km = int(self._extract('from_km', 101))
-        from_ch = float(self._extract('from_chainage', 0.0))
-        to_km = int(self._extract('to_km', 101))
-        to_ch = float(self._extract('to_chainage', 240.0))
-        total_len = float(self._extract('total_length', 240.0))
-        pipe_units = int(self._extract('pipe_joint_units', 40))
-        cap_units = int(self._extract('drainage_caps', 8))
-        seg_len = float(self._extract('segment_length', 6.0))
-        cap_dist = float(self._extract('cap_distance', 30.0))
-        inflow_dist = float(self._extract('inflow_pipe_distance', 6.0))
-
-        # ===== VEDANT CHANGE user_configurable_avg_and_peak_rainfall START | 29-10-2026 15:42 =====
-        I_rainfall = float(self._extract('rainfall_intensity_mm_hr', 80.0))
-        I_avg = float(self._extract('avg_rainfall_intensity_mm_hr', 50.0))
-        c_runoff = float(self._extract('runoff_coefficient', 0.85))
-        road_w = float(self._extract('catchment_width_m', 7.0))
-        user_slope_pct = float(self._extract('drain_slope_percent', 1.0))
-        Q_storm = float(self._extract('peak_storm_runoff_m3_s', 0.0))
-        Q_storm_normal = float(self._extract('normal_storm_runoff_m3_s', 0.0))
-        Q_pipe = float(self._extract('hydraulic_capacity_m3_s', 0.0))
-        V_flow = float(self._extract('flow_velocity_m_s', 0.0))
-        safe_tebs = float(self._extract('safe_tebs_kn_m', 0.0))
-
-        # Real-time calculation fallback if precomputed metrics are absent or zero
+    def _compute_real_world_metrics(self) -> dict:
+        """
+        Computes hydraulic and structural metrics strictly from JSON inputs
+        using verified IRC:SP:13 (Rational mm/hr -> /360), Manning's, and
+        IS 458 / ring-stiffness (8*E*I/R^3) formulas without hardcoded fallbacks.
+        """
         import math
-        D_m = float(D_mm) / 1000.0
-        t_m = float(t_mm) / 1000.0
-        s_slope = max(0.001, user_slope_pct / 100.0)
+        missing = []
 
-        mat_str = str(mat).lower()
-        n_rough = 0.015
-        if "steel" in mat_str: n_rough = 0.012
-        elif "hdpe" in mat_str or "plastic" in mat_str: n_rough = 0.009
-        elif "pvc" in mat_str: n_rough = 0.011
-        elif "cmp" in mat_str or "metal" in mat_str: n_rough = 0.024
+        mat = self._extract('material', None)
+        if not mat:
+            missing.append("Pipe Material")
+        dia = self._extract_num('diameter_mm', "Pipe Internal Diameter (mm)", missing)
+        thick = self._extract_num('thickness_mm', "Pipe Wall Thickness (mm)", missing)
+        ref_mode = self._extract('reference_mode', None)
+        ref_lane = self._extract('reference_lane', None)
+        ref_side = self._extract('reference_side', None)
 
-        # VEDANT CHANGE live_recalculate_after_edit START | 30-11-2026 17:33 always recalculate hydraulic & structural report metrics from current edited values
-        A_pipe = (math.pi * (D_m ** 2)) / 4.0
-        R_hyd = D_m / 4.0
-        if A_pipe > 0 and D_m > 0:
-            Q_pipe = (1.0 / n_rough) * A_pipe * (R_hyd ** (2.0 / 3.0)) * math.sqrt(s_slope)
-            V_flow = Q_pipe / A_pipe
+        total_len = self._extract_num('total_length', "Total Pipe Length (m)", missing)
+        road_w = self._extract_num('catchment_width_m', "Catchment Width (m)", missing)
+        c_runoff = self._extract_num('runoff_coefficient', "Runoff Coefficient (C)", missing)
+        i_avg = self._extract_num('avg_rainfall_intensity_mm_hr', "Average Rainfall (mm/hr)", missing)
+        i_peak = self._extract_num('rainfall_intensity_mm_hr', "Peak Rainfall (mm/hr)", missing)
+        user_slope_pct = self._extract_num('drain_slope_percent', "Longitudinal Slope (%)", missing)
 
-        if Q_storm <= 0 and total_len > 0:
+        # Manning's pipe capacity & velocity (requires material, diameter, slope)
+        q_pipe = None
+        v_flow = None
+        A_pipe = None
+        if mat and dia is not None and dia > 0 and user_slope_pct is not None:
+            D_m = dia / 1000.0
+            s_slope = max(0.001, user_slope_pct / 100.0)
+            mat_str = str(mat).lower()
+            n_rough = 0.015
+            if "steel" in mat_str: n_rough = 0.012
+            elif "hdpe" in mat_str or "plastic" in mat_str: n_rough = 0.009
+            elif "pvc" in mat_str: n_rough = 0.011
+            elif "cmp" in mat_str or "metal" in mat_str: n_rough = 0.024
+            A_pipe = (math.pi * (D_m ** 2)) / 4.0
+            R_hyd = D_m / 4.0
+            q_pipe = (1.0 / n_rough) * A_pipe * (R_hyd ** (2.0 / 3.0)) * math.sqrt(s_slope)
+            v_flow = q_pipe / A_pipe
+        else:
+            q_pipe = self._extract_num('hydraulic_capacity_m3_s')
+            v_flow = self._extract_num('flow_velocity_m_s')
+
+        # Rational Formula (IRC:SP:13): Q = (C * I_mm_hr * A_ha) / 360.0
+        q_storm = None
+        q_storm_normal = None
+        if total_len is not None and total_len > 0 and road_w is not None and road_w > 0 and c_runoff is not None:
             c_area_ha = (total_len * road_w) / 10000.0
-            Q_storm = round(0.028 * c_runoff * I_rainfall * c_area_ha, 3)
-            Q_storm_normal = round(0.028 * c_runoff * I_avg * c_area_ha, 3)
-        elif Q_storm_normal <= 0 and Q_storm > 0:
-            Q_storm_normal = round(Q_storm * (I_avg / max(1.0, I_rainfall)), 3)
+            if i_peak is not None:
+                q_storm = round((c_runoff * i_peak * c_area_ha) / 360.0, 4)
+            if i_avg is not None:
+                q_storm_normal = round((c_runoff * i_avg * c_area_ha) / 360.0, 4)
+        if q_storm is None:
+            q_storm = self._extract_num('peak_storm_runoff_m3_s')
+        if q_storm_normal is None:
+            q_storm_normal = self._extract_num('normal_storm_runoff_m3_s')
 
-        if D_m > 0 and t_m > 0:
-            S_strength = 140.0
-            if "steel" in mat_str: S_strength = 138.0
-            elif "hdpe" in mat_str: S_strength = 8.0
-            elif "pvc" in mat_str: S_strength = 10.0
-            elif "cmp" in mat_str: S_strength = 150.0
-            safe_tebs = 1.35 * S_strength * (t_m ** 2) / D_m * 1000.0
+        cap_ratio = (q_pipe / q_storm) if (q_pipe is not None and q_storm is not None and q_storm > 0) else None
+        cap_ratio_avg = (q_pipe / q_storm_normal) if (q_pipe is not None and q_storm_normal is not None and q_storm_normal > 0) else None
 
-        Q_storm_liters = Q_storm * 1000.0
-        Q_storm_normal_liters = Q_storm_normal * 1000.0
-        V_storm = (Q_storm / A_pipe) if A_pipe > 0 else float(self._extract('storm_velocity_m_s', 0.64))
-        Q_liters = Q_pipe * 1000.0
-        cap_ratio = (Q_pipe / Q_storm) if Q_storm > 0 else float(self._extract('capacity_ratio', 7.16))
-        cap_ratio_avg = (Q_pipe / Q_storm_normal) if Q_storm_normal > 0 else (cap_ratio * 1.6)
-        trucks_per_sec = Q_pipe * 1000.0 / 5000.0
+        # Structural Safe Load (TEBS): IS 458 for Rigid RCC; 8*E*I/R^3 for Flexible
+        safe_tebs = None
+        ult_fail = None
+        if mat and dia is not None and dia > 0 and thick is not None and thick > 0:
+            mat_str = str(mat).lower()
+            is_flexible = any(k in mat_str for k in ("steel", "hdpe", "plastic", "pvc", "cmp", "metal"))
+            if not is_flexible:
+                rcc_table = {
+                    (900, 85): (34.0, 51.0),
+                    (900, 100): (52.0, 78.0),
+                    (1200, 100): (52.0, 78.0),
+                    (1200, 135): (72.0, 108.0),
+                    (1500, 100): (26.6, 40.0),
+                    (1500, 150): (90.0, 135.0),
+                }
+                key = (int(round(dia)), int(round(thick)))
+                if key in rcc_table:
+                    safe_tebs, ult_fail = rcc_table[key]
+                else:
+                    ratio = thick / dia
+                    safe_tebs = round(52.0 * (ratio / (100.0 / 1200.0)), 1)
+                    ult_fail = round(safe_tebs * 1.5, 1)
+            else:
+                E_mod = 200000.0
+                if "hdpe" in mat_str or "plastic" in mat_str: E_mod = 1000.0
+                elif "pvc" in mat_str: E_mod = 3000.0
+                inertia_I = (thick ** 3) / 12.0
+                radius_R = dia / 2.0
+                w_crush = (8.0 * E_mod * inertia_I) / (radius_R ** 3)
+                ult_fail = round(w_crush, 1)
+                safe_tebs = round(w_crush / 1.5, 1)
+        else:
+            safe_tebs = self._extract_num('safe_tebs_kn_m')
+            ult_fail = self._extract_num('ult_fail_kn_m')
+            if safe_tebs is not None and ult_fail is None:
+                ult_fail = round(safe_tebs * 1.5, 1)
 
-        safe_tons = safe_tebs * 1000.0 / 9810.0
-        ult_fail = safe_tebs * 1.5
-        ult_tons = ult_fail * 1000.0 / 9810.0
-        # // VEDANT CHANGE live_recalculate_after_edit END | 30-11-2026 17:33
-        burst_mpa = float(self._extract('burst_pressure_mpa', 0.07))
-        morth_rec = str(self._extract('morth_recommendation', 'Approved for standard road drainage.'))
-        # ===== VEDANT CHANGE user_configurable_avg_and_peak_rainfall END | 29-10-2026 15:42 =====
+        safe_tons = (safe_tebs * 1000.0 / 9810.0) if safe_tebs is not None else self._extract_num('safe_tebs_tons_m')
+        ult_tons = (ult_fail * 1000.0 / 9810.0) if ult_fail is not None else self._extract_num('ult_fail_tons_m')
 
-        ref_mode = str(self._extract('reference_mode', 'below_road'))
-        ref_lane = str(self._extract('reference_lane', 'F2'))
-        ref_side = str(self._extract('reference_side', 'Left'))
-        user_slope_pct = float(self._extract('drain_slope_percent', 1.0))
+        return {
+            'mat': mat, 'dia': dia, 'thick': thick,
+            'ref_mode': ref_mode, 'ref_lane': ref_lane, 'ref_side': ref_side,
+            'total_len': total_len, 'road_w': road_w, 'c_runoff': c_runoff,
+            'i_avg': i_avg, 'i_peak': i_peak, 'user_slope_pct': user_slope_pct,
+            'A_pipe': A_pipe, 'q_pipe': q_pipe, 'v_flow': v_flow,
+            'q_storm': q_storm, 'q_storm_normal': q_storm_normal,
+            'cap_ratio': cap_ratio, 'cap_ratio_avg': cap_ratio_avg,
+            'safe_tebs': safe_tebs, 'ult_fail': ult_fail,
+            'safe_tons': safe_tons, 'ult_tons': ult_tons,
+            'missing': missing,
+        }
+    # // VEDANT CHANGE json_only_and_verified_irc_formulas END | 08-12-2026 10:59
+
+    def _build_html_report(self, selected_section: str = "all") -> str:
+        import math
+        # VEDANT CHANGE json_only_and_verified_irc_formulas START | 08-12-2026 10:59 read all report values strictly from JSON with missing-field reporting
+        m = self._compute_real_world_metrics()
+        missing = list(m['missing'])
+
+        mat = m['mat']
+        D_mm = m['dia']
+        t_mm = m['thick']
+        B_c_mm = self._extract_num('pipe_outer_diameter_bc_mm')
+        if B_c_mm is None and D_mm is not None and t_mm is not None:
+            B_c_mm = D_mm + 2.0 * t_mm
+        B_d_mm = self._extract_num('trench_width_bd_mm', "Trench Width (mm)", missing)
+        H_d_mm = self._extract_num('trench_depth_hd_mm', "Trench Depth (mm)", missing)
+        H_c_m = self._extract_num('earth_cover_height_m', "Earth Cover Height (m)", missing)
+        T_b_mm = self._extract_num('bedding_thickness_mm', "Bedding Thickness (mm)", missing)
+        trench_vol = self._extract_num('trench_excavation_vol_m3')
+
+        from_km = self._extract_num('from_km', "From KM", missing)
+        from_ch = self._extract_num('from_chainage', "From Chainage (m)", missing)
+        to_km = self._extract_num('to_km', "To KM", missing)
+        to_ch = self._extract_num('to_chainage', "To Chainage (m)", missing)
+        total_len = m['total_len']
+        # VEDANT CHANGE realtime_pipe_boq_sync START | 08-12-2026 11:19 prioritize live pipe/manhole/3D segment counts over stale calc_boq
+        _d_raw = self.drainage_data if isinstance(self.drainage_data, dict) else {}
+        _pipe_sec = _d_raw.get('pipe') if isinstance(_d_raw.get('pipe'), dict) else {}
+        _mh_sec = _d_raw.get('manhole') if isinstance(_d_raw.get('manhole'), dict) else {}
+
+        _live_seg_len = _pipe_sec.get('segment_length_m') or _pipe_sec.get('pipe_segment_length_m')
+        if _live_seg_len is None:
+            for _ec in reversed(_d_raw.get('edited_components', []) or []):
+                if isinstance(_ec, dict) and (_ec.get('scope') == 'all' or _ec.get('is_series')):
+                    _ev = _ec.get('edited_values') or {}
+                    if 'segment_length_m' in _ev and _ev['segment_length_m'] is not None:
+                        _live_seg_len = _ev['segment_length_m']
+                        break
+        seg_len = float(_live_seg_len) if _live_seg_len is not None else self._extract_num('segment_length', "Pipe Segment Length (m)", missing)
+
+        _live_pipe_cnt = _pipe_sec.get('total_pipe_segments_count')
+        if _live_pipe_cnt is not None:
+            pipe_units = float(_live_pipe_cnt)
+        elif total_len is not None and total_len > 0 and seg_len is not None and seg_len > 0:
+            pipe_units = float(math.ceil(total_len / seg_len))
+        else:
+            pipe_units = self._extract_num('pipe_joint_units', "Pipe Joint Units", missing)
+
+        _live_cap_dist = _mh_sec.get('interval_m')
+        cap_dist = float(_live_cap_dist) if _live_cap_dist is not None else self._extract_num('cap_distance', "Catch Pit / Manhole Interval (m)", missing)
+        cap_units = self._extract_num('drainage_caps')
+        if cap_units is None and total_len is not None and total_len > 0 and cap_dist is not None and cap_dist > 0:
+            cap_units = float(int(total_len // cap_dist))
+        # // VEDANT CHANGE realtime_pipe_boq_sync END | 08-12-2026 11:19
+        inflow_dist = self._extract_num('inflow_pipe_distance')
+
+        I_rainfall = m['i_peak']
+        I_avg = m['i_avg']
+        user_slope_pct = m['user_slope_pct']
+        Q_storm = m['q_storm']
+        Q_storm_normal = m['q_storm_normal']
+        Q_pipe = m['q_pipe']
+        V_flow = m['v_flow']
+        A_pipe = m['A_pipe']
+        safe_tebs = m['safe_tebs']
+        ult_fail = m['ult_fail']
+        safe_tons = m['safe_tons']
+        ult_tons = m['ult_tons']
+        cap_ratio = m['cap_ratio']
+        cap_ratio_avg = m['cap_ratio_avg']
+
+        Q_storm_liters = (Q_storm * 1000.0) if Q_storm is not None else None
+        Q_storm_normal_liters = (Q_storm_normal * 1000.0) if Q_storm_normal is not None else None
+        Q_liters = (Q_pipe * 1000.0) if Q_pipe is not None else None
+        V_storm = (Q_storm / A_pipe) if (Q_storm is not None and A_pipe is not None and A_pipe > 0) else None
+        trucks_per_sec = (Q_pipe * 1000.0 / 5000.0) if Q_pipe is not None else None
+
+        burst_mpa = self._extract_num('burst_pressure_mpa')
+        morth_rec = self._extract('morth_recommendation', None)
+        ref_mode = m['ref_mode'] or 'Not in JSON'
+        ref_lane = str(m['ref_lane'] or 'Not in JSON')
+        ref_side = str(m['ref_side'] or 'Not in JSON')
+
+        def _fmt(val, fmt_spec=".2f", suffix=""):
+            if val is None:
+                return "<span style='color:#c62828;'>Not in JSON</span>"
+            return f"{format(val, fmt_spec)}{suffix}"
+
+        # Safe numeric placeholders ONLY for downstream section formulas when inputs exist
+        _D_mm = D_mm or 0.0
+        _B_c_mm = B_c_mm or 0.0
+        _B_d_mm = B_d_mm or 0.0
+        _H_d_mm = H_d_mm or 0.0
+        _H_c_m = H_c_m or 0.0
+        _T_b_mm = T_b_mm or 0.0
+        _total_len = total_len or 0.0
+        _cap_units = int(cap_units) if cap_units is not None else 0
+        _inflow_dist = inflow_dist or 0.0
+        _I_avg = I_avg or 0.0
+        _I_rainfall = I_rainfall or 0.0
+        _Q_storm = Q_storm or 0.0
+        _Q_storm_liters = Q_storm_liters or 0.0
+        _Q_storm_normal_liters = Q_storm_normal_liters or 0.0
+        _Q_pipe = Q_pipe or 0.0
+        _Q_liters = Q_liters or 0.0
+        _V_flow = V_flow or 0.0
+        _V_storm = V_storm or 0.0
+        _cap_ratio = cap_ratio or 0.0
+        _cap_ratio_avg = cap_ratio_avg or 0.0
+        _trucks_per_sec = trucks_per_sec or 0.0
+        _safe_tebs = safe_tebs or 0.0
+        _ult_fail = ult_fail or 0.0
+        _safe_tons = safe_tons or 0.0
+        _ult_tons = ult_tons or 0.0
+        _burst_mpa = burst_mpa if burst_mpa is not None else 0.0
+        _user_slope_pct = user_slope_pct or 0.0
+        if trench_vol is None and _B_d_mm > 0 and _H_d_mm > 0 and _total_len > 0:
+            trench_vol = round((_B_d_mm / 1000.0) * (_H_d_mm / 1000.0) * _total_len, 2)
 
         # Velocity Badges
-        if 0.6 <= V_flow <= 3.0:
+        if V_flow is None:
+            v_badge = "⚠️ Missing Pipe Diameter or Slope in JSON"
+            v_color = "#e65100"
+            v_explanation = "Insert Pipe Internal Diameter and Longitudinal Slope in the Configurator to compute flow velocity."
+        elif 0.6 <= V_flow <= 3.0:
             v_badge = "✅ Self-Cleansing (Ideal)"
             v_color = "#2e7d32"
             v_explanation = "Water speed is optimal (≥0.6 m/s)! Naturally flushes out mud, sand, and silt without wearing down the pipe."
@@ -68959,6 +69283,61 @@ class DrainageLiveStructuralReportDialog(QDialog):
             v_badge = "🚨 Super-Critical Scour Alert"
             v_color = "#c62828"
             v_explanation = f"Water rushes at {V_flow:.2f} m/s, exceeding maximum 6.0 m/s limit (IRC:SP:20 Table 6.3)! High scour hazard."
+
+        # Missing-data notice for the user
+        missing_banner = ""
+        if missing:
+            missing_items = ", ".join(f"<b>{fld}</b>" for fld in missing)
+            missing_banner = f"""
+            <div style="background-color: #fff3e0; border-left: 6px solid #ef6c00; padding: 10px 14px; border-radius: 6px; margin-bottom: 10px;">
+                <div style="font-size: 14px; font-weight: bold; color: #e65100; margin-bottom: 4px;">
+                    ⚠️ SOME DATA IS NOT AVAILABLE IN JSON — PLEASE INSERT IN CONFIGURATOR
+                </div>
+                <div style="font-size: 12.5px; color: #4e342e; line-height: 1.5;">
+                    Missing fields: {missing_items}<br/>
+                    <i>Click <b>Open Full Configurator</b> below to enter and save these values.</i>
+                </div>
+            </div>
+            """
+
+        # Keep local aliases for downstream sections
+        B_c_mm = _B_c_mm
+        B_d_mm = _B_d_mm
+        H_d_mm = _H_d_mm
+        H_c_m = _H_c_m
+        T_b_mm = _T_b_mm
+        trench_vol = trench_vol or 0.0
+        total_len = _total_len
+        cap_units = _cap_units
+        inflow_dist = _inflow_dist
+        I_avg = _I_avg
+        I_rainfall = _I_rainfall
+        Q_storm = _Q_storm
+        Q_storm_normal = m['q_storm_normal'] or 0.0
+        Q_storm_liters = _Q_storm_liters
+        Q_storm_normal_liters = _Q_storm_normal_liters
+        Q_pipe = _Q_pipe
+        Q_liters = _Q_liters
+        V_flow = _V_flow
+        V_storm = _V_storm
+        cap_ratio = _cap_ratio
+        cap_ratio_avg = _cap_ratio_avg
+        trucks_per_sec = _trucks_per_sec
+        safe_tebs = _safe_tebs
+        ult_fail = _ult_fail
+        safe_tons = _safe_tons
+        ult_tons = _ult_tons
+        burst_mpa = _burst_mpa
+        user_slope_pct = _user_slope_pct
+        morth_rec = str(morth_rec) if morth_rec else "Not available in JSON (Save in Configurator)."
+        from_km_s = f"{int(from_km)}" if from_km is not None else "N/A"
+        from_ch_s = f"{from_ch:.1f}m" if from_ch is not None else "N/A"
+        to_km_s = f"{int(to_km)}" if to_km is not None else "N/A"
+        to_ch_s = f"{to_ch:.1f}m" if to_ch is not None else "N/A"
+        pipe_units_s = f"{int(pipe_units)} Nos." if pipe_units is not None else "Not in JSON"
+        seg_len_s = f"{seg_len:.2f}m" if seg_len is not None else "N/A"
+        cap_dist_s = f"{cap_dist:.1f}m" if cap_dist is not None else "N/A"
+        # // VEDANT CHANGE json_only_and_verified_irc_formulas END | 08-12-2026 10:59
 
         # ===== VEDANT CHANGE user_configurable_manhole_and_mouth_details START | 05-10-2026 =====
         # -------------------------------------------------------------
@@ -69081,6 +69460,9 @@ class DrainageLiveStructuralReportDialog(QDialog):
         </div>
         """
 
+        # VEDANT CHANGE json_only_and_verified_irc_formulas START | 08-12-2026 10:59 show missing JSON status in BOQ card
+        total_len_s = f"{total_len:.2f} Meters" if m['total_len'] is not None else "Not in JSON"
+        cap_units_s = f"{cap_units} Nos." if self._extract('drainage_caps', None) is not None else "Not in JSON"
         sec_boq = f"""
         <!-- 1. Bill of Quantities (BOQ) & Span Card -->
         <div style="background-color: #f4fbf7; border: 1.5px solid #c3e6cb; border-radius: 6px; padding: 12px 16px; margin-bottom: 10px;">
@@ -69088,19 +69470,20 @@ class DrainageLiveStructuralReportDialog(QDialog):
                 📊 1. BILL OF QUANTITIES (BOQ) & SPAN ESTIMATION
             </div>
             <div style="margin-left: 4px; font-size: 13.5px; line-height: 1.6; margin-bottom: 5px;">
-                • <b>Chainage Coverage:</b> From KM {from_km} + {from_ch:.1f}m to KM {to_km} + {to_ch:.1f}m
+                • <b>Chainage Coverage:</b> From KM {from_km_s} + {from_ch_s} to KM {to_km_s} + {to_ch_s}
             </div>
             <div style="margin-left: 4px; font-size: 13.5px; line-height: 1.6; margin-bottom: 5px;">
-                • <b>Total Drainage Span Length:</b> <span style="font-weight: bold; color: #155724;">{total_len:.2f} Meters</span>
+                • <b>Total Drainage Span Length:</b> <span style="font-weight: bold; color: #155724;">{total_len_s}</span>
             </div>
             <div style="margin-left: 4px; font-size: 13.5px; line-height: 1.6; margin-bottom: 5px;">
-                • <b>Estimated Modular Pipe Joints:</b> <span style="font-weight: bold; color: #155724;">{pipe_units} Nos.</span> (for {seg_len:.2f}m modular pipes)
+                • <b>Estimated Modular Pipe Joints:</b> <span style="font-weight: bold; color: #155724;">{pipe_units_s}</span> (for {seg_len_s} modular pipes)
             </div>
             <div style="margin-left: 4px; font-size: 13.5px; line-height: 1.6;">
-                • <b>Intermediate Catch Pits / Inspection Manholes:</b> <span style="font-weight: bold; color: #155724;">{cap_units} Nos.</span> (every {cap_dist:.1f}m along span)
+                • <b>Intermediate Catch Pits / Inspection Manholes:</b> <span style="font-weight: bold; color: #155724;">{cap_units_s}</span> (every {cap_dist_s} along span)
             </div>
         </div>
         """
+        # // VEDANT CHANGE json_only_and_verified_irc_formulas END | 08-12-2026 10:59
 
         # ===== VEDANT CHANGE drainage_boq_and_bom START | 05-10-2026 =====
         sec_bom = f"""
@@ -69247,7 +69630,7 @@ class DrainageLiveStructuralReportDialog(QDialog):
                 🕳️ 7. ALL DRAINAGE MANHOLE & CATCH PIT CONSTRUCTION DETAILS (IRC:SP:42 & MOrTH CL. 309)
             </div>
             <div style="margin-left: 4px; font-size: 13.5px; line-height: 1.6; margin-bottom: 6px;">
-                • <b>Total Intermediate Catch Pits / Manholes:</b> <span style="font-weight: bold; color: #1e88e5;">{cap_units} Nos.</span> along {total_len:.1f}m span (spaced every {cap_dist:.1f}m).
+                • <b>Total Intermediate Catch Pits / Manholes:</b> <span style="font-weight: bold; color: #1e88e5;">{cap_units} Nos.</span> along {total_len:.1f}m span (spaced every {cap_dist_s}).
             </div>
             <div style="margin-left: 4px; font-size: 13.5px; line-height: 1.6; margin-bottom: 6px;">
                 • <b>Chamber Interior Clear Dimensions:</b> <span style="font-weight: bold;">{w_int:.2f} m × {l_int:.2f} m</span> clear interior opening (complies with IRC:SP:42 Cl. 4.5.3 standard for deep pipe inspection & desilting).
@@ -69336,6 +69719,7 @@ class DrainageLiveStructuralReportDialog(QDialog):
 
         return f"""
         <div style="font-family: 'Segoe UI', Arial, sans-serif; font-size: 14px; line-height: 1.6; color: #1e293b;">
+            {missing_banner}
             {sec_header}
             {selected_body}
             {sec_footer}

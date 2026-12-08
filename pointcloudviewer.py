@@ -6167,6 +6167,17 @@ class PointCloudViewer(ApplicationUI):
         from PyQt5.QtWidgets import QApplication
 
         norm_path = os.path.normpath(layer_path)
+        # VEDANT CHANGE construction_eye_switch_mode START | 08-12-2026 10:11 switch UI to construction mode when opening material eye
+        self.current_construction_layer_path = norm_path
+        self.construction_layer_info = {
+            'folder': norm_path,
+            'name': original_layer_name or os.path.basename(norm_path)
+        }
+        if hasattr(self, 'switch_to_construction_mode'):
+            self.switch_to_construction_mode()
+        if hasattr(self, 'scale_section') and self.scale_section:
+            self.scale_section.setVisible(True)
+        # // VEDANT CHANGE construction_eye_switch_mode END | 08-12-2026 10:11
         config_path = os.path.join(norm_path, "material_construction_config.json")
         if not os.path.exists(config_path):
             if hasattr(self, 'message_text') and self.message_text:
@@ -6216,7 +6227,16 @@ class PointCloudViewer(ApplicationUI):
                 actors_before.add(actors_coll.GetNextActor())
 
         self.material_configs = []
-        self.material_items = []
+        # VEDANT CHANGE construction_eye_populate_material_list START | 08-12-2026 10:19 populate material UI list entries for all materials in layer
+        if hasattr(self, 'material_items'):
+            for old_item in self.material_items:
+                if isinstance(old_item, dict) and old_item.get('container') is not None:
+                    old_item['container'].setParent(None)
+                    old_item['container'].deleteLater()
+            self.material_items.clear()
+        else:
+            self.material_items = []
+        # // VEDANT CHANGE construction_eye_populate_material_list END | 08-12-2026 10:19
         for material_record in source_materials:
             name = material_record.get('material_line_name', material_record.get('name', 'Material'))
             folder_name = str(material_record.get('material_line_folder', material_record.get('folder_name', name))).strip()
@@ -6234,11 +6254,22 @@ class PointCloudViewer(ApplicationUI):
                 'path': os.path.join(norm_path, folder_name)
             }
             self.material_configs.append(mat_cfg)
-            self.material_items.append({
-                'folder': folder_name,
-                'name': name,
-                'data': material_record
-            })
+            # VEDANT CHANGE construction_eye_populate_material_list START | 08-12-2026 10:19 add UI entry for each material line
+            if hasattr(self, 'create_material_line_entry'):
+                self.create_material_line_entry(mat_cfg)
+                if self.material_items:
+                    checkbox = self.material_items[-1].get('checkbox')
+                    if checkbox:
+                        checkbox.blockSignals(True)
+                        checkbox.setChecked(True)
+                        checkbox.blockSignals(False)
+            else:
+                self.material_items.append({
+                    'folder': folder_name,
+                    'name': name,
+                    'data': material_record
+                })
+            # // VEDANT CHANGE construction_eye_populate_material_list END | 08-12-2026 10:19
 
         for material_index in range(len(self.material_configs)):
             self.load_and_draw_material_filling(material_index)
@@ -26292,6 +26323,11 @@ class PointCloudViewer(ApplicationUI):
                         curr_cfg = dict(target_dc.get('manhole', {}))
                         dlg = ManholeComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
 
+                    # VEDANT CHANGE saddle_actor_edit_and_json_save START | 08-12-2026 12:48 open saddle edit dialog for selected saddle actor
+                    elif getattr(act, '_is_pipeline_saddle_actor', False) and hasattr(self, '_build_pipeline_saddle_edit_dialog'):
+                        dlg = self._build_pipeline_saddle_edit_dialog(act)
+                    # // VEDANT CHANGE saddle_actor_edit_and_json_save END | 08-12-2026 12:48
+
                     # 8. Pipe Conduit / Spun Pipe / Coupler
                     else:
                         # ===== VEDANT CHANGE isolate_shoulder_and_toe_drain_pipe_edits START | 12-11-2026 10:55 load toe or shoulder pipe config independently =====
@@ -38348,6 +38384,11 @@ class PointCloudViewer(ApplicationUI):
                         curr_cfg = dict(target_dc.get('manhole', {}))
                         dlg = ManholeComponentEditDialog(current_config=curr_cfg, target_slot=act, parent=self)
 
+                    # VEDANT CHANGE saddle_actor_edit_and_json_save START | 08-12-2026 12:48 open saddle edit dialog for selected saddle actor
+                    elif getattr(act, '_is_pipeline_saddle_actor', False) and hasattr(self, '_build_pipeline_saddle_edit_dialog'):
+                        dlg = self._build_pipeline_saddle_edit_dialog(act)
+                    # // VEDANT CHANGE saddle_actor_edit_and_json_save END | 08-12-2026 12:48
+
                     # 8. Pipe Conduit / Spun Pipe / Coupler
                     else:
                         # ===== VEDANT CHANGE isolate_shoulder_and_toe_drain_pipe_edits START | 12-11-2026 10:55 load toe or shoulder pipe config independently =====
@@ -39775,6 +39816,12 @@ class PointCloudViewer(ApplicationUI):
                 QMessageBox.warning(self, "Save Error", "Could not locate pipeline configuration file to save changes.")
                 return
 
+            # VEDANT CHANGE saddle_actor_edit_and_json_save START | 08-12-2026 12:48 handle saddle actor edit before drawn_pipe_ check
+            if getattr(target_slot, '_is_pipeline_saddle_actor', False) and hasattr(self, '_update_pipeline_saddle_from_edit'):
+                self._update_pipeline_saddle_from_edit(config_result, pipe_json)
+                return
+            # // VEDANT CHANGE saddle_actor_edit_and_json_save END | 08-12-2026 12:48
+
             # VEDANT CHANGE drawn_pipeline_edit_and_side_distance START | 30-11-2026 12:04 update drawn_pipeline record in pipe_connections and re-render actors
             if (getattr(target_slot, '_is_drawn_pipeline_actor', False) or str(getattr(target_slot, '_pipe_connection_id', '')).startswith('drawn_pipe_')) and hasattr(self, '_update_drawn_pipeline_from_edit'):
                 self._update_drawn_pipeline_from_edit(config_result, pipe_json)
@@ -39957,7 +40004,19 @@ class PointCloudViewer(ApplicationUI):
                             p_cfg["outer_diameter_mm"] = out_d
                             target_dc["pipe_outer_diameter_bc_mm"] = out_d
                         if "segment_length_m" in values:
-                            p_cfg["segment_length_m"] = float(values["segment_length_m"])
+                            # VEDANT CHANGE realtime_pipe_boq_sync START | 08-12-2026 11:19 sync calc_boq segment_length and pipe_joint_units when 3D pipe length is edited
+                            _new_seg_len = float(values["segment_length_m"])
+                            p_cfg["segment_length_m"] = _new_seg_len
+                            _boq_d = target_dc.get("calc_boq")
+                            if isinstance(_boq_d, dict) and _new_seg_len > 0:
+                                _boq_d["segment_length"] = _new_seg_len
+                                _tot_l = float(_boq_d.get("total_length") or (target_dc.get("alignment") or {}).get("total_length_m") or 0.0)
+                                if _tot_l > 0:
+                                    import math as _m_boq
+                                    _est_u = int(_m_boq.ceil(_tot_l / _new_seg_len))
+                                    _boq_d["pipe_joint_units"] = _est_u
+                                    p_cfg["total_joint_units"] = _est_u
+                            # // VEDANT CHANGE realtime_pipe_boq_sync END | 08-12-2026 11:19
                         if "material" in values:
                             p_cfg["material"] = str(values["material"])
                             target_dc["material"] = str(values["material"])
@@ -71925,6 +71984,30 @@ class PointCloudViewer(ApplicationUI):
                 # ===== VEDANT CHANGE connected_pipe_clash_of_clans_selection END | 30-10-2026 16:42 =====
                 self.renderer.AddActor(p_act)
                 current_actors.append(p_act)
+            # VEDANT CHANGE multi_pipeline_red_line_blue_dot START | 08-12-2026 11:56 render red line and blue dot for culvert pipeline in pipelayer
+            try:
+                _is_pipelayer_folder = bool(
+                    layer_path and (
+                        os.path.exists(os.path.join(layer_path, 'pipeline_material_config.json'))
+                        or 'pipeline' in os.path.normpath(layer_path).lower().split(os.sep)
+                    )
+                )
+                if _is_pipelayer_folder and hasattr(self, '_render_pipeline_side_line_and_blue_dot'):
+                    _c0, _, _, _z0 = get_road_frame_at(start_ch_rel)
+                    _c1, _, _, _z1 = get_road_frame_at(end_ch_rel)
+                    _p0 = np.array([float(_c0[0]), float(_c0[1]), float(get_pipe_axis_z_at(start_ch_rel, _z0))], dtype=float)
+                    _p1 = np.array([float(_c1[0]), float(_c1[1]), float(get_pipe_axis_z_at(end_ch_rel, _z1))], dtype=float)
+                    _culv_id = str(drainage_data.get('asset_id') or f"culvert_{os.path.basename(os.path.normpath(layer_path))}")
+                    _culv_name = str(drainage_data.get('asset_name') or os.path.basename(os.path.normpath(layer_path)))
+                    _tp_name = os.path.basename(os.path.normpath(layer_path))
+                    _side_acts = self._render_pipeline_side_line_and_blue_dot(
+                        [_p0, _p1], _culv_id, _culv_name, _tp_name, layer_path, r_out_side=r_out
+                    )
+                    if _side_acts:
+                        current_actors.extend(_side_acts)
+            except Exception as _culv_side_err:
+                print(f"Error rendering culvert side red line/blue dot: {_culv_side_err}")
+            # // VEDANT CHANGE multi_pipeline_red_line_blue_dot END | 08-12-2026 11:56
         # ===== VEDANT CHANGE individual_component_selection_highlight END | 14-10-2026 =====
 
         # -------------------------------------------------------------
@@ -74737,15 +74820,20 @@ def diggingindesign(cls):
         self.digging_polygon_points = []
         self.digging_history = []
 
-        # Clear prior measurement actors from screen
+        # VEDANT CHANGE keep_existing_pipeline_red_line_blue_dot START | 08-12-2026 12:26 clear only temporary drawing actors without removing saved pipeline red lines/blue dots
         if hasattr(self, 'measurement_actors') and self.measurement_actors:
+            kept = []
             for act in list(self.measurement_actors):
+                if act and getattr(act, '_is_drawn_pipeline_actor', False):
+                    kept.append(act)
+                    continue
                 if act and hasattr(self, 'renderer') and self.renderer:
                     try:
                         self.renderer.RemoveActor(act)
                     except Exception:
                         pass
-            self.measurement_actors = []
+            self.measurement_actors = kept
+        # // VEDANT CHANGE keep_existing_pipeline_red_line_blue_dot END | 08-12-2026 12:26
 
         self.is_digging_polygon_mode = True
         self.current_measurement = 'digging_polygon'
@@ -74996,15 +75084,20 @@ def diggingindesign(cls):
         self.digging_polygon_points = []
         self.digging_history = []
 
-        # Clear prior measurement actors from screen
+        # VEDANT CHANGE keep_existing_pipeline_red_line_blue_dot START | 08-12-2026 12:26 clear only temporary drawing actors without removing saved pipeline red lines/blue dots
         if hasattr(self, 'measurement_actors') and self.measurement_actors:
+            kept = []
             for act in list(self.measurement_actors):
+                if act and getattr(act, '_is_drawn_pipeline_actor', False):
+                    kept.append(act)
+                    continue
                 if act and hasattr(self, 'renderer') and self.renderer:
                     try:
                         self.renderer.RemoveActor(act)
                     except Exception:
                         pass
-            self.measurement_actors = []
+            self.measurement_actors = kept
+        # // VEDANT CHANGE keep_existing_pipeline_red_line_blue_dot END | 08-12-2026 12:26
 
         self.is_digging_line_mode = True
         self.is_digging_polygon_mode = False
@@ -76535,6 +76628,8 @@ def diggingindesign(cls):
         return {
             'route_points': [[round(float(c), 3) for c in pt] for pt in route_pts],
             'junction_point': [round(float(c), 3) for c in p_to_adj],
+            'from_dir': [round(float(br_dir[0]), 5), round(float(br_dir[1]), 5), 0.0],
+            'main_dir': [round(float(main_dir[0]), 5), round(float(main_dir[1]), 5), 0.0],
             'angle_deg': round(angle_deg, 1),
             'fitting_type': fitting_type,
         }
@@ -76546,8 +76641,10 @@ def diggingindesign(cls):
         from assetslibrary import create_branch_pipe_polydata, _make_pipe_hollow, create_library_asset_actor
 
         # VEDANT CHANGE pipeline_line_draw_cursor_mode START | 30-11-2026 10:46 render drawn_pipeline using exact library asset actors
-        if conn_rec.get('mode') == 'drawn_pipeline' and hasattr(self, 'render_drawn_pipeline_actors'):
+        # VEDANT CHANGE drawn_pipeline_restore_robustness START | 08-12-2026 12:07 also route drawn_pipe_ IDs to render_drawn_pipeline_actors
+        if (conn_rec.get('mode') == 'drawn_pipeline' or str(conn_rec.get('id', '')).startswith('drawn_pipe_')) and hasattr(self, 'render_drawn_pipeline_actors'):
             return self.render_drawn_pipeline_actors(conn_rec)
+        # // VEDANT CHANGE drawn_pipeline_restore_robustness END | 08-12-2026 12:07
         # // VEDANT CHANGE pipeline_line_draw_cursor_mode END | 30-11-2026 10:46
 
         # VEDANT CHANGE add_angle_segment_and_material_match START | 27-11-2026 11:38 restore angle_only fitting actor with matching material color
@@ -76589,13 +76686,62 @@ def diggingindesign(cls):
         app = vtk.vtkAppendPolyData()
         has_geo = False
 
+        # VEDANT CHANGE angle_mouth_flush_connect START | 08-12-2026 11:56 align angle fitting coaxially with branch pipe mouth end
+        from_dir_raw = conn_rec.get('from_dir')
         for i in range(len(route_pts) - 1):
             p_a = np.array(route_pts[i], dtype=float)
             p_b = np.array(route_pts[i + 1], dtype=float)
+            seg_vec = p_b - p_a
+            seg_len = float(np.linalg.norm(seg_vec))
+            if i == 0 and seg_len > 1e-4:
+                u_leg = seg_vec / seg_len
+                if from_dir_raw and len(from_dir_raw) >= 2:
+                    u_from = np.array([float(from_dir_raw[0]), float(from_dir_raw[1]), 0.0], dtype=float)
+                    nf = float(np.linalg.norm(u_from))
+                    u_from = (u_from / nf) if nf > 1e-6 else u_leg
+                else:
+                    u_from = u_leg
+                dot_mouth = float(np.clip(np.dot(u_from[:2], u_leg[:2]), -1.0, 1.0))
+                if dot_mouth < 0.995 and seg_len > r_out * 1.2 and hasattr(self, '_build_dynamic_angle_bend_actor'):
+                    d_elbow = min(max(r_out * 2.2, 0.55), seg_len * 0.45)
+                    p_elbow = p_a + u_leg * d_elbow
+                    elbow_act = self._build_dynamic_angle_bend_actor(
+                        p_a, u_from, p_elbow, u_leg, r_out, r_in, pipe_color=(0.72, 0.74, 0.76)
+                    )
+                    if elbow_act is not None and elbow_act.GetMapper() is not None:
+                        elbow_act.GetMapper().Update()
+                        elbow_pd = elbow_act.GetMapper().GetInput()
+                        if elbow_pd is not None and elbow_pd.GetNumberOfPoints() > 0:
+                            app.AddInputData(elbow_pd)
+                            has_geo = True
+                            p_a = p_elbow
+                else:
+                    # Coaxial socket collar at mouth end p_a
+                    u_perp0 = np.cross(np.array([0.0, 0.0, 1.0]), u_from)
+                    n_p0 = float(np.linalg.norm(u_perp0))
+                    u_perp0 = (u_perp0 / n_p0) if n_p0 > 1e-5 else np.array([1.0, 0.0, 0.0])
+                    u_up0 = np.cross(u_from, u_perp0)
+                    c0 = _make_pipe_hollow(r_out * 1.16, r_in, min(0.45, max(0.20, r_out * 1.1)), 'x')
+                    m0 = vtk.vtkMatrix4x4()
+                    for r_i in range(3):
+                        m0.SetElement(r_i, 0, float(u_from[r_i]))
+                        m0.SetElement(r_i, 1, float(u_perp0[r_i]))
+                        m0.SetElement(r_i, 2, float(u_up0[r_i]))
+                        m0.SetElement(r_i, 3, float(p_a[r_i]))
+                    m0.SetElement(3, 3, 1.0)
+                    tf0 = vtk.vtkTransform()
+                    tf0.SetMatrix(m0)
+                    tff0 = vtk.vtkTransformPolyDataFilter()
+                    tff0.SetInputData(c0)
+                    tff0.SetTransform(tf0)
+                    tff0.Update()
+                    app.AddInputData(tff0.GetOutput())
+                    has_geo = True
             seg_pd = create_branch_pipe_polydata(p_a, p_b, r_out, r_in)
             if seg_pd is not None:
                 app.AddInputData(seg_pd)
                 has_geo = True
+        # // VEDANT CHANGE angle_mouth_flush_connect END | 08-12-2026 11:56
 
         # Add hollow fitting collar at the junction point (and any intermediate bend)
         for j_idx in range(1, len(route_pts)):
@@ -76791,8 +76937,13 @@ def diggingindesign(cls):
                 if not isinstance(data, dict):
                     continue
                 conns = data.get('pipe_connections') or (data.get('design') or {}).get('pipe_connections') or []
+                # VEDANT CHANGE drawn_pipeline_restore_robustness START | 08-12-2026 12:07 accept vertex_coordinates and isolate per-connection errors
                 for c_rec in conns:
-                    if isinstance(c_rec, dict) and (c_rec.get('route_points') or c_rec.get('junction_point')):
+                    if not isinstance(c_rec, dict):
+                        continue
+                    if not (c_rec.get('route_points') or c_rec.get('vertex_coordinates') or c_rec.get('junction_point')):
+                        continue
+                    try:
                         cid = c_rec.get('id')
                         if cid and cid in seen_ids:
                             continue
@@ -76801,7 +76952,14 @@ def diggingindesign(cls):
                             continue
                         if cid:
                             seen_ids.add(cid)
+                        # VEDANT CHANGE multi_pipeline_red_line_blue_dot START | 08-12-2026 11:56 preserve pipelayer path on restored pipe connections
+                        if os.path.basename(jp) == 'pipeline_material_config.json' and not c_rec.get('target_pipelayer_path'):
+                            c_rec['target_pipelayer_path'] = os.path.dirname(jp)
+                        # // VEDANT CHANGE multi_pipeline_red_line_blue_dot END | 08-12-2026 11:56
                         self.render_pipe_connection_actor(c_rec)
+                    except Exception as c_err:
+                        print(f"Error restoring pipe connection {c_rec.get('id', '')} from {jp}: {c_err}")
+                # // VEDANT CHANGE drawn_pipeline_restore_robustness END | 08-12-2026 12:07
             except Exception as e:
                 print(f"Error restoring pipe connections from {jp}: {e}")
 
@@ -76965,6 +77123,7 @@ def diggingindesign(cls):
                 'r_out_m': round(fp['r_out'], 4),
                 'r_in_m': round(fp['r_in'], 4),
                 'route_points': rt['route_points'],
+                'from_dir': rt.get('from_dir'),
                 'junction_point': rt['junction_point'],
                 'updated_at': datetime.now().isoformat(),
             }
@@ -77233,6 +77392,7 @@ def diggingindesign(cls):
             'from_point': r_pts[0],
             'junction_point': rt['junction_point'],
             'route_points': r_pts,
+            'from_dir': rt.get('from_dir'),
             'updated_at': datetime.now().isoformat(),
         }
         # ===== VEDANT CHANGE editable_pipe_connect_and_branch_auto_order END | 26-11-2026 12:20 =====
@@ -77336,9 +77496,8 @@ def diggingindesign(cls):
         else:
             u1 = np.array([0.0, 1.0, 0.0])
 
-        # VEDANT CHANGE add_angle_trim_space_and_elbow_only START | 27-11-2026 12:20 use corner midpoint as Bezier control point so bend stays strictly inside corner
-        # Compute corner control point strictly at the intersection/midpoint of the two pipe ends (never overshooting outside)
-        p1 = (p0 + p2) / 2.0
+        # VEDANT CHANGE angle_mouth_flush_connect START | 08-12-2026 11:56 use cubic Bezier tangents so both mouth ends connect coaxially with zero diagonal cut
+        p1 = None
         chord = float(np.linalg.norm(p2[:2] - p0[:2]))
         det = float(u0[0] * u1[1] - u0[1] * u1[0])
         if abs(det) > 1e-4:
@@ -77347,11 +77506,22 @@ def diggingindesign(cls):
             t_val = float((rhs[0] * u0[1] - rhs[1] * u0[0]) / det)
             if 0.0 <= s_val <= max(chord * 1.5, 2.5) and 0.0 <= t_val <= max(chord * 1.5, 2.5):
                 p1 = np.array([p0[0] + s_val * u0[0], p0[1] + s_val * u0[1], 0.5 * (p0[2] + p2[2])], dtype=float)
-        # // VEDANT CHANGE add_angle_trim_space_and_elbow_only END | 27-11-2026 12:20
 
-        # Sample quadratic Bezier curve from p0 to p2
         ts = np.linspace(0.0, 1.0, n_steps)
-        curve_pts = [((1.0 - t) ** 2) * p0 + 2.0 * (1.0 - t) * t * p1 + (t ** 2) * p2 for t in ts]
+        if p1 is not None:
+            curve_pts = [((1.0 - t) ** 2) * p0 + 2.0 * (1.0 - t) * t * p1 + (t ** 2) * p2 for t in ts]
+        else:
+            d_ctrl = max(r_out * 1.1, chord * 0.35)
+            c1 = p0 + u0 * d_ctrl
+            c2 = p2 - u1 * d_ctrl
+            curve_pts = [
+                ((1.0 - t) ** 3) * p0
+                + 3.0 * ((1.0 - t) ** 2) * t * c1
+                + 3.0 * (1.0 - t) * (t ** 2) * c2
+                + (t ** 3) * p2
+                for t in ts
+            ]
+        # // VEDANT CHANGE angle_mouth_flush_connect END | 08-12-2026 11:56
 
         pts = vtk.vtkPoints()
         polys = vtk.vtkCellArray()
@@ -78818,15 +78988,20 @@ def pipelineindesign(cls):
         self.pipeline_line_points = []
         self.pipeline_history = []
 
-        # Clear prior measurement actors from screen
+        # VEDANT CHANGE keep_existing_pipeline_red_line_blue_dot START | 08-12-2026 12:26 clear only temporary drawing actors without removing saved pipeline red lines/blue dots
         if hasattr(self, 'measurement_actors') and self.measurement_actors:
+            kept = []
             for act in list(self.measurement_actors):
+                if act and getattr(act, '_is_drawn_pipeline_actor', False):
+                    kept.append(act)
+                    continue
                 if act and hasattr(self, 'renderer') and self.renderer:
                     try:
                         self.renderer.RemoveActor(act)
                     except Exception:
                         pass
-            self.measurement_actors = []
+            self.measurement_actors = kept
+        # // VEDANT CHANGE keep_existing_pipeline_red_line_blue_dot END | 08-12-2026 12:26
 
         self.is_pipeline_line_mode = True
         self.current_measurement = 'pipeline_line'
@@ -78893,6 +79068,8 @@ def pipelineindesign(cls):
 
         if hasattr(self, 'measurement_actors') and self.measurement_actors:
             for m_act in self.measurement_actors:
+                if m_act and getattr(m_act, '_is_drawn_pipeline_actor', False):
+                    continue
                 if m_act and hasattr(m_act, 'SetPickable'):
                     m_act.SetPickable(0)
 
@@ -78945,16 +79122,22 @@ def pipelineindesign(cls):
 
     def cancel_pipeline_line_mode(self):
         """Cancel active pipeline line drawing without creating pipeline."""
+        # VEDANT CHANGE keep_existing_pipeline_red_line_blue_dot START | 08-12-2026 12:26 preserve existing drawn pipeline red lines and blue dots on cancel
         for attr_acts in ('pipeline_line_actors', 'measurement_actors'):
             acts = getattr(self, attr_acts, None)
             if acts:
+                kept = []
                 for act in list(acts):
+                    if attr_acts == 'measurement_actors' and act and getattr(act, '_is_drawn_pipeline_actor', False):
+                        kept.append(act)
+                        continue
                     try:
                         if act and hasattr(self, 'renderer') and self.renderer and self.renderer.HasViewProp(act):
                             self.renderer.RemoveActor(act)
                     except Exception:
                         pass
-                acts.clear()
+                acts[:] = kept
+        # // VEDANT CHANGE keep_existing_pipeline_red_line_blue_dot END | 08-12-2026 12:26
         for attr_pts in ('pipeline_line_points', 'pipeline_history'):
             pts = getattr(self, attr_pts, None)
             if isinstance(pts, list):
@@ -79001,17 +79184,23 @@ def pipelineindesign(cls):
         if hasattr(self, 'vtk_widget') and self.vtk_widget:
             self.vtk_widget.setCursor(Qt.ArrowCursor)
 
-        # Remove temporary preview line/marker actors before forming final 3D pipeline
+        # Remove temporary preview line/marker actors before forming final 3D pipeline (keep existing pipelines' red lines & blue dots)
+        # VEDANT CHANGE keep_existing_pipeline_red_line_blue_dot START | 08-12-2026 12:26 preserve existing drawn pipeline red lines and blue dots on stop
         for attr_acts in ('pipeline_line_actors', 'measurement_actors'):
             acts = getattr(self, attr_acts, None)
             if acts:
+                kept = []
                 for act in list(acts):
+                    if attr_acts == 'measurement_actors' and act and getattr(act, '_is_drawn_pipeline_actor', False):
+                        kept.append(act)
+                        continue
                     try:
                         if act and hasattr(self, 'renderer') and self.renderer and self.renderer.HasViewProp(act):
                             self.renderer.RemoveActor(act)
                     except Exception:
                         pass
-                acts.clear()
+                acts[:] = kept
+        # // VEDANT CHANGE keep_existing_pipeline_red_line_blue_dot END | 08-12-2026 12:26
 
         cfg = getattr(self, 'pending_pipeline_config', None) or {}
         values = cfg.get('values') or {}
@@ -79246,17 +79435,40 @@ def pipelineindesign(cls):
                     created_actors.append(act)
             # // VEDANT CHANGE pipeline_inside_digging_depth END | 30-11-2026 14:45
 
-        # VEDANT CHANGE drawn_pipeline_edit_and_side_distance START | 30-11-2026 12:04 render clicked vertex points and distance line alongside pipeline
+        # VEDANT CHANGE multi_pipeline_red_line_blue_dot START | 08-12-2026 11:56 shared helper for red line and pickable blue dot per pipeline
+        r_out_side = (id_mm / 2000.0) + (wt_mm / 1000.0)
+        tp_layer_path = conn_rec.get('target_pipelayer_path') or ''
+        side_acts = self._render_pipeline_side_line_and_blue_dot(
+            pts,
+            pipe_id,
+            conn_rec.get('pipeline_name', asset_name),
+            conn_rec.get('target_pipelayer', ''),
+            tp_layer_path,
+            r_out_side=r_out_side,
+        )
+        if side_acts:
+            created_actors.extend(side_acts)
+        # // VEDANT CHANGE multi_pipeline_red_line_blue_dot END | 08-12-2026 11:56
+
+        if hasattr(self, 'vtk_widget') and self.vtk_widget:
+            self.vtk_widget.GetRenderWindow().Render()
+        return created_actors
+
+    # VEDANT CHANGE multi_pipeline_red_line_blue_dot START | 08-12-2026 11:56 shared helper to render red line + blue digging/saddle dot for each pipeline
+    def _render_pipeline_side_line_and_blue_dot(self, pts, pipe_id, pipeline_name, tp_layer_name, tp_layer_path, r_out_side=0.5):
+        """Render side red polyline (P1..Pn) and pickable blue midpoint dot(s) for digging & saddle on any pipeline."""
+        created_markers = []
+        if not pts or len(pts) < 2:
+            return created_markers
         try:
-            r_out_side = (id_mm / 2000.0) + (wt_mm / 1000.0)
-            side_offset = r_out_side + 0.55
-            tp_layer_path = conn_rec.get('target_pipelayer_path') or ''
+            side_offset = float(r_out_side) + 0.55
             side_pts = []
             for idx, pt in enumerate(pts):
+                pt = np.asarray(pt, dtype=float)
                 if idx < len(pts) - 1:
-                    tan_v = pts[idx + 1] - pt
+                    tan_v = np.asarray(pts[idx + 1], dtype=float) - pt
                 else:
-                    tan_v = pt - pts[idx - 1]
+                    tan_v = pt - np.asarray(pts[idx - 1], dtype=float)
                 n_tan = float(np.linalg.norm(tan_v))
                 if n_tan > 1e-5:
                     u_t = tan_v / n_tan
@@ -79278,8 +79490,8 @@ def pipelineindesign(cls):
                         a_new._pipe_connection_id = pipe_id
                         if tp_layer_path:
                             a_new.layer_folder = tp_layer_path
-                        if a_new not in created_actors:
-                            created_actors.append(a_new)
+                        if a_new not in created_markers:
+                            created_markers.append(a_new)
 
                 if idx >= 1:
                     m_before_l = len(getattr(self, 'measurement_actors', []))
@@ -79292,10 +79504,9 @@ def pipelineindesign(cls):
                             a_new._pipe_connection_id = pipe_id
                             if tp_layer_path:
                                 a_new.layer_folder = tp_layer_path
-                            if a_new not in created_actors:
-                                created_actors.append(a_new)
+                            if a_new not in created_markers:
+                                created_markers.append(a_new)
 
-                    # VEDANT CHANGE pipeline_segment_digging_blue_dot START | 30-11-2026 12:28 add pickable blue midpoint dot between two clicked points
                     mid_side = (side_pts[idx - 1] + s_pt) / 2.0
                     b_mark = self.add_sphere_marker(mid_side, label=None, radius=0.22, color="Blue")
                     if b_mark:
@@ -79307,24 +79518,20 @@ def pipelineindesign(cls):
                             b_mark.layer_folder = tp_layer_path
                         b_mark._pipeline_digging_leg_data = {
                             'pipe_id': pipe_id,
-                            'pipeline_name': conn_rec.get('pipeline_name', asset_name),
-                            'target_pipelayer': conn_rec.get('target_pipelayer', ''),
+                            'pipeline_name': pipeline_name,
+                            'target_pipelayer': tp_layer_name,
                             'target_pipelayer_path': tp_layer_path,
                             'leg_index': idx - 1,
-                            'p_start': pts[idx - 1].tolist(),
-                            'p_end': pts[idx].tolist(),
-                            'leg_length': float(np.linalg.norm(pts[idx] - pts[idx - 1])),
+                            'p_start': np.asarray(pts[idx - 1], dtype=float).tolist(),
+                            'p_end': np.asarray(pts[idx], dtype=float).tolist(),
+                            'leg_length': float(np.linalg.norm(np.asarray(pts[idx], dtype=float) - np.asarray(pts[idx - 1], dtype=float))),
                         }
-                        if b_mark not in created_actors:
-                            created_actors.append(b_mark)
-                    # // VEDANT CHANGE pipeline_segment_digging_blue_dot END | 30-11-2026 12:28
+                        if b_mark not in created_markers:
+                            created_markers.append(b_mark)
         except Exception as side_err:
-            print(f"Error rendering drawn pipeline side markers: {side_err}")
-        # // VEDANT CHANGE drawn_pipeline_edit_and_side_distance END | 30-11-2026 12:04
-
-        if hasattr(self, 'vtk_widget') and self.vtk_widget:
-            self.vtk_widget.GetRenderWindow().Render()
-        return created_actors
+            print(f"Error rendering pipeline side markers: {side_err}")
+        return created_markers
+    # // VEDANT CHANGE multi_pipeline_red_line_blue_dot END | 08-12-2026 11:56
 
     # VEDANT CHANGE drawn_pipeline_edit_and_side_distance START | 30-11-2026 12:04 update drawn pipeline data in JSON and reload new actors
     def _update_drawn_pipeline_from_edit(self, config_result, pipe_json):
@@ -79960,20 +80167,30 @@ def pipelineindesign(cls):
             s1 = max(s0, total_len - s0)
             stations = list(np.linspace(s0, s1, saddle_count))
 
-        aid = str(params.get('saddle_asset_id') or 'DR-SUP-001').upper().strip()
-        stand_h = max(0.20, float(params.get('stand_height_m', 0.60)))
-        base_w = max(0.20, float(params.get('base_width_m', 0.50)))
-        spec = {
-            'edited_values': {
-                'internal_diameter_mm': id_mm,
-                'wall_thickness_mm': wt_mm,
-                'stand_height_m': stand_h,
-                'base_width_m': base_w,
-            }
-        }
+        # VEDANT CHANGE saddle_actor_edit_and_json_save START | 08-12-2026 12:48 support per-saddle overrides and tag saddle index/data for editing
+        aid_base = str(params.get('saddle_asset_id') or 'DR-SUP-001').upper().strip()
+        stand_h_base = max(0.20, float(params.get('stand_height_m', 0.60)))
+        base_w_base = max(0.20, float(params.get('base_width_m', 0.50)))
+        mat_base = str(params.get('material') or 'Hot-Dip Galvanized Steel (IS 2062)')
+        single_ov = params.get('single_saddle_overrides') if isinstance(params.get('single_saddle_overrides'), dict) else {}
 
         created_actors = []
-        for s_dist in stations:
+        for s_idx, s_dist in enumerate(stations):
+            ov = single_ov.get(str(s_idx)) if isinstance(single_ov.get(str(s_idx)), dict) else {}
+            aid = str(ov.get('saddle_asset_id') or aid_base).upper().strip()
+            s_id_mm = float(ov.get('internal_diameter_mm', id_mm))
+            stand_h = max(0.15, float(ov.get('stand_height_m', stand_h_base)))
+            base_w = max(0.20, float(ov.get('base_width_m', base_w_base)))
+            s_mat = str(ov.get('material') or mat_base)
+            spec = {
+                'edited_values': {
+                    'internal_diameter_mm': s_id_mm,
+                    'wall_thickness_mm': wt_mm,
+                    'stand_height_m': stand_h,
+                    'base_width_m': base_w,
+                    'material': s_mat,
+                }
+            }
             chosen = seg_vecs[-1]
             for seg in seg_vecs:
                 if s_dist <= seg[4] + 1e-6:
@@ -79996,7 +80213,7 @@ def pipelineindesign(cls):
                 dir_perp,
                 up,
                 spec=spec,
-                dia_mm=id_mm,
+                dia_mm=s_id_mm,
             )
             if act is None:
                 continue
@@ -80005,11 +80222,25 @@ def pipelineindesign(cls):
             act._is_drainage_component = True
             act._is_pipeline_saddle_actor = True
             act._pipeline_saddle_id = saddle_id
+            act._pipeline_saddle_index = s_idx
             act._pipe_connection_id = pipe_id
             act._asset_id = aid
             act._drainage_component_name = str(params.get('name') or 'Pipe Saddle')
+            act._slot_position = (float(center[0]), float(center[1]), float(center[2]))
+            act._drainage_data = {
+                'saddle_id': saddle_id,
+                'saddle_index': s_idx,
+                'pipeline_id': pipe_id,
+                'target_pipelayer_path': tp_path,
+                'saddle_asset_id': aid,
+                'internal_diameter_mm': s_id_mm,
+                'stand_height_m': stand_h,
+                'base_width_m': base_w,
+                'material': s_mat,
+            }
             if tp_path:
                 act.layer_folder = tp_path
+        # // VEDANT CHANGE saddle_actor_edit_and_json_save END | 08-12-2026 12:48
 
             if hasattr(self, 'renderer') and self.renderer:
                 self.renderer.AddActor(act)
@@ -80022,15 +80253,104 @@ def pipelineindesign(cls):
         return created_actors
     # // VEDANT CHANGE pipeline_saddle_3d_actor_load END | 01-12-2026 14:12
 
+    # VEDANT CHANGE saddle_actor_edit_and_json_save START | 08-12-2026 12:48 edit single or series saddle actor and save to JSON
+    def _build_pipeline_saddle_edit_dialog(self, act):
+        """Open AssetQuickConfigDialog prefilled with the clicked saddle's current JSON/single-override values."""
+        from assetslibrary import AssetQuickConfigDialog, DRAINAGE_ASSETS_DATA
+        s_dd = getattr(act, '_drainage_data', None) or {}
+        aid = str(getattr(act, '_asset_id', None) or s_dd.get('saddle_asset_id') or 'DR-SUP-001').upper().strip()
+        asset_obj = next((a for a in DRAINAGE_ASSETS_DATA if str(getattr(a, 'id', '')).upper() == aid), None)
+        if asset_obj is None:
+            asset_obj = next((a for a in DRAINAGE_ASSETS_DATA if 'support' in str(getattr(a, 'category', '')).lower()), DRAINAGE_ASSETS_DATA[0])
+        curr_cfg = {
+            'internal_diameter_mm': float(s_dd.get('internal_diameter_mm', 400.0)),
+            'stand_height_m': float(s_dd.get('stand_height_m', 0.60)),
+            'base_width_m': float(s_dd.get('base_width_m', 0.50)),
+            'material': str(s_dd.get('material', 'Hot-Dip Galvanized Steel (IS 2062)')),
+        }
+        return AssetQuickConfigDialog(asset=asset_obj, current_config=curr_cfg, target_slot=act, parent=self)
+
+    def _update_pipeline_saddle_from_edit(self, config_result, pipe_json):
+        """Persist single-saddle or all-saddle edits into pipeline_material_config.json and re-render saddles."""
+        import json, os
+        target_slot = config_result.get('slot')
+        scope = config_result.get('scope', 'single')
+        values = config_result.get('values') or {}
+        asset = config_result.get('asset') or {}
+        s_dd = getattr(target_slot, '_drainage_data', None) or {}
+
+        saddle_id = str(getattr(target_slot, '_pipeline_saddle_id', None) or s_dd.get('saddle_id') or '')
+        s_idx = int(getattr(target_slot, '_pipeline_saddle_index', s_dd.get('saddle_index', 0)))
+        tp_path = getattr(target_slot, 'layer_folder', None) or s_dd.get('target_pipelayer_path') or os.path.dirname(pipe_json)
+        resolved_json = os.path.join(tp_path, 'pipeline_material_config.json') if tp_path else pipe_json
+        if not os.path.exists(resolved_json):
+            resolved_json = pipe_json
+        if not resolved_json or not os.path.exists(resolved_json):
+            return
+
+        with open(resolved_json, 'r', encoding='utf-8') as pf:
+            raw_txt = pf.read().strip()
+        pdata = json.loads(raw_txt) if raw_txt else {}
+        if not isinstance(pdata, dict):
+            return
+
+        saddles_map = pdata.get('saddles')
+        if not isinstance(saddles_map, dict) or saddle_id not in saddles_map:
+            return
+        saddle_rec = saddles_map[saddle_id]
+        params = saddle_rec.setdefault('parameters', {})
+
+        new_aid = str(asset.get('id') or getattr(target_slot, '_asset_id', None) or params.get('saddle_asset_id') or 'DR-SUP-001').upper().strip()
+        edit_vals = {
+            'saddle_asset_id': new_aid,
+            'internal_diameter_mm': float(values.get('internal_diameter_mm', params.get('internal_diameter_mm', 400.0))),
+            'stand_height_m': max(0.15, float(values.get('stand_height_m', params.get('stand_height_m', 0.60)))),
+            'base_width_m': max(0.20, float(values.get('base_width_m', params.get('base_width_m', 0.50)))),
+            'material': str(values.get('material') or params.get('material', 'Hot-Dip Galvanized Steel (IS 2062)')),
+        }
+
+        if scope == 'single':
+            ov_map = params.setdefault('single_saddle_overrides', {})
+            ov_map[str(s_idx)] = edit_vals
+        else:
+            params.update(edit_vals)
+            if isinstance(params.get('single_saddle_overrides'), dict):
+                params['single_saddle_overrides'].clear()
+
+        with open(resolved_json, 'w', encoding='utf-8') as pf:
+            json.dump(pdata, pf, indent=2)
+
+        saddle_rec_render = dict(saddle_rec)
+        saddle_rec_render.setdefault('id', saddle_id)
+        saddle_rec_render['target_pipelayer_path'] = tp_path
+        self.render_pipeline_saddle_actors(saddle_rec_render)
+
+        if hasattr(self, 'vtk_widget') and self.vtk_widget:
+            self.vtk_widget.GetRenderWindow().Render()
+        if hasattr(self, 'select_drainage_component'):
+            try:
+                self.select_drainage_component(None)
+            except Exception:
+                pass
+        if hasattr(self, 'message_text') and self.message_text:
+            scope_lbl = f"Single Saddle #{s_idx + 1}" if scope == 'single' else "All Saddles in Series"
+            self.message_text.append(
+                f"✔ Updated {scope_lbl} ({new_aid}, H={edit_vals['stand_height_m']:.2f}m, W={edit_vals['base_width_m']:.2f}m, Ø={edit_vals['internal_diameter_mm']:.0f}mm)"
+            )
+    # // VEDANT CHANGE saddle_actor_edit_and_json_save END | 08-12-2026 12:48
+
     cls.start_pipeline_line_mode = start_pipeline_line_mode
     cls._handle_pipeline_line_click = _handle_pipeline_line_click
     cls.undo_last_pipeline_line_point = undo_last_pipeline_line_point
     cls.cancel_pipeline_line_mode = cancel_pipeline_line_mode
     cls.stop_pipeline_line_mode = stop_pipeline_line_mode
     cls.render_drawn_pipeline_actors = render_drawn_pipeline_actors
+    cls._render_pipeline_side_line_and_blue_dot = _render_pipeline_side_line_and_blue_dot
     cls._update_drawn_pipeline_from_edit = _update_drawn_pipeline_from_edit
     cls._open_pipeline_segment_digging_dialog = _open_pipeline_segment_digging_dialog
     cls.render_pipeline_saddle_actors = render_pipeline_saddle_actors
+    cls._build_pipeline_saddle_edit_dialog = _build_pipeline_saddle_edit_dialog
+    cls._update_pipeline_saddle_from_edit = _update_pipeline_saddle_from_edit
 
 
 pipelineindesign(PointCloudViewer)

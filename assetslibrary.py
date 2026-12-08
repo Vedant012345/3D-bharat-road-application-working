@@ -152,6 +152,32 @@ class DrainageAssetIconWidget(QWidget):
             while cur_x < w * 0.81:
                 painter.drawLine(QPointF(cur_x, h * 0.28), QPointF(cur_x, h * 0.72))
                 cur_x += step
+
+        # VEDANT CHANGE utility_pipes_assets_and_simple_nav START | 08-12-2026 16:00 vector icons for Water, Gas, Optical Fiber, and Sewer pipes
+        elif itype in ('pipe_water_blue', 'pipe_gas_yellow', 'pipe_ofc_orange', 'pipe_sewer_brown'):
+            pal = {
+                'pipe_water_blue': (QColor(56, 189, 248), QColor(14, 165, 233), QColor(3, 105, 161), QColor(224, 242, 254)),
+                'pipe_gas_yellow': (QColor(253, 224, 71), QColor(234, 179, 8), QColor(161, 98, 7), QColor(254, 249, 195)),
+                'pipe_ofc_orange': (QColor(251, 146, 60), QColor(234, 88, 12), QColor(154, 52, 18), QColor(254, 240, 138)),
+                'pipe_sewer_brown': (QColor(180, 83, 9), QColor(146, 64, 14), QColor(92, 40, 10), QColor(254, 215, 170)),
+            }[itype]
+            pipe_rect = QRectF(w * 0.18, h * 0.29, w * 0.64, h * 0.42)
+            pipe_grad = QLinearGradient(pipe_rect.topLeft(), pipe_rect.bottomLeft())
+            pipe_grad.setColorAt(0.0, pal[0])
+            pipe_grad.setColorAt(0.45, pal[1])
+            pipe_grad.setColorAt(1.0, pal[2])
+            painter.setPen(QPen(pal[2], 1.8))
+            painter.setBrush(QBrush(pipe_grad))
+            painter.drawRoundedRect(pipe_rect, 4.0, 4.0)
+            bell_rect = QRectF(w * 0.14, h * 0.24, w * 0.09, h * 0.52)
+            painter.setBrush(QBrush(pal[2]))
+            painter.drawRoundedRect(bell_rect, 3.0, 3.0)
+            painter.setPen(QPen(pal[3], 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            arr_y = h * 0.50
+            painter.drawLine(QPointF(w * 0.32, arr_y), QPointF(w * 0.68, arr_y))
+            painter.drawLine(QPointF(w * 0.60, arr_y - h * 0.08), QPointF(w * 0.68, arr_y))
+            painter.drawLine(QPointF(w * 0.60, arr_y + h * 0.08), QPointF(w * 0.68, arr_y))
+        # // VEDANT CHANGE utility_pipes_assets_and_simple_nav END | 08-12-2026 16:00
         # ===== VEDANT CHANGE add_outflow_pipe_icon START | 28-10-2026 =====
         # Render vector icon for Outflow Culvert Pipe with flared collar and water cascade
         elif itype == 'pipe_outflow':
@@ -1963,6 +1989,203 @@ DRAINAGE_ASSETS_DATA = [
         "bedding": "Type 'A' Reinforced Concrete Cradle Bedding with Anti-Scour Cut-off Wall"
     },
     # ===== VEDANT CHANGE add_outflow_pipe_asset END | 28-10-2026 =====
+    # VEDANT CHANGE utility_pipes_assets_and_simple_nav START | 08-12-2026 16:00 add Water, Gas, Optical Fiber & Sewer pipes with simple names
+    {
+        "id": "WAT-PIP-001",
+        "name": "Ductile Iron Water Main Pipe (DI K9)",
+        "category": "Water Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_water_blue",
+        "standard": "IS 8329:2000 (Class K9 / K7)",
+        "dimensions": "Dia 150-1200mm • Length 5.5-6.0m • Cement Mortar Lined",
+        "material": "Centrifugally Cast Ductile Iron with Zinc & Bitumen Coating",
+        "hydraulic": "High-Pressure Drinking Water Supply • Hazen-Williams C = 140",
+        "application": "Main city drinking water supply line along or under road",
+        "earth_cover": "0.9m to 3.0m Underground Trench Cover",
+        "bedding": "100-150mm Compacted Sand or Granular Bedding"
+    },
+    {
+        "id": "WAT-PIP-002",
+        "name": "HDPE Water Supply Pipe (PE100)",
+        "category": "Water Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_water_blue",
+        "standard": "IS 4984:2016 (PE100 PN10 / PN16)",
+        "dimensions": "Dia 63-630mm • Length 6.0-12.0m • Butt/Electrofusion Joint",
+        "material": "High-Density Polyethylene PE100 (Black with Blue Stripes)",
+        "hydraulic": "Leak-Proof Fused Joints • Smooth Interior (n = 0.009)",
+        "application": "Flexible roadside water distribution & house service branches",
+        "earth_cover": "0.8m to 2.5m Sand-Cushioned Trench Cover",
+        "bedding": "100mm Fine Sand Cushion (Stone-Free)"
+    },
+    {
+        "id": "WAT-PIP-003",
+        "name": "uPVC Pressure Water Pipe",
+        "category": "Water Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_water_blue",
+        "standard": "IS 4985:2021 (Class 3 / Class 4)",
+        "dimensions": "Dia 90-400mm • Length 6.0m • Solvent / Rubber Ring Joint",
+        "material": "Unplasticized PVC (Rust-Free Rigid Drinking Water Grade)",
+        "hydraulic": "Low Friction Loss • Non-Corrosive Clean Water Flow",
+        "application": "Local street water distribution & low-to-medium pressure mains",
+        "earth_cover": "0.8m to 2.0m Cover Under Footpath or Shoulder",
+        "bedding": "100mm Uniform Sand Bedding"
+    },
+    {
+        "id": "WAT-PIP-004",
+        "name": "Mild Steel (MS) Water Main Pipe",
+        "category": "Water Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_steel",
+        "standard": "IS 3589:2001 / AWWA C200",
+        "dimensions": "Dia 500-2000mm • Length 6.0-12.0m • Welded Joints",
+        "material": "Epoxy / Cement-Mortar Lined Welded Mild Steel",
+        "hydraulic": "Very High Flow & Surge Pressure Capacity",
+        "application": "Bulk raw water transmission & highway/bridge water crossings",
+        "earth_cover": "1.0m to 6.0m Deep Fill or Above-Ground Saddle Support",
+        "bedding": "Concrete Saddle Supports or Granular Cradle"
+    },
+    {
+        "id": "GAS-PIP-001",
+        "name": "MDPE Yellow City Gas Pipe (PNG)",
+        "category": "Gas Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_gas_yellow",
+        "standard": "IS 14885:2001 / PNGRB CGD",
+        "dimensions": "Dia 32-250mm • Length 6.0m / Coils • Electrofusion Joint",
+        "material": "Medium-Density Polyethylene PE80/PE100 (Safety Yellow)",
+        "hydraulic": "Low/Medium Pressure Piped Natural Gas (up to 4 Bar)",
+        "application": "City Gas Distribution (PNG) along residential & commercial roads",
+        "earth_cover": "1.0m Minimum Depth with Yellow Gas Warning Tape Above",
+        "bedding": "100mm Sieved Sand Surround (Zero Sharp Stones)"
+    },
+    {
+        "id": "GAS-PIP-002",
+        "name": "PE100 High-Pressure Gas Pipe",
+        "category": "Gas Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_gas_yellow",
+        "standard": "IS 14885 (PE100 SDR 11) / ISO 4437",
+        "dimensions": "Dia 110-400mm • Length 6.0-12.0m • Thick Wall SDR 11",
+        "material": "PE100 Gas-Grade Polyethylene (Black with Yellow Stripes)",
+        "hydraulic": "High Safety Margin Gas Distribution (up to 10 Bar)",
+        "application": "Arterial city gas feeder lines & CNG station supply links",
+        "earth_cover": "1.2m Cover with Warning Tile & Marker Posts",
+        "bedding": "150mm Fine Sand Cushion Bedding"
+    },
+    {
+        "id": "GAS-PIP-003",
+        "name": "Carbon Steel Gas Transmission Pipe",
+        "category": "Gas Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_gas_yellow",
+        "standard": "API 5L Grade B / X52 • ASME B31.8",
+        "dimensions": "Dia 200-900mm • Length 6.0-12.0m • Butt-Welded",
+        "material": "3-Layer Polyethylene (3LPE) Coated Carbon Steel",
+        "hydraulic": "High-Pressure Main Gas Trunk Line (19 - 90 Bar)",
+        "application": "Cross-country & highway corridor natural gas trunk pipelines",
+        "earth_cover": "1.2m - 1.5m Deep Cover with Cathodic Protection",
+        "bedding": "Soft Sand Padding with Concrete Warning Slabs"
+    },
+    {
+        "id": "OFC-PIP-001",
+        "name": "PLB HDPE Optical Fiber Duct Pipe",
+        "category": "Optical Fiber & Telecom Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_ofc_orange",
+        "standard": "TEC GR/TX/CDS-008 / IS 4984",
+        "dimensions": "Dia 40/33mm or 50/42mm • Coils/6.0m • Silicone Lined",
+        "material": "Permanently Lubricated (PLB) HDPE Duct (Telecom Orange)",
+        "hydraulic": "Low-Friction Inner Core for High-Speed Fiber Cable Blowing",
+        "application": "Underground internet, 5G & telecom optical fiber cable (OFC) lines",
+        "earth_cover": "1.2m - 1.65m Standard Telecom Trench with Warning Tape",
+        "bedding": "Soft Soil / Sand Cushion Free of Rocks"
+    },
+    {
+        "id": "OFC-PIP-002",
+        "name": "DWC Telecom Cable Protection Pipe",
+        "category": "Optical Fiber & Telecom Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_hdpe",
+        "standard": "IS 16098 (Part 2) / TEC Telecom",
+        "dimensions": "Dia 75-160mm • Length 6.0m • Push-Fit Coupler",
+        "material": "Double-Wall Corrugated (DWC) HDPE Outer / Smooth Inner",
+        "hydraulic": "High Crush Resistance Under Heavy Road Traffic Crossings",
+        "application": "Road-crossing sleeve duct protecting optical fiber & power cables",
+        "earth_cover": "0.8m - 1.5m Under Carriageway or Shoulder",
+        "bedding": "100mm Granular Sand Bedding"
+    },
+    {
+        "id": "OFC-PIP-003",
+        "name": "Multi-Duct Microduct Bundle (OFC)",
+        "category": "Optical Fiber & Telecom Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_ofc_orange",
+        "standard": "TEC / ITU-T L.109 Microduct",
+        "dimensions": "7-Way / 4-Way Bundle (14/10mm Microducts) • Outer Sheath",
+        "material": "Color-Coded HDPE Microducts in Outer Protective Jacket",
+        "hydraulic": "Allows Multiple Independent Fiber Cables in One Trench",
+        "application": "Smart highway, CCTV, traffic signal & multi-ISP fiber corridors",
+        "earth_cover": "0.6m - 1.2m Footpath or Median Trench",
+        "bedding": "Fine Sand Bedding with Route Markers"
+    },
+    {
+        "id": "OFC-PIP-004",
+        "name": "uPVC Telecom & Streetlight Conduit",
+        "category": "Optical Fiber & Telecom Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_upvc",
+        "standard": "IS 9537 (Part 3) / IS 4985",
+        "dimensions": "Dia 50-110mm • Length 3.0-6.0m • Rigid Conduit",
+        "material": "Flame-Retardant Rigid uPVC Conduit",
+        "hydraulic": "Smooth Pull-Through Bore for Cables & Earthing Wires",
+        "application": "Street light pole wiring, traffic signal cables & roadside OFC",
+        "earth_cover": "0.5m - 0.9m Under Footpath / Kerb",
+        "bedding": "Sand Cushion or Concrete Encasement at Road Crossings"
+    },
+    {
+        "id": "DR-PIP-007",
+        "name": "Vitrified Clay / Stoneware Sewer Pipe",
+        "category": "Sewer & Waste Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_sewer_brown",
+        "standard": "IS 651:2007 (Salt-Glazed Stoneware)",
+        "dimensions": "Dia 150-600mm • Length 1.2-1.5m • Spigot & Socket",
+        "material": "Glazed Vitrified Clay (Acid & Sewage Corrosion Proof)",
+        "hydraulic": "Manning's n = 0.012 • Smooth Glazed Anti-Slime Bore",
+        "application": "Underground municipal sewage & corrosive wastewater lines",
+        "earth_cover": "0.9m - 4.0m Trench with Concrete Haunching",
+        "bedding": "Type 'B' Granular or Concrete Cradle Bedding"
+    },
+    {
+        "id": "DR-PIP-008",
+        "name": "Perforated Sub-Soil Drain Pipe",
+        "category": "Sewer & Waste Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_hdpe",
+        "standard": "IRC:SP:42 Clause 6.8 / MoRTH Cl. 309",
+        "dimensions": "Dia 150-300mm • Length 6.0m • Slotted Permeable Wall",
+        "material": "Perforated HDPE / uPVC Wrapped in Geotextile Filter",
+        "hydraulic": "Collects Groundwater & Seepage Below Road Subgrade",
+        "application": "Roadside French drain & hill-road groundwater lowering",
+        "earth_cover": "0.6m - 2.0m Gravel-Filled Filter Trench",
+        "bedding": "Crushed Aggregate Filter Bed with Geotextile Wrap"
+    },
+    # // VEDANT CHANGE utility_pipes_assets_and_simple_nav END | 08-12-2026 16:00
     # ===== VEDANT CHANGE five_pipe_types_in_assets_library END | 06-10-2026 =====
     {
         "id": "DR-MNH-001",
@@ -4372,7 +4595,9 @@ class AssetQuickConfigDialog(QDialog):
         self.inputs = {}
         cat_lower = category.lower()
 
-        if "pipe" in cat_lower:
+        # VEDANT CHANGE saddle_actor_edit_and_json_save START | 08-12-2026 12:48 do not match Pipe Supports & Stands as pipe conduit
+        if "pipe" in cat_lower and "support" not in cat_lower and "stand" not in cat_lower:
+        # // VEDANT CHANGE saddle_actor_edit_and_json_save END | 08-12-2026 12:48
             self.inputs["internal_diameter_mm"] = QDoubleSpinBox()
             self.inputs["internal_diameter_mm"].setRange(150.0, 3500.0)
             self.inputs["internal_diameter_mm"].setSingleStep(50.0)
@@ -4725,6 +4950,42 @@ class AssetQuickConfigDialog(QDialog):
                     return
                 if not str(values.get("pipeline_name", "")).strip():
                     values["pipeline_name"] = "Pipeline 1"
+                # VEDANT CHANGE prevent_duplicate_pipeline_name START | 08-12-2026 12:26 block duplicate pipeline name in target pipelayer
+                _p_name_new = str(values.get("pipeline_name", "")).strip()
+                _tp_dict = values.get("target_pipelayer") if isinstance(values.get("target_pipelayer"), dict) else {}
+                _tp_path = str(_tp_dict.get("layer_path") or "").strip()
+                if _tp_path and os.path.exists(_tp_path):
+                    _tp_json = os.path.join(_tp_path, "pipeline_material_config.json")
+                    if os.path.exists(_tp_json) and os.path.getsize(_tp_json) > 0:
+                        try:
+                            import json as _json_dup
+                            with open(_tp_json, "r", encoding="utf-8") as _pf:
+                                _tp_data = _json_dup.load(_pf)
+                            if isinstance(_tp_data, dict):
+                                _existing_names = set()
+                                for _c in (_tp_data.get("pipe_connections") or []):
+                                    if isinstance(_c, dict) and _c.get("pipeline_name"):
+                                        _existing_names.add(str(_c["pipeline_name"]).strip().lower())
+                                _dc_list = _tp_data.get("drainage_culvert")
+                                if isinstance(_dc_list, dict):
+                                    _dc_list = [_dc_list]
+                                if isinstance(_dc_list, list):
+                                    for _dc in _dc_list:
+                                        if isinstance(_dc, dict):
+                                            _dn = _dc.get("pipeline_name") or _dc.get("asset_name")
+                                            if _dn:
+                                                _existing_names.add(str(_dn).strip().lower())
+                                if _p_name_new.lower() in _existing_names:
+                                    QMessageBox.warning(
+                                        self,
+                                        "Duplicate Pipeline Name",
+                                        f"Pipeline name '{_p_name_new}' already exists in '{_tp_dict.get('layer_name', 'selected pipelayer')}'.\n"
+                                        "Please enter a different pipeline name."
+                                    )
+                                    return
+                        except Exception:
+                            pass
+                # // VEDANT CHANGE prevent_duplicate_pipeline_name END | 08-12-2026 12:26
                 scope = "place_pipeline"
             else:
                 msg.setText("<b>Apply configuration to all similar connected objects or only this object?</b>")
@@ -5612,6 +5873,14 @@ class DrainageAssetsLibraryDialog(QDialog):
             ("Chutes & Outfalls", "⛰️", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Chutes & Outfalls'), False, True),
             ("Beddings & Foundations", "🏗️", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Beddings & Foundations'), False, True),
 
+            # VEDANT CHANGE utility_pipes_assets_and_simple_nav START | 08-12-2026 16:00 simple non-technical Utility Pipelines navigation group
+            ("Utility Pipelines", "🌐", sum(1 for a in DRAINAGE_ASSETS_DATA if a.get("group") == "Utility"), True, False),
+            ("Water Pipes", "🚰", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Water Pipes'), False, True),
+            ("Gas Pipes", "🔥", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Gas Pipes'), False, True),
+            ("Optical Fiber & Telecom Pipes", "📡", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Optical Fiber & Telecom Pipes'), False, True),
+            ("Sewer & Waste Pipes", "🌧️", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Sewer & Waste Pipes'), False, True),
+            # // VEDANT CHANGE utility_pipes_assets_and_simple_nav END | 08-12-2026 16:00
+
             # 3. Then: Road parent category and road assets sub-categories
             ("Road Assets", "🛣️", sum(1 for a in DRAINAGE_ASSETS_DATA if a.get("group", "Drainage") == "Road"), True, False),
             ("Street Light Poles", "💡", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Street Light Poles'), False, True),
@@ -6043,6 +6312,11 @@ class DrainageAssetsLibraryDialog(QDialog):
                 elif self.current_category == "Road Assets":
                     if asset.get("group") != "Road":
                         continue
+                # VEDANT CHANGE utility_pipes_assets_and_simple_nav START | 08-12-2026 16:00 filter Utility Pipelines group
+                elif self.current_category == "Utility Pipelines":
+                    if asset.get("group") != "Utility":
+                        continue
+                # // VEDANT CHANGE utility_pipes_assets_and_simple_nav END | 08-12-2026 16:00
                 elif asset["category"] != self.current_category:
                     continue
             if self.search_filter:
@@ -8555,6 +8829,39 @@ def create_library_asset_actor(asset_id, center, dir_tan, dir_perp, up, spec=Non
         color_rgb = (0.75, 0.74, 0.72)
         amb, diff, spec_v, spec_pow = 0.35, 0.75, 0.20, 12.0
     # ===== VEDANT CHANGE hollow_cylindrical_manhole_and_catchpit_flow_pipe END | 05-11-2026 12:00 =====
+
+    # VEDANT CHANGE utility_pipes_assets_and_simple_nav START | 08-12-2026 16:00 3D actors for Water, Gas, Optical Fiber & Sewer pipes
+    elif aid.startswith('WAT-PIP-'):
+        app.AddInputData(_make_pipe_hollow(r_out, r_in, L, 'x'))
+        if L >= 0.8:
+            app.AddInputData(_make_pipe_hollow(r_out * 1.12, r_out, min(0.28, L * 0.09), 'x', offset=(L * 0.45, 0, 0)))
+        color_rgb = (0.12, 0.47, 0.85)  # IS 2379 Sky Blue (Water)
+        amb, diff, spec_v, spec_pow = 0.35, 0.82, 0.45, 22.0
+
+    elif aid.startswith('GAS-PIP-'):
+        app.AddInputData(_make_pipe_hollow(r_out, r_in, L, 'x'))
+        if L >= 0.8:
+            app.AddInputData(_make_pipe_hollow(r_out * 1.10, r_out, min(0.24, L * 0.08), 'x', offset=(L * 0.46, 0, 0)))
+        color_rgb = (0.95, 0.80, 0.10)  # IS 2379 Safety Yellow (Gas)
+        amb, diff, spec_v, spec_pow = 0.32, 0.85, 0.55, 25.0
+
+    elif aid.startswith('OFC-PIP-'):
+        app.AddInputData(_make_pipe_hollow(r_out, r_in, L, 'x'))
+        if aid == 'OFC-PIP-002':
+            n_ribs = max(3, int(L / 0.18))
+            for i in range(n_ribs + 1):
+                rx = -L / 2.0 + (i * L / n_ribs)
+                app.AddInputData(_make_pipe_hollow(r_out * 1.06, r_out * 0.98, 0.05, 'x', offset=(rx, 0, 0), res=16))
+        color_rgb = (0.95, 0.48, 0.08)  # Telecom Orange (OFC / Duct)
+        amb, diff, spec_v, spec_pow = 0.32, 0.82, 0.45, 20.0
+
+    elif aid in ('DR-PIP-007', 'DR-PIP-008'):
+        app.AddInputData(_make_pipe_hollow(r_out, r_in, L, 'x'))
+        if L >= 0.8:
+            app.AddInputData(_make_pipe_hollow(r_out * 1.12, r_out, min(0.26, L * 0.10), 'x', offset=(L * 0.44, 0, 0)))
+        color_rgb = (0.45, 0.26, 0.14) if aid == 'DR-PIP-007' else (0.55, 0.60, 0.65)
+        amb, diff, spec_v, spec_pow = 0.35, 0.80, 0.25, 14.0
+    # // VEDANT CHANGE utility_pipes_assets_and_simple_nav END | 08-12-2026 16:00
 
         # ===== VEDANT CHANGE chnage_manhole_to_look_like_real START | 05-11-2026 11:35 =====
     # chnage manhole to look like real
