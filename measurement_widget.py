@@ -1,7 +1,8 @@
 # measurement_widget.py
 
 from PyQt5.QtWidgets import (QWidget)
-from PyQt5.QtCore import QPoint
+# ===== VEDANT CHANGE bridge_ui_measurement_widget_overlay_fix START | 25-11-2026 11:03 prevent MeasurementWidget from blocking top-left ribbon clicks =====
+from PyQt5.QtCore import QPoint, Qt
 from PyQt5.QtGui import QPen, QFont, QColor
 
 from math import sqrt
@@ -10,8 +11,10 @@ from math import sqrt
 class MeasurementWidget(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(200, 200)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.hide()
         self.points = []
+# ===== VEDANT CHANGE bridge_ui_measurement_widget_overlay_fix END | 25-11-2026 11:03 =====
         self.lines = []
         self.measurement_type = None
         self.measurement_data = {}

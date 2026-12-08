@@ -2301,11 +2301,16 @@ class DesignNewDialog(QDialog):
 
         self.radio_highway = QRadioButton("Highway")
         self.radio_urban = QRadioButton("Urban")
+        # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 add Design option beside Urban to bind pipeline layer to a specific Design/Merger digging
+        self.radio_design_digging = QRadioButton("Design")
         self.radio_highway.setChecked(True)
         self.radio_highway.toggled.connect(self.on_pipeline_domain_changed)
         self.radio_urban.toggled.connect(self.on_pipeline_domain_changed)
+        self.radio_design_digging.toggled.connect(self.on_pipeline_domain_changed)
         pipe_type_row.addWidget(self.radio_highway)
         pipe_type_row.addWidget(self.radio_urban)
+        pipe_type_row.addWidget(self.radio_design_digging)
+        # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
         pipe_type_row.addStretch()
         pipe_domain_layout.addLayout(pipe_type_row)
 
@@ -2313,6 +2318,46 @@ class DesignNewDialog(QDialog):
         self.lbl_urban_info.setStyleSheet("color: #0288D1; font-weight: 500; font-size: 11px;")
         self.lbl_urban_info.setVisible(False)
         pipe_domain_layout.addWidget(self.lbl_urban_info)
+
+        # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 Design/Merger layer + Digging selector panel
+        self.design_digging_group = QGroupBox("Design / Merger Digging Reference")
+        dd_layout = QVBoxLayout(self.design_digging_group)
+        dd_layout.setSpacing(6)
+
+        # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:08 add Have Digging checkbox to separate digging-bound vs draw-pipeline layers
+        self.cb_have_digging = QCheckBox("Have Digging")
+        self.cb_have_digging.setChecked(False)
+        self.cb_have_digging.toggled.connect(self._on_have_digging_toggled)
+        dd_layout.addWidget(self.cb_have_digging)
+
+        self.lbl_draw_pipe_info = QLabel("• Design Draw Pipeline: This pipelayer stores drawn pipeline data (no digging bound).")
+        self.lbl_draw_pipe_info.setStyleSheet("color: #0288D1; font-weight: 500; font-size: 11px;")
+        self.lbl_draw_pipe_info.setWordWrap(True)
+        dd_layout.addWidget(self.lbl_draw_pipe_info)
+
+        self.digging_selector_container = QWidget()
+        ds_layout = QVBoxLayout(self.digging_selector_container)
+        ds_layout.setContentsMargins(0, 0, 0, 0)
+        ds_layout.setSpacing(6)
+
+        lbl_dd_layer = QLabel("Select Design or Merger Layer:")
+        self.combo_digging_ref_layer = QComboBox()
+        self.combo_digging_ref_layer.currentIndexChanged.connect(self._on_digging_ref_layer_changed)
+        ds_layout.addWidget(lbl_dd_layer)
+        ds_layout.addWidget(self.combo_digging_ref_layer)
+
+        lbl_dd_dig = QLabel("Select Digging (Pipeline dedicated only to this digging):")
+        self.combo_digging_item = QComboBox()
+        ds_layout.addWidget(lbl_dd_dig)
+        ds_layout.addWidget(self.combo_digging_item)
+
+        self.digging_selector_container.setVisible(False)
+        dd_layout.addWidget(self.digging_selector_container)
+        # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:08
+
+        self.design_digging_group.setVisible(False)
+        pipe_domain_layout.addWidget(self.design_digging_group)
+        # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
 
         self.pipeline_domain_container.setVisible(False)
         layout.addWidget(self.pipeline_domain_container)
@@ -2498,14 +2543,120 @@ class DesignNewDialog(QDialog):
     # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 handle domain change =====
     def on_pipeline_domain_changed(self):
         is_urban = hasattr(self, 'radio_urban') and self.radio_urban.isChecked()
+        # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 toggle Design/Merger digging selector
+        is_design_dig = hasattr(self, 'radio_design_digging') and self.radio_design_digging.isChecked()
         if hasattr(self, 'lbl_urban_info'):
             self.lbl_urban_info.setVisible(is_urban)
+        if hasattr(self, 'design_digging_group'):
+            self.design_digging_group.setVisible(is_design_dig)
         if hasattr(self, 'pipeline_ref_group'):
-            self.pipeline_ref_group.setVisible(not is_urban)
-        if not is_urban:
+            self.pipeline_ref_group.setVisible(not is_urban and not is_design_dig)
+        if is_design_dig:
+            # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:08 toggle digging selectors based on Have Digging checkbox
+            self._on_have_digging_toggled()
+            # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:08
+        elif not is_urban:
             self.load_pipeline_reference_layers()
+        # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
         self.updateGeometry()
     # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
+
+    # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:08 handle Have Digging toggle
+    def _on_have_digging_toggled(self):
+        has_dig = hasattr(self, 'cb_have_digging') and self.cb_have_digging.isChecked()
+        if hasattr(self, 'digging_selector_container'):
+            self.digging_selector_container.setVisible(has_dig)
+        if hasattr(self, 'lbl_draw_pipe_info'):
+            self.lbl_draw_pipe_info.setVisible(not has_dig)
+        if has_dig:
+            self._load_design_merger_layers_for_digging()
+        self.updateGeometry()
+    # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:08
+
+    # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 populate Design/Merger layers and their diggings
+    def _load_design_merger_layers_for_digging(self):
+        if not hasattr(self, 'combo_digging_ref_layer'):
+            return
+        self.combo_digging_ref_layer.blockSignals(True)
+        self.combo_digging_ref_layer.clear()
+        # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:44 resolve self.parent whether attribute (DesignNewDialog) or method (QDialog)
+        parent_app = getattr(self, 'parent', None)
+        if callable(parent_app):
+            parent_app = parent_app()
+        # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:44
+        ws_dir = None
+        if parent_app and hasattr(parent_app, 'WORKSHEETS_BASE_DIR') and hasattr(parent_app, 'current_worksheet_name'):
+            ws_dir = os.path.join(parent_app.WORKSHEETS_BASE_DIR, parent_app.current_worksheet_name)
+        if ws_dir and os.path.exists(ws_dir):
+            for sub, tag in (("designs", "Design"), ("merger", "Merger")):
+                sub_dir = os.path.join(ws_dir, sub)
+                if os.path.exists(sub_dir):
+                    for item in sorted(os.listdir(sub_dir)):
+                        fp = os.path.join(sub_dir, item)
+                        if os.path.isdir(fp):
+                            self.combo_digging_ref_layer.addItem(f"[{tag}] {item}", (sub, item, fp))
+        if self.combo_digging_ref_layer.count() == 0:
+            self.combo_digging_ref_layer.addItem("No Design/Merger layers available", None)
+        self.combo_digging_ref_layer.blockSignals(False)
+        self._on_digging_ref_layer_changed()
+
+    def _on_digging_ref_layer_changed(self):
+        if not hasattr(self, 'combo_digging_item') or not hasattr(self, 'combo_digging_ref_layer'):
+            return
+        self.combo_digging_item.clear()
+        sel_data = self.combo_digging_ref_layer.currentData()
+        if not sel_data:
+            self.combo_digging_item.addItem("No Digging Available", None)
+            return
+        sub_type, layer_name, layer_fp = sel_data
+        diggings_found = []
+        seen_names = set()
+
+        def _collect_from_dict(d_obj):
+            if not isinstance(d_obj, dict):
+                return
+            candidates = []
+            des = d_obj.get("design") if isinstance(d_obj.get("design"), dict) else {}
+            for src in (d_obj, des):
+                if isinstance(src.get("diggings"), dict):
+                    candidates.extend(src["diggings"].values())
+                if isinstance(src.get("digging"), dict):
+                    candidates.append(src["digging"])
+                if isinstance(src.get("digging_list"), list):
+                    candidates.extend(src["digging_list"])
+            for mp in (d_obj.get("merger_points") or []):
+                if isinstance(mp, dict):
+                    for lyr in (mp.get("layers") or []):
+                        if isinstance(lyr, dict) and isinstance(lyr.get("digging_data"), dict):
+                            candidates.append(lyr["digging_data"])
+            for c in candidates:
+                if not isinstance(c, dict) or not c.get("polygon_points"):
+                    continue
+                d_name = str(c.get("name") or (c.get("parameters") or {}).get("name") or "").strip()
+                if not d_name or d_name in seen_names:
+                    continue
+                seen_names.add(d_name)
+                diggings_found.append((d_name, c))
+
+        if os.path.exists(layer_fp):
+            # VEDANT CHANGE merger_digging_save_only_in_merger_json START | 27-11-2026 16:01 read diggings strictly from design_construction_config.json inside selected Design/Merger layer
+            dc_path = os.path.join(layer_fp, "design_construction_config.json")
+            if os.path.exists(dc_path) and os.path.getsize(dc_path) > 0:
+                try:
+                    with open(dc_path, "r", encoding="utf-8") as f:
+                        _txt = f.read().strip()
+                        if _txt:
+                            _collect_from_dict(json.loads(_txt))
+                except Exception:
+                    pass
+            # // VEDANT CHANGE merger_digging_save_only_in_merger_json END | 27-11-2026 16:01
+
+        if diggings_found:
+            for d_name, d_rec in diggings_found:
+                self.combo_digging_item.addItem(d_name, d_rec)
+        else:
+            self.combo_digging_item.addItem("No Digging Available", None)
+    # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
 
     def on_pipeline_toggled(self, state):
         is_checked = bool(state)
@@ -2846,8 +2997,35 @@ class DesignNewDialog(QDialog):
         is_pipeline = bool(self.cb_pipeline.isChecked()) if hasattr(self, 'cb_pipeline') else False
         # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 determine pipeline domain =====
         pipeline_domain = "highway"
+        # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 return design_digging reference fields when Design option is selected
+        pipeline_ref_mode = "highway"
+        dig_source_type = None
+        dig_source_layer = None
+        dig_name = None
+        dig_data = None
+        have_digging = False
         if is_pipeline:
-            pipeline_domain = "urban" if (hasattr(self, 'radio_urban') and self.radio_urban.isChecked()) else "highway"
+            if hasattr(self, 'radio_design_digging') and self.radio_design_digging.isChecked():
+                pipeline_domain = "urban"
+                # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:08 separate design_digging vs design_draw_pipeline based on Have Digging checkbox
+                have_digging = hasattr(self, 'cb_have_digging') and self.cb_have_digging.isChecked()
+                if have_digging:
+                    pipeline_ref_mode = "design_digging"
+                    sel_ref = self.combo_digging_ref_layer.currentData() if hasattr(self, 'combo_digging_ref_layer') else None
+                    if sel_ref:
+                        dig_source_type = "design" if sel_ref[0] == "designs" else "merger"
+                        dig_source_layer = sel_ref[1]
+                    if hasattr(self, 'combo_digging_item'):
+                        dig_data = self.combo_digging_item.currentData()
+                        if isinstance(dig_data, dict):
+                            dig_name = self.combo_digging_item.currentText().strip()
+                else:
+                    pipeline_ref_mode = "design_draw_pipeline"
+                # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:08
+            elif hasattr(self, 'radio_urban') and self.radio_urban.isChecked():
+                pipeline_domain = "urban"
+                pipeline_ref_mode = "urban"
+        # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
 
         selected_design = self.combo_pipeline_design.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_design')) else "None"
         selected_material = self.combo_pipeline_material.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_material')) else "None"
@@ -2881,6 +3059,14 @@ class DesignNewDialog(QDialog):
             "creation_mode": "design_with_material" if self.mode_design_with_material_radio.isChecked() else "design",
             "is_pipeline": is_pipeline,
             "pipeline_domain": pipeline_domain,
+            # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 include design_digging fields
+            "pipeline_reference_mode": pipeline_ref_mode,
+            "have_digging": have_digging,
+            "digging_source_type": dig_source_type,
+            "digging_source_layer": dig_source_layer,
+            "digging_name": dig_name,
+            "digging_data": dig_data,
+            # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
             "pipeline_design_layer": selected_design,
             "pipeline_material_layer": selected_material,
             "pipeline_pipe_layer": selected_pipe,
@@ -5560,8 +5746,35 @@ class WorksheetNewDialog(QDialog):
         # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 handle pipeline in final_accept =====
         is_pipeline = hasattr(self, 'cb_pipeline') and self.cb_pipeline.isChecked()
         pipeline_domain = "highway"
+        # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 return design_digging reference fields when Design option is selected
+        pipeline_ref_mode = "highway"
+        dig_source_type = None
+        dig_source_layer = None
+        dig_name = None
+        dig_data = None
+        have_digging = False
         if is_pipeline:
-            pipeline_domain = "urban" if (hasattr(self, 'radio_urban') and self.radio_urban.isChecked()) else "highway"
+            if hasattr(self, 'radio_design_digging') and self.radio_design_digging.isChecked():
+                pipeline_domain = "urban"
+                # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:08 separate design_digging vs design_draw_pipeline based on Have Digging checkbox
+                have_digging = hasattr(self, 'cb_have_digging') and self.cb_have_digging.isChecked()
+                if have_digging:
+                    pipeline_ref_mode = "design_digging"
+                    sel_ref = self.combo_digging_ref_layer.currentData() if hasattr(self, 'combo_digging_ref_layer') else None
+                    if sel_ref:
+                        dig_source_type = "design" if sel_ref[0] == "designs" else "merger"
+                        dig_source_layer = sel_ref[1]
+                    if hasattr(self, 'combo_digging_item'):
+                        dig_data = self.combo_digging_item.currentData()
+                        if isinstance(dig_data, dict):
+                            dig_name = self.combo_digging_item.currentText().strip()
+                else:
+                    pipeline_ref_mode = "design_draw_pipeline"
+                # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:08
+            elif hasattr(self, 'radio_urban') and self.radio_urban.isChecked():
+                pipeline_domain = "urban"
+                pipeline_ref_mode = "urban"
+        # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
 
         self.reference_type = "Pipeline" if is_pipeline else "Road"
 
@@ -5684,8 +5897,35 @@ class WorksheetNewDialog(QDialog):
         # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 return pipeline fields in get_data =====
         is_pipeline = hasattr(self, 'cb_pipeline') and self.cb_pipeline.isChecked()
         pipeline_domain = "highway"
+        # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 return design_digging reference fields when Design option is selected
+        pipeline_ref_mode = "highway"
+        dig_source_type = None
+        dig_source_layer = None
+        dig_name = None
+        dig_data = None
+        have_digging = False
         if is_pipeline:
-            pipeline_domain = "urban" if (hasattr(self, 'radio_urban') and self.radio_urban.isChecked()) else "highway"
+            if hasattr(self, 'radio_design_digging') and self.radio_design_digging.isChecked():
+                pipeline_domain = "urban"
+                # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:08 separate design_digging vs design_draw_pipeline based on Have Digging checkbox
+                have_digging = hasattr(self, 'cb_have_digging') and self.cb_have_digging.isChecked()
+                if have_digging:
+                    pipeline_ref_mode = "design_digging"
+                    sel_ref = self.combo_digging_ref_layer.currentData() if hasattr(self, 'combo_digging_ref_layer') else None
+                    if sel_ref:
+                        dig_source_type = "design" if sel_ref[0] == "designs" else "merger"
+                        dig_source_layer = sel_ref[1]
+                    if hasattr(self, 'combo_digging_item'):
+                        dig_data = self.combo_digging_item.currentData()
+                        if isinstance(dig_data, dict):
+                            dig_name = self.combo_digging_item.currentText().strip()
+                else:
+                    pipeline_ref_mode = "design_draw_pipeline"
+                # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:08
+            elif hasattr(self, 'radio_urban') and self.radio_urban.isChecked():
+                pipeline_domain = "urban"
+                pipeline_ref_mode = "urban"
+        # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
 
         selected_design = self.combo_pipeline_design.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_design')) else "None"
         selected_material = self.combo_pipeline_material.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_material')) else "None"
@@ -5722,6 +5962,14 @@ class WorksheetNewDialog(QDialog):
             "to_km": km_final,
             "is_pipeline": is_pipeline,
             "pipeline_domain": pipeline_domain,
+            # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 include design_digging fields
+            "pipeline_reference_mode": pipeline_ref_mode,
+            "have_digging": have_digging,
+            "digging_source_type": dig_source_type,
+            "digging_source_layer": dig_source_layer,
+            "digging_name": dig_name,
+            "digging_data": dig_data,
+            # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
             "pipeline_design_layer": selected_design,
             "pipeline_material_layer": selected_material,
             "pipeline_pipe_layer": selected_pipe,
@@ -7923,7 +8171,10 @@ class MergerLayerConfigDialog(QDialog):
                     if os.path.exists(pipe_path):
                         for layer_name in os.listdir(pipe_path):
                             layer_path = os.path.join(pipe_path, layer_name)
-                            if os.path.isdir(layer_path):
+                            if os.path.isdir(layer_path) and (
+                                os.path.exists(os.path.join(layer_path, "pipeline_material_config.json")) or
+                                os.path.exists(os.path.join(layer_path, "pipeline_construction_config.json"))
+                            ):
                                 entry = (user_id, ws_name, layer_name, sub, "pipeline")
                                 pipeline_layers.append(entry)
                                 all_layers.append(entry)
@@ -7950,16 +8201,15 @@ class MergerLayerConfigDialog(QDialog):
         # Clear existing layers
         self.clear_layers_for_point(merger_point_widget)
 
-        # Create exactly 'expected_layers' layer widgets
+        # Create pipeline layer rows (Design Layer is already chosen in Select Primary Layer)
         for i in range(1, expected_layers + 1):
             # VEDANT CHANGE design_and_pipeline_merger_type START | 24-11-2026 14:32 route role-specific widget for design & pipeline
+            # VEDANT CHANGE remove_redundant_design_row_in_merger START | 26-11-2026 14:55 skip redundant Design Layer row since Select Primary Layer chooses base design
             if merger_type in ("Road & Pipeline", "Design & Pipeline"):
                 if i == 1:
-                    # Layer 1 is Design Layer
-                    layer_widget = self.create_layer_widget(i, design_layers, layer_role="design")
-                else:
-                    # Layer 2 and beyond are Pipeline Layers only
-                    layer_widget = self.create_layer_widget(i, pipeline_layers, layer_role="pipeline")
+                    continue
+                layer_widget = self.create_layer_widget(i, pipeline_layers, layer_role="pipeline", design_layers=design_layers)
+            # VEDANT CHANGE remove_redundant_design_row_in_merger END | 26-11-2026 14:55
             # VEDANT CHANGE design_and_pipeline_merger_type END | 24-11-2026 14:32
             else:
                 layer_widget = self.create_layer_widget(i, all_layers)
@@ -7980,7 +8230,8 @@ class MergerLayerConfigDialog(QDialog):
         # VEDANT CHANGE bypass_chainage_verification_for_design_pipeline END | 24-11-2026 14:55
             
     # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 role-specific layer widget creation
-    def create_layer_widget(self, layer_number, all_layers, layer_role=None):
+    # ===== VEDANT CHANGE merger_pipeline_digging_select START | 25-11-2026 14:18 show digging selector in front of pipeline layer =====
+    def create_layer_widget(self, layer_number, all_layers, layer_role=None, design_layers=None):
         layout = QHBoxLayout()
         layout.setContentsMargins(10, 5, 10, 5)
         layout.setSpacing(15)
@@ -7996,8 +8247,9 @@ class MergerLayerConfigDialog(QDialog):
         layout.addWidget(layer_label)
 
         layer_dropdown = QComboBox()
-        layer_dropdown.setFixedWidth(280 if layer_role in ("road", "design") else 350)
+        layer_dropdown.setFixedWidth(280 if layer_role in ("road", "design", "pipeline") else 350)
         layout.addWidget(layer_dropdown)
+        # ===== VEDANT CHANGE merger_pipeline_digging_select END | 25-11-2026 14:18 =====
 
         layer_dropdown.clear()
         if layer_role in ("road", "design"):
@@ -8082,6 +8334,64 @@ class MergerLayerConfigDialog(QDialog):
                         print(f"Error extracting digging names: {err}")
 
             layer_dropdown.currentIndexChanged.connect(lambda: _populate_diggings_for_layer())
+        elif layer_role == "pipeline":
+            # ===== VEDANT CHANGE merger_pipeline_digging_select START | 25-11-2026 14:18 add Digging selector in front of each pipeline layer =====
+            dig_label = QLabel("Select Digging:")
+            dig_label.setStyleSheet("font-weight: bold;")
+            layout.addWidget(dig_label)
+
+            digging_combo = QComboBox()
+            digging_combo.setFixedWidth(180)
+            digging_combo.addItem("Select Digging", None)
+            layout.addWidget(digging_combo)
+
+            seen_digs = set()
+            for d_item in (design_layers or []):
+                if not isinstance(d_item, tuple) or len(d_item) < 3:
+                    continue
+                u_id, w_name, l_name = d_item[0], d_item[1], d_item[2]
+                sub_f = d_item[3] if len(d_item) > 3 else "road"
+                cat_f = d_item[4] if len(d_item) > 4 else "designs"
+                des_dir = os.path.join(r"C:\3D_Tool\user", u_id, sub_f, w_name, cat_f, l_name)
+                if not os.path.exists(des_dir):
+                    des_dir = os.path.join(r"C:\3D_Tool\user", u_id, w_name, cat_f, l_name)
+                cfg_f = os.path.join(des_dir, "design_construction_config.json")
+                if not os.path.exists(cfg_f):
+                    for alt_name in ["Design_construction_config.json", "design_cunstrution_config.json"]:
+                        alt_p = os.path.join(des_dir, alt_name)
+                        if os.path.exists(alt_p):
+                            cfg_f = alt_p
+                            break
+                if os.path.exists(cfg_f):
+                    try:
+                        with open(cfg_f, 'r', encoding='utf-8') as cf:
+                            d_json = json.load(cf)
+                        d_design = d_json.get("design", {}) if isinstance(d_json, dict) else {}
+                        dig_entries = []
+                        if isinstance(d_design.get("diggings"), dict):
+                            for d_k, d_v in d_design["diggings"].items():
+                                if isinstance(d_v, dict):
+                                    nm = d_v.get("name") or (d_v.get("parameters") or {}).get("name") or str(d_k)
+                                    dig_entries.append((str(nm), d_v))
+                        elif isinstance(d_design.get("digging"), dict):
+                            d_v = d_design["digging"]
+                            nm = d_v.get("name") or (d_v.get("parameters") or {}).get("name") or "Digging 1"
+                            dig_entries.append((str(nm), d_v))
+                        elif isinstance(d_design.get("digging_list"), list):
+                            for d_v in d_design["digging_list"]:
+                                if isinstance(d_v, dict):
+                                    nm = d_v.get("name") or (d_v.get("parameters") or {}).get("name") or "Digging"
+                                    dig_entries.append((str(nm), d_v))
+                        for nm_str, d_rec in dig_entries:
+                            key = (l_name, nm_str)
+                            if key not in seen_digs:
+                                seen_digs.add(key)
+                                digging_combo.addItem(nm_str, d_rec)
+                    except Exception as err:
+                        print(f"Error extracting digging names for pipeline row: {err}")
+            if digging_combo.count() == 1:
+                digging_combo.addItem("No Digging Available", None)
+            # ===== VEDANT CHANGE merger_pipeline_digging_select END | 25-11-2026 14:18 =====
         # VEDANT CHANGE design_and_pipeline_digging_merger END | 24-11-2026 14:35
         # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
@@ -8969,13 +9279,16 @@ class MergerLayerConfigDialog(QDialog):
                         layer_info["pipeline_material_config_path"] = json_path
                     # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
                     # VEDANT CHANGE design_and_pipeline_digging_merger START | 24-11-2026 14:35 record selected digging name in merger config
+                    # VEDANT CHANGE fix_merger_per_layer_digging_ref START | 26-11-2026 12:00 keep per-layer digging reference without overwriting point-level design digging
                     if hasattr(widget, 'digging_combo') and widget.digging_combo:
                         d_txt = widget.digging_combo.currentText().strip()
                         if d_txt and d_txt not in ("Select Digging", "No Digging Available"):
                             layer_info["digging_name"] = d_txt
                             layer_info["digging_data"] = widget.digging_combo.currentData()
-                            merger_point_data["digging_name"] = d_txt
-                            merger_point_data["digging_data"] = widget.digging_combo.currentData()
+                            if layer_cat != "pipeline" or not merger_point_data.get("digging_name"):
+                                merger_point_data["digging_name"] = d_txt
+                                merger_point_data["digging_data"] = widget.digging_combo.currentData()
+                    # VEDANT CHANGE fix_merger_per_layer_digging_ref END | 26-11-2026 12:00
                     # VEDANT CHANGE design_and_pipeline_digging_merger END | 24-11-2026 14:35
                     
                     if world_coordinates:
@@ -12260,7 +12573,14 @@ class RoadAssetBaseDialog(QDialog):
             QComboBox QAbstractItemView {
                 background-color: white; color: #333333;
                 selection-background-color: #007bff; selection-color: white;
-                border: 1px solid #ccc;
+                border: 1px solid #ccc; outline: 0;
+            }
+            QComboBox QAbstractItemView::item {
+                background-color: white; color: #333333; padding: 4px 8px;
+            }
+            QComboBox QAbstractItemView::item:selected,
+            QComboBox QAbstractItemView::item:hover {
+                background-color: #007bff; color: white;
             }
             # ===== VEDANT CHANGE signal_pole_color_fix END | 21-09-2026 =====
             QGroupBox {
@@ -29446,18 +29766,12 @@ class DrainageLiveStructuralReportDialog(QDialog):
 
         # KPI 1: Hydraulic Discharge (Normal & Peak Rain vs Pipe Capacity)
         # ===== VEDANT CHANGE realtime_drainage_kpi_calculation START | 29-10-2026 15:40 =====
-        q_pipe = float(self._extract('hydraulic_capacity_m3_s', 0.0))
+        # VEDANT CHANGE live_recalculate_after_edit START | 30-11-2026 17:33 always recalculate pipe flow, velocity, ratio, and safe load from current edited dimensions
         q_storm = float(self._extract('peak_storm_runoff_m3_s', 0.0))
         i_avg = float(self._extract('avg_rainfall_intensity_mm_hr', 50.0))
         i_peak = float(self._extract('design_storm_intensity_mm_hr', self._extract('rainfall_intensity_mm_hr', 80.0)))
-        q_storm_normal = float(self._extract('normal_storm_runoff_m3_s', round(q_storm * (i_avg / max(1.0, i_peak)), 3) if q_storm > 0 else 0.0))
-        if q_storm_normal <= 0:
-            q_storm_normal = round(q_pipe * 0.15, 2)
         q_storm_normal = float(self._extract('normal_storm_runoff_m3_s', 0.0))
-        v_flow = float(self._extract('flow_velocity_m_s', 0.0))
-        safe_tebs = float(self._extract('safe_tebs_kn_m', 0.0))
 
-        # Real-time calculation fallback from pipe dimensions, slope, and rainfall
         import math
         D_m = float(dia) / 1000.0
         t_m = float(thick) / 1000.0
@@ -29476,9 +29790,12 @@ class DrainageLiveStructuralReportDialog(QDialog):
 
         A_pipe = (math.pi * (D_m ** 2)) / 4.0
         R_hyd = D_m / 4.0
-        if q_pipe <= 0 and A_pipe > 0:
+        if A_pipe > 0 and D_m > 0:
             q_pipe = (1.0 / n_rough) * A_pipe * (R_hyd ** (2.0 / 3.0)) * math.sqrt(s_slope)
             v_flow = q_pipe / A_pipe
+        else:
+            q_pipe = float(self._extract('hydraulic_capacity_m3_s', 0.0))
+            v_flow = float(self._extract('flow_velocity_m_s', 0.0))
 
         if q_storm <= 0 and total_len > 0:
             c_area_ha = (total_len * road_w) / 10000.0
@@ -29486,20 +29803,24 @@ class DrainageLiveStructuralReportDialog(QDialog):
             q_storm_normal = round(0.028 * c_runoff * i_avg * c_area_ha, 3)
         elif q_storm_normal <= 0 and q_storm > 0:
             q_storm_normal = round(q_storm * (i_avg / max(1.0, i_peak)), 3)
+        if q_storm_normal <= 0:
+            q_storm_normal = round(q_pipe * 0.15, 2)
 
-        if safe_tebs <= 0 and D_m > 0:
+        if D_m > 0 and t_m > 0:
             S_strength = 140.0
             if "steel" in mat_str: S_strength = 138.0
             elif "hdpe" in mat_str: S_strength = 8.0
             elif "pvc" in mat_str: S_strength = 10.0
             elif "cmp" in mat_str: S_strength = 150.0
             safe_tebs = 1.35 * S_strength * (t_m ** 2) / D_m * 1000.0
+        else:
+            safe_tebs = float(self._extract('safe_tebs_kn_m', 0.0))
 
         q_min = q_storm_normal
         q_liters = q_pipe * 1000.0
         q_normal_liters = q_storm_normal * 1000.0
         q_peak_liters = q_storm * 1000.0
-        cap_ratio = float(self._extract('capacity_ratio', (q_pipe / q_storm) if q_storm > 0 else 1.0))
+        cap_ratio = (q_pipe / q_storm) if q_storm > 0 else float(self._extract('capacity_ratio', 1.0))
         # ===== VEDANT CHANGE user_configurable_avg_and_peak_rainfall START | 05-10-2026 =====
         # Area actual average and peak rainfall compared with pipe flow capacity
         kpi1 = self._create_kpi_card(
@@ -29513,7 +29834,6 @@ class DrainageLiveStructuralReportDialog(QDialog):
         # ===== VEDANT CHANGE user_configurable_avg_and_peak_rainfall END | 05-10-2026 =====
 
         # KPI 2: Flow Velocity (Min & Max Velocity)
-        v_flow = float(self._extract('flow_velocity_m_s', 0.0))
         v_min = 0.60  # IRC:SP:20 Cl. 6.5.2.1 minimum self-cleansing velocity
         v_badge = "✅ Self-Cleansing" if (0.6 <= v_flow <= 3.0) else ("⚠️ High Speed (Lined)" if v_flow <= 6.0 else "⚠️ Check Slope")
         kpi2 = self._create_kpi_card(
@@ -29527,25 +29847,15 @@ class DrainageLiveStructuralReportDialog(QDialog):
 
         # ===== VEDANT CHANGE realtime_safe_load_kpi START | 29-10-2026 16:08 =====
         # KPI 3: Safe Vehicle Load Limit (Min Safe Cracking vs Max Ultimate Collapse) with real-time fallback
-        if safe_tebs <= 0 and D_m > 0:
-            S_strength = 140.0
-            if "steel" in mat_str: S_strength = 138.0
-            elif "hdpe" in mat_str: S_strength = 8.0
-            elif "pvc" in mat_str: S_strength = 10.0
-            elif "cmp" in mat_str: S_strength = 150.0
-            safe_tebs = 1.35 * S_strength * (t_m ** 2) / D_m * 1000.0
-
-        safe_tons = float(self._extract('safe_tebs_tons_m', 0.0) or self._extract('safe_load_tons_m', 0.0))
-        if safe_tons <= 0.0 and safe_tebs > 0.0:
+        if safe_tebs > 0.0:
             safe_tons = safe_tebs * 1000.0 / 9810.0
-
-        ult_fail = float(self._extract('ult_fail_kn_m', 0.0) or self._extract('breaking_load_kn_m', 0.0))
-        if ult_fail <= 0.0 and safe_tebs > 0.0:
             ult_fail = safe_tebs * 1.5
-
-        ult_tons = float(self._extract('ult_fail_tons_m', 0.0) or self._extract('breaking_load_tons_m', 0.0))
-        if ult_tons <= 0.0 and ult_fail > 0.0:
             ult_tons = ult_fail * 1000.0 / 9810.0
+        else:
+            safe_tons = float(self._extract('safe_tebs_tons_m', 0.0) or self._extract('safe_load_tons_m', 0.0))
+            ult_fail = float(self._extract('ult_fail_kn_m', 0.0) or self._extract('breaking_load_kn_m', 0.0))
+            ult_tons = float(self._extract('ult_fail_tons_m', 0.0) or self._extract('breaking_load_tons_m', 0.0))
+        # // VEDANT CHANGE live_recalculate_after_edit END | 30-11-2026 17:33
 
         kpi3 = self._create_kpi_card(
             "🏗️Safe Load ",
@@ -29874,9 +30184,10 @@ class DrainageLiveStructuralReportDialog(QDialog):
         elif "pvc" in mat_str: n_rough = 0.011
         elif "cmp" in mat_str or "metal" in mat_str: n_rough = 0.024
 
+        # VEDANT CHANGE live_recalculate_after_edit START | 30-11-2026 17:33 always recalculate hydraulic & structural report metrics from current edited values
         A_pipe = (math.pi * (D_m ** 2)) / 4.0
         R_hyd = D_m / 4.0
-        if Q_pipe <= 0 and A_pipe > 0:
+        if A_pipe > 0 and D_m > 0:
             Q_pipe = (1.0 / n_rough) * A_pipe * (R_hyd ** (2.0 / 3.0)) * math.sqrt(s_slope)
             V_flow = Q_pipe / A_pipe
 
@@ -29887,7 +30198,7 @@ class DrainageLiveStructuralReportDialog(QDialog):
         elif Q_storm_normal <= 0 and Q_storm > 0:
             Q_storm_normal = round(Q_storm * (I_avg / max(1.0, I_rainfall)), 3)
 
-        if safe_tebs <= 0 and D_m > 0:
+        if D_m > 0 and t_m > 0:
             S_strength = 140.0
             if "steel" in mat_str: S_strength = 138.0
             elif "hdpe" in mat_str: S_strength = 8.0
@@ -29897,15 +30208,16 @@ class DrainageLiveStructuralReportDialog(QDialog):
 
         Q_storm_liters = Q_storm * 1000.0
         Q_storm_normal_liters = Q_storm_normal * 1000.0
-        V_storm = float(self._extract('storm_velocity_m_s', Q_storm / A_pipe if A_pipe > 0 else 0.64))
+        V_storm = (Q_storm / A_pipe) if A_pipe > 0 else float(self._extract('storm_velocity_m_s', 0.64))
         Q_liters = Q_pipe * 1000.0
-        cap_ratio = float(self._extract('capacity_ratio', (Q_pipe / Q_storm) if Q_storm > 0 else 7.16))
+        cap_ratio = (Q_pipe / Q_storm) if Q_storm > 0 else float(self._extract('capacity_ratio', 7.16))
         cap_ratio_avg = (Q_pipe / Q_storm_normal) if Q_storm_normal > 0 else (cap_ratio * 1.6)
         trucks_per_sec = Q_pipe * 1000.0 / 5000.0
 
-        safe_tons = float(self._extract('safe_tebs_tons_m', safe_tebs * 1000.0 / 9810.0))
-        ult_fail = float(self._extract('ult_fail_kn_m', safe_tebs * 1.5))
-        ult_tons = float(self._extract('ult_fail_tons_m', ult_fail * 1000.0 / 9810.0))
+        safe_tons = safe_tebs * 1000.0 / 9810.0
+        ult_fail = safe_tebs * 1.5
+        ult_tons = ult_fail * 1000.0 / 9810.0
+        # // VEDANT CHANGE live_recalculate_after_edit END | 30-11-2026 17:33
         burst_mpa = float(self._extract('burst_pressure_mpa', 0.07))
         morth_rec = str(self._extract('morth_recommendation', 'Approved for standard road drainage.'))
         # ===== VEDANT CHANGE user_configurable_avg_and_peak_rainfall END | 29-10-2026 15:42 =====
@@ -37981,6 +38293,29 @@ class DiggingPolygonDialog(QDialog):
         self.volume_label.setStyleSheet("font-size: 13px; font-weight: bold; color: #27ae60; padding: 4px 0;")
         form_layout.addRow("Estimated Volume:", self.volume_label)
 
+        # ===== VEDANT CHANGE digging_branch_option START | 25-11-2026 14:17 add Is Branch checkbox and Main Digging dropdown =====
+        from PyQt5.QtWidgets import QCheckBox, QComboBox
+        self.is_branch_checkbox = QCheckBox("Is Branch")
+        self.is_branch_checkbox.setStyleSheet("font-size: 12px; font-weight: bold; color: #2c3e50;")
+        form_layout.addRow("Branch Option:", self.is_branch_checkbox)
+
+        self.main_digging_label = QLabel("Main Digging:")
+        self.main_digging_combo = QComboBox()
+        self.main_digging_combo.setStyleSheet("background-color: #ffffff; color: #2c3e50; font-weight: bold; border: 1px solid #3498db; border-radius: 4px; padding: 5px 8px;")
+        self.main_digging_combo.addItem("Select Main Digging", None)
+        self._populate_main_diggings(parent)
+        self.main_digging_label.setVisible(False)
+        self.main_digging_combo.setVisible(False)
+        form_layout.addRow(self.main_digging_label, self.main_digging_combo)
+
+        def _toggle_branch_combo(checked):
+            self.main_digging_label.setVisible(bool(checked))
+            self.main_digging_combo.setVisible(bool(checked))
+            self.adjustSize()
+
+        self.is_branch_checkbox.toggled.connect(_toggle_branch_combo)
+        # ===== VEDANT CHANGE digging_branch_option END | 25-11-2026 14:17 =====
+
         layout.addLayout(form_layout)
 
         # Live recalculation
@@ -38061,16 +38396,56 @@ class DiggingPolygonDialog(QDialog):
             vol = self.calc_length * w * d
 
         # ===== VEDANT CHANGE digging_name_field START | 23-11-2026 15:58 include digging name in returned parameters =====
+        # ===== VEDANT CHANGE digging_branch_option START | 25-11-2026 14:17 return is_branch and main_digging in parameters =====
         name_val = self.name_edit.text().strip() if (hasattr(self, 'name_edit') and self.name_edit.text()) else "Digging 1"
+        is_br = bool(hasattr(self, 'is_branch_checkbox') and self.is_branch_checkbox.isChecked())
+        main_dig_name = ""
+        main_dig_id = ""
+        if is_br and hasattr(self, 'main_digging_combo') and self.main_digging_combo.currentData():
+            main_dig_name = self.main_digging_combo.currentText().strip()
+            main_dig_id = str(self.main_digging_combo.currentData())
         return {
             "name": name_val,
             "length_m": float(self.calc_length),
             "width_m": float(w),
             "depth_m": float(d),
             "area_m2": float(self.calc_area),
-            "volume_m3": float(vol)
+            "volume_m3": float(vol),
+            "is_branch": is_br,
+            "main_digging": main_dig_name,
+            "main_digging_id": main_dig_id
         }
+        # ===== VEDANT CHANGE digging_branch_option END | 25-11-2026 14:17 =====
         # ===== VEDANT CHANGE digging_name_field END | 23-11-2026 15:58 =====
+
+    # ===== VEDANT CHANGE digging_branch_option START | 25-11-2026 14:17 populate main diggings from parent or design JSON =====
+    def _populate_main_diggings(self, parent):
+        seen = set()
+        if parent and hasattr(parent, 'all_diggings_dict') and isinstance(parent.all_diggings_dict, dict):
+            for d_id, d_rec in parent.all_diggings_dict.items():
+                if isinstance(d_rec, dict):
+                    nm = str(d_rec.get("name") or (d_rec.get("parameters") or {}).get("name") or d_id).strip()
+                    if nm and nm != self.default_name and nm not in seen and not (d_rec.get("parameters") or {}).get("is_branch"):
+                        seen.add(nm)
+                        self.main_digging_combo.addItem(nm, str(d_id))
+        des_path = getattr(parent, 'current_design_layer_path', None) if parent else None
+        if des_path and os.path.exists(des_path):
+            cfg_p = os.path.join(des_path, "design_construction_config.json")
+            if os.path.exists(cfg_p):
+                try:
+                    with open(cfg_p, 'r', encoding='utf-8') as cf:
+                        d_json = json.load(cf)
+                    digs = (d_json.get("design") or {}).get("diggings") or {}
+                    if isinstance(digs, dict):
+                        for d_id, d_rec in digs.items():
+                            if isinstance(d_rec, dict):
+                                nm = str(d_rec.get("name") or (d_rec.get("parameters") or {}).get("name") or d_id).strip()
+                                if nm and nm != self.default_name and nm not in seen and not (d_rec.get("parameters") or {}).get("is_branch"):
+                                    seen.add(nm)
+                                    self.main_digging_combo.addItem(nm, str(d_id))
+                except Exception:
+                    pass
+    # ===== VEDANT CHANGE digging_branch_option END | 25-11-2026 14:17 =====
 # ===== VEDANT CHANGE digging_polygon_option_and_dialog END | 23-11-2026 14:40 =====
 
 # ===== VEDANT CHANGE digging_define_line_option START | 24-11-2026 11:35 digging line dialog with length shown and user-defined name, width, depth =====
@@ -38146,6 +38521,29 @@ class DiggingLineDialog(QDialog):
         self.volume_label.setStyleSheet("font-size: 13px; font-weight: bold; color: #27ae60; padding: 4px 0;")
         form_layout.addRow("Estimated Volume:", self.volume_label)
 
+        # ===== VEDANT CHANGE digging_branch_option START | 25-11-2026 14:17 add Is Branch checkbox and Main Digging dropdown in Define Line dialog =====
+        from PyQt5.QtWidgets import QCheckBox, QComboBox
+        self.is_branch_checkbox = QCheckBox("Is Branch")
+        self.is_branch_checkbox.setStyleSheet("font-size: 12px; font-weight: bold; color: #2c3e50;")
+        form_layout.addRow("Branch Option:", self.is_branch_checkbox)
+
+        self.main_digging_label = QLabel("Main Digging:")
+        self.main_digging_combo = QComboBox()
+        self.main_digging_combo.setStyleSheet("background-color: #ffffff; color: #2c3e50; font-weight: bold; border: 1px solid #3498db; border-radius: 4px; padding: 5px 8px;")
+        self.main_digging_combo.addItem("Select Main Digging", None)
+        self._populate_main_diggings(parent)
+        self.main_digging_label.setVisible(False)
+        self.main_digging_combo.setVisible(False)
+        form_layout.addRow(self.main_digging_label, self.main_digging_combo)
+
+        def _toggle_branch_combo(checked):
+            self.main_digging_label.setVisible(bool(checked))
+            self.main_digging_combo.setVisible(bool(checked))
+            self.adjustSize()
+
+        self.is_branch_checkbox.toggled.connect(_toggle_branch_combo)
+        # ===== VEDANT CHANGE digging_branch_option END | 25-11-2026 14:17 =====
+
         layout.addLayout(form_layout)
 
         # Live recalculation
@@ -38220,6 +38618,13 @@ class DiggingLineDialog(QDialog):
         name_val = self.name_edit.text().strip() if (hasattr(self, 'name_edit') and self.name_edit.text()) else self.default_name
         area = self.calc_length * w
         vol = area * d
+        # ===== VEDANT CHANGE digging_branch_option START | 25-11-2026 14:17 return is_branch and main_digging in Define Line parameters =====
+        is_br = bool(hasattr(self, 'is_branch_checkbox') and self.is_branch_checkbox.isChecked())
+        main_dig_name = ""
+        main_dig_id = ""
+        if is_br and hasattr(self, 'main_digging_combo') and self.main_digging_combo.currentData():
+            main_dig_name = self.main_digging_combo.currentText().strip()
+            main_dig_id = str(self.main_digging_combo.currentData())
         return {
             "name": name_val,
             "length_m": float(self.calc_length),
@@ -38227,9 +38632,41 @@ class DiggingLineDialog(QDialog):
             "depth_m": float(d),
             "area_m2": float(area),
             "volume_m3": float(vol),
-            "mode": "line"
+            "mode": "line",
+            "is_branch": is_br,
+            "main_digging": main_dig_name,
+            "main_digging_id": main_dig_id
         }
+
+    def _populate_main_diggings(self, parent):
+        seen = set()
+        if parent and hasattr(parent, 'all_diggings_dict') and isinstance(parent.all_diggings_dict, dict):
+            for d_id, d_rec in parent.all_diggings_dict.items():
+                if isinstance(d_rec, dict):
+                    nm = str(d_rec.get("name") or (d_rec.get("parameters") or {}).get("name") or d_id).strip()
+                    if nm and nm != self.default_name and nm not in seen and not (d_rec.get("parameters") or {}).get("is_branch"):
+                        seen.add(nm)
+                        self.main_digging_combo.addItem(nm, str(d_id))
+        des_path = getattr(parent, 'current_design_layer_path', None) if parent else None
+        if des_path and os.path.exists(des_path):
+            cfg_p = os.path.join(des_path, "design_construction_config.json")
+            if os.path.exists(cfg_p):
+                try:
+                    with open(cfg_p, 'r', encoding='utf-8') as cf:
+                        d_json = json.load(cf)
+                    digs = (d_json.get("design") or {}).get("diggings") or {}
+                    if isinstance(digs, dict):
+                        for d_id, d_rec in digs.items():
+                            if isinstance(d_rec, dict):
+                                nm = str(d_rec.get("name") or (d_rec.get("parameters") or {}).get("name") or d_id).strip()
+                                if nm and nm != self.default_name and nm not in seen and not (d_rec.get("parameters") or {}).get("is_branch"):
+                                    seen.add(nm)
+                                    self.main_digging_combo.addItem(nm, str(d_id))
+                except Exception:
+                    pass
+    # ===== VEDANT CHANGE digging_branch_option END | 25-11-2026 14:17 =====
 # ===== VEDANT CHANGE digging_define_line_option END | 24-11-2026 11:35 =====
+
 
 
 
@@ -40535,11 +40972,16 @@ class DesignNewDialog(QDialog):
 
         self.radio_highway = QRadioButton("Highway")
         self.radio_urban = QRadioButton("Urban")
+        # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 add Design option beside Urban to bind pipeline layer to a specific Design/Merger digging
+        self.radio_design_digging = QRadioButton("Design")
         self.radio_highway.setChecked(True)
         self.radio_highway.toggled.connect(self.on_pipeline_domain_changed)
         self.radio_urban.toggled.connect(self.on_pipeline_domain_changed)
+        self.radio_design_digging.toggled.connect(self.on_pipeline_domain_changed)
         pipe_type_row.addWidget(self.radio_highway)
         pipe_type_row.addWidget(self.radio_urban)
+        pipe_type_row.addWidget(self.radio_design_digging)
+        # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
         pipe_type_row.addStretch()
         pipe_domain_layout.addLayout(pipe_type_row)
 
@@ -40547,6 +40989,46 @@ class DesignNewDialog(QDialog):
         self.lbl_urban_info.setStyleSheet("color: #0288D1; font-weight: 500; font-size: 11px;")
         self.lbl_urban_info.setVisible(False)
         pipe_domain_layout.addWidget(self.lbl_urban_info)
+
+        # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 Design/Merger layer + Digging selector panel
+        self.design_digging_group = QGroupBox("Design / Merger Digging Reference")
+        dd_layout = QVBoxLayout(self.design_digging_group)
+        dd_layout.setSpacing(6)
+
+        # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:08 add Have Digging checkbox to separate digging-bound vs draw-pipeline layers
+        self.cb_have_digging = QCheckBox("Have Digging")
+        self.cb_have_digging.setChecked(False)
+        self.cb_have_digging.toggled.connect(self._on_have_digging_toggled)
+        dd_layout.addWidget(self.cb_have_digging)
+
+        self.lbl_draw_pipe_info = QLabel("• Design Draw Pipeline: This pipelayer stores drawn pipeline data (no digging bound).")
+        self.lbl_draw_pipe_info.setStyleSheet("color: #0288D1; font-weight: 500; font-size: 11px;")
+        self.lbl_draw_pipe_info.setWordWrap(True)
+        dd_layout.addWidget(self.lbl_draw_pipe_info)
+
+        self.digging_selector_container = QWidget()
+        ds_layout = QVBoxLayout(self.digging_selector_container)
+        ds_layout.setContentsMargins(0, 0, 0, 0)
+        ds_layout.setSpacing(6)
+
+        lbl_dd_layer = QLabel("Select Design or Merger Layer:")
+        self.combo_digging_ref_layer = QComboBox()
+        self.combo_digging_ref_layer.currentIndexChanged.connect(self._on_digging_ref_layer_changed)
+        ds_layout.addWidget(lbl_dd_layer)
+        ds_layout.addWidget(self.combo_digging_ref_layer)
+
+        lbl_dd_dig = QLabel("Select Digging (Pipeline dedicated only to this digging):")
+        self.combo_digging_item = QComboBox()
+        ds_layout.addWidget(lbl_dd_dig)
+        ds_layout.addWidget(self.combo_digging_item)
+
+        self.digging_selector_container.setVisible(False)
+        dd_layout.addWidget(self.digging_selector_container)
+        # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:08
+
+        self.design_digging_group.setVisible(False)
+        pipe_domain_layout.addWidget(self.design_digging_group)
+        # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
 
         self.pipeline_domain_container.setVisible(False)
         layout.addWidget(self.pipeline_domain_container)
@@ -40732,14 +41214,120 @@ class DesignNewDialog(QDialog):
     # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 handle domain change =====
     def on_pipeline_domain_changed(self):
         is_urban = hasattr(self, 'radio_urban') and self.radio_urban.isChecked()
+        # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 toggle Design/Merger digging selector
+        is_design_dig = hasattr(self, 'radio_design_digging') and self.radio_design_digging.isChecked()
         if hasattr(self, 'lbl_urban_info'):
             self.lbl_urban_info.setVisible(is_urban)
+        if hasattr(self, 'design_digging_group'):
+            self.design_digging_group.setVisible(is_design_dig)
         if hasattr(self, 'pipeline_ref_group'):
-            self.pipeline_ref_group.setVisible(not is_urban)
-        if not is_urban:
+            self.pipeline_ref_group.setVisible(not is_urban and not is_design_dig)
+        if is_design_dig:
+            # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:08 toggle digging selectors based on Have Digging checkbox
+            self._on_have_digging_toggled()
+            # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:08
+        elif not is_urban:
             self.load_pipeline_reference_layers()
+        # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
         self.updateGeometry()
     # ===== VEDANT CHANGE urban_and_highway_pipeline_selection END | 23-11-2026 10:45 =====
+
+    # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:08 handle Have Digging toggle
+    def _on_have_digging_toggled(self):
+        has_dig = hasattr(self, 'cb_have_digging') and self.cb_have_digging.isChecked()
+        if hasattr(self, 'digging_selector_container'):
+            self.digging_selector_container.setVisible(has_dig)
+        if hasattr(self, 'lbl_draw_pipe_info'):
+            self.lbl_draw_pipe_info.setVisible(not has_dig)
+        if has_dig:
+            self._load_design_merger_layers_for_digging()
+        self.updateGeometry()
+    # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:08
+
+    # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 populate Design/Merger layers and their diggings
+    def _load_design_merger_layers_for_digging(self):
+        if not hasattr(self, 'combo_digging_ref_layer'):
+            return
+        self.combo_digging_ref_layer.blockSignals(True)
+        self.combo_digging_ref_layer.clear()
+        # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:44 resolve self.parent whether attribute (DesignNewDialog) or method (QDialog)
+        parent_app = getattr(self, 'parent', None)
+        if callable(parent_app):
+            parent_app = parent_app()
+        # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:44
+        ws_dir = None
+        if parent_app and hasattr(parent_app, 'WORKSHEETS_BASE_DIR') and hasattr(parent_app, 'current_worksheet_name'):
+            ws_dir = os.path.join(parent_app.WORKSHEETS_BASE_DIR, parent_app.current_worksheet_name)
+        if ws_dir and os.path.exists(ws_dir):
+            for sub, tag in (("designs", "Design"), ("merger", "Merger")):
+                sub_dir = os.path.join(ws_dir, sub)
+                if os.path.exists(sub_dir):
+                    for item in sorted(os.listdir(sub_dir)):
+                        fp = os.path.join(sub_dir, item)
+                        if os.path.isdir(fp):
+                            self.combo_digging_ref_layer.addItem(f"[{tag}] {item}", (sub, item, fp))
+        if self.combo_digging_ref_layer.count() == 0:
+            self.combo_digging_ref_layer.addItem("No Design/Merger layers available", None)
+        self.combo_digging_ref_layer.blockSignals(False)
+        self._on_digging_ref_layer_changed()
+
+    def _on_digging_ref_layer_changed(self):
+        if not hasattr(self, 'combo_digging_item') or not hasattr(self, 'combo_digging_ref_layer'):
+            return
+        self.combo_digging_item.clear()
+        sel_data = self.combo_digging_ref_layer.currentData()
+        if not sel_data:
+            self.combo_digging_item.addItem("No Digging Available", None)
+            return
+        sub_type, layer_name, layer_fp = sel_data
+        diggings_found = []
+        seen_names = set()
+
+        def _collect_from_dict(d_obj):
+            if not isinstance(d_obj, dict):
+                return
+            candidates = []
+            des = d_obj.get("design") if isinstance(d_obj.get("design"), dict) else {}
+            for src in (d_obj, des):
+                if isinstance(src.get("diggings"), dict):
+                    candidates.extend(src["diggings"].values())
+                if isinstance(src.get("digging"), dict):
+                    candidates.append(src["digging"])
+                if isinstance(src.get("digging_list"), list):
+                    candidates.extend(src["digging_list"])
+            for mp in (d_obj.get("merger_points") or []):
+                if isinstance(mp, dict):
+                    for lyr in (mp.get("layers") or []):
+                        if isinstance(lyr, dict) and isinstance(lyr.get("digging_data"), dict):
+                            candidates.append(lyr["digging_data"])
+            for c in candidates:
+                if not isinstance(c, dict) or not c.get("polygon_points"):
+                    continue
+                d_name = str(c.get("name") or (c.get("parameters") or {}).get("name") or "").strip()
+                if not d_name or d_name in seen_names:
+                    continue
+                seen_names.add(d_name)
+                diggings_found.append((d_name, c))
+
+        if os.path.exists(layer_fp):
+            # VEDANT CHANGE merger_digging_save_only_in_merger_json START | 27-11-2026 16:01 read diggings strictly from design_construction_config.json inside selected Design/Merger layer
+            dc_path = os.path.join(layer_fp, "design_construction_config.json")
+            if os.path.exists(dc_path) and os.path.getsize(dc_path) > 0:
+                try:
+                    with open(dc_path, "r", encoding="utf-8") as f:
+                        _txt = f.read().strip()
+                        if _txt:
+                            _collect_from_dict(json.loads(_txt))
+                except Exception:
+                    pass
+            # // VEDANT CHANGE merger_digging_save_only_in_merger_json END | 27-11-2026 16:01
+
+        if diggings_found:
+            for d_name, d_rec in diggings_found:
+                self.combo_digging_item.addItem(d_name, d_rec)
+        else:
+            self.combo_digging_item.addItem("No Digging Available", None)
+    # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
 
     def on_pipeline_toggled(self, state):
         is_checked = bool(state)
@@ -41080,8 +41668,35 @@ class DesignNewDialog(QDialog):
         is_pipeline = bool(self.cb_pipeline.isChecked()) if hasattr(self, 'cb_pipeline') else False
         # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 determine pipeline domain =====
         pipeline_domain = "highway"
+        # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 return design_digging reference fields when Design option is selected
+        pipeline_ref_mode = "highway"
+        dig_source_type = None
+        dig_source_layer = None
+        dig_name = None
+        dig_data = None
+        have_digging = False
         if is_pipeline:
-            pipeline_domain = "urban" if (hasattr(self, 'radio_urban') and self.radio_urban.isChecked()) else "highway"
+            if hasattr(self, 'radio_design_digging') and self.radio_design_digging.isChecked():
+                pipeline_domain = "urban"
+                # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:08 separate design_digging vs design_draw_pipeline based on Have Digging checkbox
+                have_digging = hasattr(self, 'cb_have_digging') and self.cb_have_digging.isChecked()
+                if have_digging:
+                    pipeline_ref_mode = "design_digging"
+                    sel_ref = self.combo_digging_ref_layer.currentData() if hasattr(self, 'combo_digging_ref_layer') else None
+                    if sel_ref:
+                        dig_source_type = "design" if sel_ref[0] == "designs" else "merger"
+                        dig_source_layer = sel_ref[1]
+                    if hasattr(self, 'combo_digging_item'):
+                        dig_data = self.combo_digging_item.currentData()
+                        if isinstance(dig_data, dict):
+                            dig_name = self.combo_digging_item.currentText().strip()
+                else:
+                    pipeline_ref_mode = "design_draw_pipeline"
+                # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:08
+            elif hasattr(self, 'radio_urban') and self.radio_urban.isChecked():
+                pipeline_domain = "urban"
+                pipeline_ref_mode = "urban"
+        # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
 
         selected_design = self.combo_pipeline_design.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_design')) else "None"
         selected_material = self.combo_pipeline_material.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_material')) else "None"
@@ -41115,6 +41730,14 @@ class DesignNewDialog(QDialog):
             "creation_mode": "design_with_material" if self.mode_design_with_material_radio.isChecked() else "design",
             "is_pipeline": is_pipeline,
             "pipeline_domain": pipeline_domain,
+            # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 include design_digging fields
+            "pipeline_reference_mode": pipeline_ref_mode,
+            "have_digging": have_digging,
+            "digging_source_type": dig_source_type,
+            "digging_source_layer": dig_source_layer,
+            "digging_name": dig_name,
+            "digging_data": dig_data,
+            # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
             "pipeline_design_layer": selected_design,
             "pipeline_material_layer": selected_material,
             "pipeline_pipe_layer": selected_pipe,
@@ -43794,8 +44417,35 @@ class WorksheetNewDialog(QDialog):
         # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 handle pipeline in final_accept =====
         is_pipeline = hasattr(self, 'cb_pipeline') and self.cb_pipeline.isChecked()
         pipeline_domain = "highway"
+        # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 return design_digging reference fields when Design option is selected
+        pipeline_ref_mode = "highway"
+        dig_source_type = None
+        dig_source_layer = None
+        dig_name = None
+        dig_data = None
+        have_digging = False
         if is_pipeline:
-            pipeline_domain = "urban" if (hasattr(self, 'radio_urban') and self.radio_urban.isChecked()) else "highway"
+            if hasattr(self, 'radio_design_digging') and self.radio_design_digging.isChecked():
+                pipeline_domain = "urban"
+                # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:08 separate design_digging vs design_draw_pipeline based on Have Digging checkbox
+                have_digging = hasattr(self, 'cb_have_digging') and self.cb_have_digging.isChecked()
+                if have_digging:
+                    pipeline_ref_mode = "design_digging"
+                    sel_ref = self.combo_digging_ref_layer.currentData() if hasattr(self, 'combo_digging_ref_layer') else None
+                    if sel_ref:
+                        dig_source_type = "design" if sel_ref[0] == "designs" else "merger"
+                        dig_source_layer = sel_ref[1]
+                    if hasattr(self, 'combo_digging_item'):
+                        dig_data = self.combo_digging_item.currentData()
+                        if isinstance(dig_data, dict):
+                            dig_name = self.combo_digging_item.currentText().strip()
+                else:
+                    pipeline_ref_mode = "design_draw_pipeline"
+                # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:08
+            elif hasattr(self, 'radio_urban') and self.radio_urban.isChecked():
+                pipeline_domain = "urban"
+                pipeline_ref_mode = "urban"
+        # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
 
         self.reference_type = "Pipeline" if is_pipeline else "Road"
 
@@ -43918,8 +44568,35 @@ class WorksheetNewDialog(QDialog):
         # ===== VEDANT CHANGE urban_and_highway_pipeline_selection START | 23-11-2026 10:45 return pipeline fields in get_data =====
         is_pipeline = hasattr(self, 'cb_pipeline') and self.cb_pipeline.isChecked()
         pipeline_domain = "highway"
+        # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 return design_digging reference fields when Design option is selected
+        pipeline_ref_mode = "highway"
+        dig_source_type = None
+        dig_source_layer = None
+        dig_name = None
+        dig_data = None
+        have_digging = False
         if is_pipeline:
-            pipeline_domain = "urban" if (hasattr(self, 'radio_urban') and self.radio_urban.isChecked()) else "highway"
+            if hasattr(self, 'radio_design_digging') and self.radio_design_digging.isChecked():
+                pipeline_domain = "urban"
+                # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:08 separate design_digging vs design_draw_pipeline based on Have Digging checkbox
+                have_digging = hasattr(self, 'cb_have_digging') and self.cb_have_digging.isChecked()
+                if have_digging:
+                    pipeline_ref_mode = "design_digging"
+                    sel_ref = self.combo_digging_ref_layer.currentData() if hasattr(self, 'combo_digging_ref_layer') else None
+                    if sel_ref:
+                        dig_source_type = "design" if sel_ref[0] == "designs" else "merger"
+                        dig_source_layer = sel_ref[1]
+                    if hasattr(self, 'combo_digging_item'):
+                        dig_data = self.combo_digging_item.currentData()
+                        if isinstance(dig_data, dict):
+                            dig_name = self.combo_digging_item.currentText().strip()
+                else:
+                    pipeline_ref_mode = "design_draw_pipeline"
+                # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:08
+            elif hasattr(self, 'radio_urban') and self.radio_urban.isChecked():
+                pipeline_domain = "urban"
+                pipeline_ref_mode = "urban"
+        # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
 
         selected_design = self.combo_pipeline_design.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_design')) else "None"
         selected_material = self.combo_pipeline_material.currentText().strip() if (is_pipeline and pipeline_domain == "highway" and hasattr(self, 'combo_pipeline_material')) else "None"
@@ -43956,6 +44633,14 @@ class WorksheetNewDialog(QDialog):
             "to_km": km_final,
             "is_pipeline": is_pipeline,
             "pipeline_domain": pipeline_domain,
+            # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 include design_digging fields
+            "pipeline_reference_mode": pipeline_ref_mode,
+            "have_digging": have_digging,
+            "digging_source_type": dig_source_type,
+            "digging_source_layer": dig_source_layer,
+            "digging_name": dig_name,
+            "digging_data": dig_data,
+            # // VEDANT CHANGE pipeline_design_digging_mode END | 27-11-2026 14:38
             "pipeline_design_layer": selected_design,
             "pipeline_material_layer": selected_material,
             "pipeline_pipe_layer": selected_pipe,
@@ -46157,7 +46842,10 @@ class MergerLayerConfigDialog(QDialog):
                     if os.path.exists(pipe_path):
                         for layer_name in os.listdir(pipe_path):
                             layer_path = os.path.join(pipe_path, layer_name)
-                            if os.path.isdir(layer_path):
+                            if os.path.isdir(layer_path) and (
+                                os.path.exists(os.path.join(layer_path, "pipeline_material_config.json")) or
+                                os.path.exists(os.path.join(layer_path, "pipeline_construction_config.json"))
+                            ):
                                 entry = (user_id, ws_name, layer_name, sub, "pipeline")
                                 pipeline_layers.append(entry)
                                 all_layers.append(entry)
@@ -46184,16 +46872,15 @@ class MergerLayerConfigDialog(QDialog):
         # Clear existing layers
         self.clear_layers_for_point(merger_point_widget)
 
-        # Create exactly 'expected_layers' layer widgets
+        # Create pipeline layer rows (Design Layer is already chosen in Select Primary Layer)
         for i in range(1, expected_layers + 1):
             # VEDANT CHANGE design_and_pipeline_merger_type START | 24-11-2026 14:32 route role-specific widget for design & pipeline
+            # VEDANT CHANGE remove_redundant_design_row_in_merger START | 26-11-2026 14:55 skip redundant Design Layer row since Select Primary Layer chooses base design
             if merger_type in ("Road & Pipeline", "Design & Pipeline"):
                 if i == 1:
-                    # Layer 1 is Design Layer
-                    layer_widget = self.create_layer_widget(i, design_layers, layer_role="design")
-                else:
-                    # Layer 2 and beyond are Pipeline Layers only
-                    layer_widget = self.create_layer_widget(i, pipeline_layers, layer_role="pipeline")
+                    continue
+                layer_widget = self.create_layer_widget(i, pipeline_layers, layer_role="pipeline", design_layers=design_layers)
+            # VEDANT CHANGE remove_redundant_design_row_in_merger END | 26-11-2026 14:55
             # VEDANT CHANGE design_and_pipeline_merger_type END | 24-11-2026 14:32
             else:
                 layer_widget = self.create_layer_widget(i, all_layers)
@@ -46214,7 +46901,8 @@ class MergerLayerConfigDialog(QDialog):
         # VEDANT CHANGE bypass_chainage_verification_for_design_pipeline END | 24-11-2026 14:55
             
     # VEDANT CHANGE road_and_pipeline_merger_layer START | 17-11-2026 15:06 role-specific layer widget creation
-    def create_layer_widget(self, layer_number, all_layers, layer_role=None):
+    # ===== VEDANT CHANGE merger_pipeline_digging_select START | 25-11-2026 14:18 show digging selector in front of pipeline layer =====
+    def create_layer_widget(self, layer_number, all_layers, layer_role=None, design_layers=None):
         layout = QHBoxLayout()
         layout.setContentsMargins(10, 5, 10, 5)
         layout.setSpacing(15)
@@ -46230,8 +46918,9 @@ class MergerLayerConfigDialog(QDialog):
         layout.addWidget(layer_label)
 
         layer_dropdown = QComboBox()
-        layer_dropdown.setFixedWidth(280 if layer_role in ("road", "design") else 350)
+        layer_dropdown.setFixedWidth(280 if layer_role in ("road", "design", "pipeline") else 350)
         layout.addWidget(layer_dropdown)
+        # ===== VEDANT CHANGE merger_pipeline_digging_select END | 25-11-2026 14:18 =====
 
         layer_dropdown.clear()
         if layer_role in ("road", "design"):
@@ -46316,6 +47005,64 @@ class MergerLayerConfigDialog(QDialog):
                         print(f"Error extracting digging names: {err}")
 
             layer_dropdown.currentIndexChanged.connect(lambda: _populate_diggings_for_layer())
+        elif layer_role == "pipeline":
+            # ===== VEDANT CHANGE merger_pipeline_digging_select START | 25-11-2026 14:18 add Digging selector in front of each pipeline layer =====
+            dig_label = QLabel("Select Digging:")
+            dig_label.setStyleSheet("font-weight: bold;")
+            layout.addWidget(dig_label)
+
+            digging_combo = QComboBox()
+            digging_combo.setFixedWidth(180)
+            digging_combo.addItem("Select Digging", None)
+            layout.addWidget(digging_combo)
+
+            seen_digs = set()
+            for d_item in (design_layers or []):
+                if not isinstance(d_item, tuple) or len(d_item) < 3:
+                    continue
+                u_id, w_name, l_name = d_item[0], d_item[1], d_item[2]
+                sub_f = d_item[3] if len(d_item) > 3 else "road"
+                cat_f = d_item[4] if len(d_item) > 4 else "designs"
+                des_dir = os.path.join(r"C:\3D_Tool\user", u_id, sub_f, w_name, cat_f, l_name)
+                if not os.path.exists(des_dir):
+                    des_dir = os.path.join(r"C:\3D_Tool\user", u_id, w_name, cat_f, l_name)
+                cfg_f = os.path.join(des_dir, "design_construction_config.json")
+                if not os.path.exists(cfg_f):
+                    for alt_name in ["Design_construction_config.json", "design_cunstrution_config.json"]:
+                        alt_p = os.path.join(des_dir, alt_name)
+                        if os.path.exists(alt_p):
+                            cfg_f = alt_p
+                            break
+                if os.path.exists(cfg_f):
+                    try:
+                        with open(cfg_f, 'r', encoding='utf-8') as cf:
+                            d_json = json.load(cf)
+                        d_design = d_json.get("design", {}) if isinstance(d_json, dict) else {}
+                        dig_entries = []
+                        if isinstance(d_design.get("diggings"), dict):
+                            for d_k, d_v in d_design["diggings"].items():
+                                if isinstance(d_v, dict):
+                                    nm = d_v.get("name") or (d_v.get("parameters") or {}).get("name") or str(d_k)
+                                    dig_entries.append((str(nm), d_v))
+                        elif isinstance(d_design.get("digging"), dict):
+                            d_v = d_design["digging"]
+                            nm = d_v.get("name") or (d_v.get("parameters") or {}).get("name") or "Digging 1"
+                            dig_entries.append((str(nm), d_v))
+                        elif isinstance(d_design.get("digging_list"), list):
+                            for d_v in d_design["digging_list"]:
+                                if isinstance(d_v, dict):
+                                    nm = d_v.get("name") or (d_v.get("parameters") or {}).get("name") or "Digging"
+                                    dig_entries.append((str(nm), d_v))
+                        for nm_str, d_rec in dig_entries:
+                            key = (l_name, nm_str)
+                            if key not in seen_digs:
+                                seen_digs.add(key)
+                                digging_combo.addItem(nm_str, d_rec)
+                    except Exception as err:
+                        print(f"Error extracting digging names for pipeline row: {err}")
+            if digging_combo.count() == 1:
+                digging_combo.addItem("No Digging Available", None)
+            # ===== VEDANT CHANGE merger_pipeline_digging_select END | 25-11-2026 14:18 =====
         # VEDANT CHANGE design_and_pipeline_digging_merger END | 24-11-2026 14:35
         # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
 
@@ -47203,13 +47950,16 @@ class MergerLayerConfigDialog(QDialog):
                         layer_info["pipeline_material_config_path"] = json_path
                     # VEDANT CHANGE road_and_pipeline_merger_layer END | 17-11-2026 15:06
                     # VEDANT CHANGE design_and_pipeline_digging_merger START | 24-11-2026 14:35 record selected digging name in merger config
+                    # VEDANT CHANGE fix_merger_per_layer_digging_ref START | 26-11-2026 12:00 keep per-layer digging reference without overwriting point-level design digging
                     if hasattr(widget, 'digging_combo') and widget.digging_combo:
                         d_txt = widget.digging_combo.currentText().strip()
                         if d_txt and d_txt not in ("Select Digging", "No Digging Available"):
                             layer_info["digging_name"] = d_txt
                             layer_info["digging_data"] = widget.digging_combo.currentData()
-                            merger_point_data["digging_name"] = d_txt
-                            merger_point_data["digging_data"] = widget.digging_combo.currentData()
+                            if layer_cat != "pipeline" or not merger_point_data.get("digging_name"):
+                                merger_point_data["digging_name"] = d_txt
+                                merger_point_data["digging_data"] = widget.digging_combo.currentData()
+                    # VEDANT CHANGE fix_merger_per_layer_digging_ref END | 26-11-2026 12:00
                     # VEDANT CHANGE design_and_pipeline_digging_merger END | 24-11-2026 14:35
                     
                     if world_coordinates:
@@ -50494,7 +51244,14 @@ class RoadAssetBaseDialog(QDialog):
             QComboBox QAbstractItemView {
                 background-color: white; color: #333333;
                 selection-background-color: #007bff; selection-color: white;
-                border: 1px solid #ccc;
+                border: 1px solid #ccc; outline: 0;
+            }
+            QComboBox QAbstractItemView::item {
+                background-color: white; color: #333333; padding: 4px 8px;
+            }
+            QComboBox QAbstractItemView::item:selected,
+            QComboBox QAbstractItemView::item:hover {
+                background-color: #007bff; color: white;
             }
             # ===== VEDANT CHANGE signal_pole_color_fix END | 21-09-2026 =====
             QGroupBox {
@@ -67724,18 +68481,12 @@ class DrainageLiveStructuralReportDialog(QDialog):
 
         # KPI 1: Hydraulic Discharge (Normal & Peak Rain vs Pipe Capacity)
         # ===== VEDANT CHANGE realtime_drainage_kpi_calculation START | 29-10-2026 15:40 =====
-        q_pipe = float(self._extract('hydraulic_capacity_m3_s', 0.0))
+        # VEDANT CHANGE live_recalculate_after_edit START | 30-11-2026 17:33 always recalculate pipe flow, velocity, ratio, and safe load from current edited dimensions
         q_storm = float(self._extract('peak_storm_runoff_m3_s', 0.0))
         i_avg = float(self._extract('avg_rainfall_intensity_mm_hr', 50.0))
         i_peak = float(self._extract('design_storm_intensity_mm_hr', self._extract('rainfall_intensity_mm_hr', 80.0)))
-        q_storm_normal = float(self._extract('normal_storm_runoff_m3_s', round(q_storm * (i_avg / max(1.0, i_peak)), 3) if q_storm > 0 else 0.0))
-        if q_storm_normal <= 0:
-            q_storm_normal = round(q_pipe * 0.15, 2)
         q_storm_normal = float(self._extract('normal_storm_runoff_m3_s', 0.0))
-        v_flow = float(self._extract('flow_velocity_m_s', 0.0))
-        safe_tebs = float(self._extract('safe_tebs_kn_m', 0.0))
 
-        # Real-time calculation fallback from pipe dimensions, slope, and rainfall
         import math
         D_m = float(dia) / 1000.0
         t_m = float(thick) / 1000.0
@@ -67754,9 +68505,12 @@ class DrainageLiveStructuralReportDialog(QDialog):
 
         A_pipe = (math.pi * (D_m ** 2)) / 4.0
         R_hyd = D_m / 4.0
-        if q_pipe <= 0 and A_pipe > 0:
+        if A_pipe > 0 and D_m > 0:
             q_pipe = (1.0 / n_rough) * A_pipe * (R_hyd ** (2.0 / 3.0)) * math.sqrt(s_slope)
             v_flow = q_pipe / A_pipe
+        else:
+            q_pipe = float(self._extract('hydraulic_capacity_m3_s', 0.0))
+            v_flow = float(self._extract('flow_velocity_m_s', 0.0))
 
         if q_storm <= 0 and total_len > 0:
             c_area_ha = (total_len * road_w) / 10000.0
@@ -67764,20 +68518,24 @@ class DrainageLiveStructuralReportDialog(QDialog):
             q_storm_normal = round(0.028 * c_runoff * i_avg * c_area_ha, 3)
         elif q_storm_normal <= 0 and q_storm > 0:
             q_storm_normal = round(q_storm * (i_avg / max(1.0, i_peak)), 3)
+        if q_storm_normal <= 0:
+            q_storm_normal = round(q_pipe * 0.15, 2)
 
-        if safe_tebs <= 0 and D_m > 0:
+        if D_m > 0 and t_m > 0:
             S_strength = 140.0
             if "steel" in mat_str: S_strength = 138.0
             elif "hdpe" in mat_str: S_strength = 8.0
             elif "pvc" in mat_str: S_strength = 10.0
             elif "cmp" in mat_str: S_strength = 150.0
             safe_tebs = 1.35 * S_strength * (t_m ** 2) / D_m * 1000.0
+        else:
+            safe_tebs = float(self._extract('safe_tebs_kn_m', 0.0))
 
         q_min = q_storm_normal
         q_liters = q_pipe * 1000.0
         q_normal_liters = q_storm_normal * 1000.0
         q_peak_liters = q_storm * 1000.0
-        cap_ratio = float(self._extract('capacity_ratio', (q_pipe / q_storm) if q_storm > 0 else 1.0))
+        cap_ratio = (q_pipe / q_storm) if q_storm > 0 else float(self._extract('capacity_ratio', 1.0))
         # ===== VEDANT CHANGE user_configurable_avg_and_peak_rainfall START | 05-10-2026 =====
         # Area actual average and peak rainfall compared with pipe flow capacity
         kpi1 = self._create_kpi_card(
@@ -67791,7 +68549,6 @@ class DrainageLiveStructuralReportDialog(QDialog):
         # ===== VEDANT CHANGE user_configurable_avg_and_peak_rainfall END | 05-10-2026 =====
 
         # KPI 2: Flow Velocity (Min & Max Velocity)
-        v_flow = float(self._extract('flow_velocity_m_s', 0.0))
         v_min = 0.60  # IRC:SP:20 Cl. 6.5.2.1 minimum self-cleansing velocity
         v_badge = "✅ Self-Cleansing" if (0.6 <= v_flow <= 3.0) else ("⚠️ High Speed (Lined)" if v_flow <= 6.0 else "⚠️ Check Slope")
         kpi2 = self._create_kpi_card(
@@ -67805,25 +68562,15 @@ class DrainageLiveStructuralReportDialog(QDialog):
 
         # ===== VEDANT CHANGE realtime_safe_load_kpi START | 29-10-2026 16:08 =====
         # KPI 3: Safe Vehicle Load Limit (Min Safe Cracking vs Max Ultimate Collapse) with real-time fallback
-        if safe_tebs <= 0 and D_m > 0:
-            S_strength = 140.0
-            if "steel" in mat_str: S_strength = 138.0
-            elif "hdpe" in mat_str: S_strength = 8.0
-            elif "pvc" in mat_str: S_strength = 10.0
-            elif "cmp" in mat_str: S_strength = 150.0
-            safe_tebs = 1.35 * S_strength * (t_m ** 2) / D_m * 1000.0
-
-        safe_tons = float(self._extract('safe_tebs_tons_m', 0.0) or self._extract('safe_load_tons_m', 0.0))
-        if safe_tons <= 0.0 and safe_tebs > 0.0:
+        if safe_tebs > 0.0:
             safe_tons = safe_tebs * 1000.0 / 9810.0
-
-        ult_fail = float(self._extract('ult_fail_kn_m', 0.0) or self._extract('breaking_load_kn_m', 0.0))
-        if ult_fail <= 0.0 and safe_tebs > 0.0:
             ult_fail = safe_tebs * 1.5
-
-        ult_tons = float(self._extract('ult_fail_tons_m', 0.0) or self._extract('breaking_load_tons_m', 0.0))
-        if ult_tons <= 0.0 and ult_fail > 0.0:
             ult_tons = ult_fail * 1000.0 / 9810.0
+        else:
+            safe_tons = float(self._extract('safe_tebs_tons_m', 0.0) or self._extract('safe_load_tons_m', 0.0))
+            ult_fail = float(self._extract('ult_fail_kn_m', 0.0) or self._extract('breaking_load_kn_m', 0.0))
+            ult_tons = float(self._extract('ult_fail_tons_m', 0.0) or self._extract('breaking_load_tons_m', 0.0))
+        # // VEDANT CHANGE live_recalculate_after_edit END | 30-11-2026 17:33
 
         kpi3 = self._create_kpi_card(
             "🏗️Safe Load ",
@@ -68152,9 +68899,10 @@ class DrainageLiveStructuralReportDialog(QDialog):
         elif "pvc" in mat_str: n_rough = 0.011
         elif "cmp" in mat_str or "metal" in mat_str: n_rough = 0.024
 
+        # VEDANT CHANGE live_recalculate_after_edit START | 30-11-2026 17:33 always recalculate hydraulic & structural report metrics from current edited values
         A_pipe = (math.pi * (D_m ** 2)) / 4.0
         R_hyd = D_m / 4.0
-        if Q_pipe <= 0 and A_pipe > 0:
+        if A_pipe > 0 and D_m > 0:
             Q_pipe = (1.0 / n_rough) * A_pipe * (R_hyd ** (2.0 / 3.0)) * math.sqrt(s_slope)
             V_flow = Q_pipe / A_pipe
 
@@ -68165,7 +68913,7 @@ class DrainageLiveStructuralReportDialog(QDialog):
         elif Q_storm_normal <= 0 and Q_storm > 0:
             Q_storm_normal = round(Q_storm * (I_avg / max(1.0, I_rainfall)), 3)
 
-        if safe_tebs <= 0 and D_m > 0:
+        if D_m > 0 and t_m > 0:
             S_strength = 140.0
             if "steel" in mat_str: S_strength = 138.0
             elif "hdpe" in mat_str: S_strength = 8.0
@@ -68175,15 +68923,16 @@ class DrainageLiveStructuralReportDialog(QDialog):
 
         Q_storm_liters = Q_storm * 1000.0
         Q_storm_normal_liters = Q_storm_normal * 1000.0
-        V_storm = float(self._extract('storm_velocity_m_s', Q_storm / A_pipe if A_pipe > 0 else 0.64))
+        V_storm = (Q_storm / A_pipe) if A_pipe > 0 else float(self._extract('storm_velocity_m_s', 0.64))
         Q_liters = Q_pipe * 1000.0
-        cap_ratio = float(self._extract('capacity_ratio', (Q_pipe / Q_storm) if Q_storm > 0 else 7.16))
+        cap_ratio = (Q_pipe / Q_storm) if Q_storm > 0 else float(self._extract('capacity_ratio', 7.16))
         cap_ratio_avg = (Q_pipe / Q_storm_normal) if Q_storm_normal > 0 else (cap_ratio * 1.6)
         trucks_per_sec = Q_pipe * 1000.0 / 5000.0
 
-        safe_tons = float(self._extract('safe_tebs_tons_m', safe_tebs * 1000.0 / 9810.0))
-        ult_fail = float(self._extract('ult_fail_kn_m', safe_tebs * 1.5))
-        ult_tons = float(self._extract('ult_fail_tons_m', ult_fail * 1000.0 / 9810.0))
+        safe_tons = safe_tebs * 1000.0 / 9810.0
+        ult_fail = safe_tebs * 1.5
+        ult_tons = ult_fail * 1000.0 / 9810.0
+        # // VEDANT CHANGE live_recalculate_after_edit END | 30-11-2026 17:33
         burst_mpa = float(self._extract('burst_pressure_mpa', 0.07))
         morth_rec = str(self._extract('morth_recommendation', 'Approved for standard road drainage.'))
         # ===== VEDANT CHANGE user_configurable_avg_and_peak_rainfall END | 29-10-2026 15:42 =====
@@ -76259,6 +77008,29 @@ class DiggingPolygonDialog(QDialog):
         self.volume_label.setStyleSheet("font-size: 13px; font-weight: bold; color: #27ae60; padding: 4px 0;")
         form_layout.addRow("Estimated Volume:", self.volume_label)
 
+        # ===== VEDANT CHANGE digging_branch_option START | 25-11-2026 14:17 add Is Branch checkbox and Main Digging dropdown =====
+        from PyQt5.QtWidgets import QCheckBox, QComboBox
+        self.is_branch_checkbox = QCheckBox("Is Branch")
+        self.is_branch_checkbox.setStyleSheet("font-size: 12px; font-weight: bold; color: #2c3e50;")
+        form_layout.addRow("Branch Option:", self.is_branch_checkbox)
+
+        self.main_digging_label = QLabel("Main Digging:")
+        self.main_digging_combo = QComboBox()
+        self.main_digging_combo.setStyleSheet("background-color: #ffffff; color: #2c3e50; font-weight: bold; border: 1px solid #3498db; border-radius: 4px; padding: 5px 8px;")
+        self.main_digging_combo.addItem("Select Main Digging", None)
+        self._populate_main_diggings(parent)
+        self.main_digging_label.setVisible(False)
+        self.main_digging_combo.setVisible(False)
+        form_layout.addRow(self.main_digging_label, self.main_digging_combo)
+
+        def _toggle_branch_combo(checked):
+            self.main_digging_label.setVisible(bool(checked))
+            self.main_digging_combo.setVisible(bool(checked))
+            self.adjustSize()
+
+        self.is_branch_checkbox.toggled.connect(_toggle_branch_combo)
+        # ===== VEDANT CHANGE digging_branch_option END | 25-11-2026 14:17 =====
+
         layout.addLayout(form_layout)
 
         # Live recalculation
@@ -76339,16 +77111,56 @@ class DiggingPolygonDialog(QDialog):
             vol = self.calc_length * w * d
 
         # ===== VEDANT CHANGE digging_name_field START | 23-11-2026 15:58 include digging name in returned parameters =====
+        # ===== VEDANT CHANGE digging_branch_option START | 25-11-2026 14:17 return is_branch and main_digging in parameters =====
         name_val = self.name_edit.text().strip() if (hasattr(self, 'name_edit') and self.name_edit.text()) else "Digging 1"
+        is_br = bool(hasattr(self, 'is_branch_checkbox') and self.is_branch_checkbox.isChecked())
+        main_dig_name = ""
+        main_dig_id = ""
+        if is_br and hasattr(self, 'main_digging_combo') and self.main_digging_combo.currentData():
+            main_dig_name = self.main_digging_combo.currentText().strip()
+            main_dig_id = str(self.main_digging_combo.currentData())
         return {
             "name": name_val,
             "length_m": float(self.calc_length),
             "width_m": float(w),
             "depth_m": float(d),
             "area_m2": float(self.calc_area),
-            "volume_m3": float(vol)
+            "volume_m3": float(vol),
+            "is_branch": is_br,
+            "main_digging": main_dig_name,
+            "main_digging_id": main_dig_id
         }
+        # ===== VEDANT CHANGE digging_branch_option END | 25-11-2026 14:17 =====
         # ===== VEDANT CHANGE digging_name_field END | 23-11-2026 15:58 =====
+
+    # ===== VEDANT CHANGE digging_branch_option START | 25-11-2026 14:17 populate main diggings from parent or design JSON =====
+    def _populate_main_diggings(self, parent):
+        seen = set()
+        if parent and hasattr(parent, 'all_diggings_dict') and isinstance(parent.all_diggings_dict, dict):
+            for d_id, d_rec in parent.all_diggings_dict.items():
+                if isinstance(d_rec, dict):
+                    nm = str(d_rec.get("name") or (d_rec.get("parameters") or {}).get("name") or d_id).strip()
+                    if nm and nm != self.default_name and nm not in seen and not (d_rec.get("parameters") or {}).get("is_branch"):
+                        seen.add(nm)
+                        self.main_digging_combo.addItem(nm, str(d_id))
+        des_path = getattr(parent, 'current_design_layer_path', None) if parent else None
+        if des_path and os.path.exists(des_path):
+            cfg_p = os.path.join(des_path, "design_construction_config.json")
+            if os.path.exists(cfg_p):
+                try:
+                    with open(cfg_p, 'r', encoding='utf-8') as cf:
+                        d_json = json.load(cf)
+                    digs = (d_json.get("design") or {}).get("diggings") or {}
+                    if isinstance(digs, dict):
+                        for d_id, d_rec in digs.items():
+                            if isinstance(d_rec, dict):
+                                nm = str(d_rec.get("name") or (d_rec.get("parameters") or {}).get("name") or d_id).strip()
+                                if nm and nm != self.default_name and nm not in seen and not (d_rec.get("parameters") or {}).get("is_branch"):
+                                    seen.add(nm)
+                                    self.main_digging_combo.addItem(nm, str(d_id))
+                except Exception:
+                    pass
+    # ===== VEDANT CHANGE digging_branch_option END | 25-11-2026 14:17 =====
 # ===== VEDANT CHANGE digging_polygon_option_and_dialog END | 23-11-2026 14:40 =====
 
 # ===== VEDANT CHANGE digging_define_line_option START | 24-11-2026 11:35 digging line dialog with length shown and user-defined name, width, depth =====
@@ -76424,6 +77236,29 @@ class DiggingLineDialog(QDialog):
         self.volume_label.setStyleSheet("font-size: 13px; font-weight: bold; color: #27ae60; padding: 4px 0;")
         form_layout.addRow("Estimated Volume:", self.volume_label)
 
+        # ===== VEDANT CHANGE digging_branch_option START | 25-11-2026 14:17 add Is Branch checkbox and Main Digging dropdown in Define Line dialog =====
+        from PyQt5.QtWidgets import QCheckBox, QComboBox
+        self.is_branch_checkbox = QCheckBox("Is Branch")
+        self.is_branch_checkbox.setStyleSheet("font-size: 12px; font-weight: bold; color: #2c3e50;")
+        form_layout.addRow("Branch Option:", self.is_branch_checkbox)
+
+        self.main_digging_label = QLabel("Main Digging:")
+        self.main_digging_combo = QComboBox()
+        self.main_digging_combo.setStyleSheet("background-color: #ffffff; color: #2c3e50; font-weight: bold; border: 1px solid #3498db; border-radius: 4px; padding: 5px 8px;")
+        self.main_digging_combo.addItem("Select Main Digging", None)
+        self._populate_main_diggings(parent)
+        self.main_digging_label.setVisible(False)
+        self.main_digging_combo.setVisible(False)
+        form_layout.addRow(self.main_digging_label, self.main_digging_combo)
+
+        def _toggle_branch_combo(checked):
+            self.main_digging_label.setVisible(bool(checked))
+            self.main_digging_combo.setVisible(bool(checked))
+            self.adjustSize()
+
+        self.is_branch_checkbox.toggled.connect(_toggle_branch_combo)
+        # ===== VEDANT CHANGE digging_branch_option END | 25-11-2026 14:17 =====
+
         layout.addLayout(form_layout)
 
         # Live recalculation
@@ -76498,6 +77333,13 @@ class DiggingLineDialog(QDialog):
         name_val = self.name_edit.text().strip() if (hasattr(self, 'name_edit') and self.name_edit.text()) else self.default_name
         area = self.calc_length * w
         vol = area * d
+        # ===== VEDANT CHANGE digging_branch_option START | 25-11-2026 14:17 return is_branch and main_digging in Define Line parameters =====
+        is_br = bool(hasattr(self, 'is_branch_checkbox') and self.is_branch_checkbox.isChecked())
+        main_dig_name = ""
+        main_dig_id = ""
+        if is_br and hasattr(self, 'main_digging_combo') and self.main_digging_combo.currentData():
+            main_dig_name = self.main_digging_combo.currentText().strip()
+            main_dig_id = str(self.main_digging_combo.currentData())
         return {
             "name": name_val,
             "length_m": float(self.calc_length),
@@ -76505,6 +77347,2141 @@ class DiggingLineDialog(QDialog):
             "depth_m": float(d),
             "area_m2": float(area),
             "volume_m3": float(vol),
-            "mode": "line"
+            "mode": "line",
+            "is_branch": is_br,
+            "main_digging": main_dig_name,
+            "main_digging_id": main_dig_id
         }
+
+    def _populate_main_diggings(self, parent):
+        seen = set()
+        if parent and hasattr(parent, 'all_diggings_dict') and isinstance(parent.all_diggings_dict, dict):
+            for d_id, d_rec in parent.all_diggings_dict.items():
+                if isinstance(d_rec, dict):
+                    nm = str(d_rec.get("name") or (d_rec.get("parameters") or {}).get("name") or d_id).strip()
+                    if nm and nm != self.default_name and nm not in seen and not (d_rec.get("parameters") or {}).get("is_branch"):
+                        seen.add(nm)
+                        self.main_digging_combo.addItem(nm, str(d_id))
+        des_path = getattr(parent, 'current_design_layer_path', None) if parent else None
+        if des_path and os.path.exists(des_path):
+            cfg_p = os.path.join(des_path, "design_construction_config.json")
+            if os.path.exists(cfg_p):
+                try:
+                    with open(cfg_p, 'r', encoding='utf-8') as cf:
+                        d_json = json.load(cf)
+                    digs = (d_json.get("design") or {}).get("diggings") or {}
+                    if isinstance(digs, dict):
+                        for d_id, d_rec in digs.items():
+                            if isinstance(d_rec, dict):
+                                nm = str(d_rec.get("name") or (d_rec.get("parameters") or {}).get("name") or d_id).strip()
+                                if nm and nm != self.default_name and nm not in seen and not (d_rec.get("parameters") or {}).get("is_branch"):
+                                    seen.add(nm)
+                                    self.main_digging_combo.addItem(nm, str(d_id))
+                except Exception:
+                    pass
+    # ===== VEDANT CHANGE digging_branch_option END | 25-11-2026 14:17 =====
 # ===== VEDANT CHANGE digging_define_line_option END | 24-11-2026 11:35 =====
+
+# ===== VEDANT CHANGE bridge_barricades_and_machinery_dialogs START | 25-11-2026 16:16 port SafetyBarricadesDialog and SiteMachineryDialog from Bridge app =====
+class SafetyBarricadesDialog(QDialog):
+    """User-friendly dialog for configuring safety barricades along bridge/road alignment."""
+
+    def __init__(self, zero_line_config=None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("🚧 Safety Barricades Configuration")
+        self.setModal(True)
+        self.setFixedWidth(520)
+        self.zero_line_config = zero_line_config
+        if not self.zero_line_config and parent:
+            if getattr(parent, 'zero_line_set', False):
+                self.zero_line_config = {
+                    "zero_line_set": True,
+                    "point1": {
+                        "from_km": float(getattr(parent, 'zero_start_km', 0.0)),
+                        "from_chainage": float(getattr(parent, 'zero_start_chainage', 0.0))
+                    },
+                    "point2": {
+                        "to_km": float(getattr(parent, 'zero_end_km', 0.0)),
+                        "to_chainage": float(getattr(parent, 'zero_end_chainage', 0.0))
+                    }
+                }
+            elif hasattr(parent, 'WORKSHEETS_BASE_DIR') and getattr(parent, 'current_worksheet_name', None):
+                try:
+                    import os
+                    from json_manager import get_config_data
+                    ws = parent.current_worksheet_name
+                    ly = getattr(parent, 'current_layer_name', '')
+                    subf = getattr(parent, 'current_subfolder_type', 'designs')
+                    layer_dir = os.path.join(parent.WORKSHEETS_BASE_DIR, ws, subf, ly)
+                    if hasattr(parent, '_get_reference_folder'):
+                        layer_dir = parent._get_reference_folder(layer_dir)
+                    self.zero_line_config = get_config_data(layer_dir, "zero_line_config.json")
+                except Exception as e:
+                    print(f"Fallback reading zero_line_config failed: {e}")
+
+        self.setStyleSheet("""
+            QDialog {
+                background-color: #f8f9fa;
+                border-radius: 8px;
+            }
+            QGroupBox {
+                font-weight: bold;
+                font-size: 13px;
+                color: #2c3e50;
+                border: 1px solid #ced4da;
+                border-radius: 6px;
+                margin-top: 10px;
+                padding-top: 15px;
+                background-color: #ffffff;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                subcontrol-position: top left;
+                padding: 0 6px;
+                color: #1e7e34;
+            }
+            QLabel {
+                font-size: 12px;
+                color: #495057;
+            }
+            QDoubleSpinBox, QSpinBox, QComboBox {
+                padding: 5px;
+                border: 1px solid #ced4da;
+                border-radius: 4px;
+                background-color: #ffffff;
+                font-size: 12px;
+            }
+            QRadioButton, QCheckBox {
+                font-size: 12px;
+                color: #333333;
+            }
+            QPushButton#btnVerify {
+                background-color: #e67e22;
+                color: white;
+                font-weight: bold;
+                padding: 6px 14px;
+                border: none;
+                border-radius: 4px;
+            }
+            QPushButton#btnVerify:hover {
+                background-color: #d35400;
+            }
+            QPushButton#btnGenerate {
+                background-color: #28a745;
+                color: white;
+                font-weight: bold;
+                padding: 8px 18px;
+                border: none;
+                border-radius: 4px;
+                font-size: 13px;
+            }
+            QPushButton#btnGenerate:hover {
+                background-color: #218838;
+            }
+            QPushButton#btnCancel {
+                background-color: #6c757d;
+                color: white;
+                padding: 8px 16px;
+                border: none;
+                border-radius: 4px;
+                font-size: 13px;
+            }
+            QPushButton#btnCancel:hover {
+                background-color: #5a6268;
+            }
+        """)
+
+        main_layout = QVBoxLayout(self)
+        main_layout.setSpacing(12)
+        main_layout.setContentsMargins(15, 15, 15, 15)
+
+        chainage_group = QGroupBox("1. Chainage Range (Coverage)")
+        chainage_layout = QVBoxLayout(chainage_group)
+        chainage_layout.setSpacing(8)
+
+        start_row = QHBoxLayout()
+        start_row.addWidget(QLabel("Start Chainage:"))
+        start_row.addWidget(QLabel("Km"))
+        self.start_km_spin = QSpinBox()
+        self.start_km_spin.setRange(0, 9999)
+        self.start_km_spin.setValue(101)
+        start_row.addWidget(self.start_km_spin)
+
+        start_row.addWidget(QLabel("+ Ch (m)"))
+        self.start_ch_spin = QDoubleSpinBox()
+        self.start_ch_spin.setRange(0.0, 999.99)
+        self.start_ch_spin.setValue(0.0)
+        start_row.addWidget(self.start_ch_spin)
+        chainage_layout.addLayout(start_row)
+
+        end_row = QHBoxLayout()
+        end_row.addWidget(QLabel("End Chainage:  "))
+        end_row.addWidget(QLabel("Km"))
+        self.end_km_spin = QSpinBox()
+        self.end_km_spin.setRange(0, 9999)
+        self.end_km_spin.setValue(101)
+        end_row.addWidget(self.end_km_spin)
+
+        end_row.addWidget(QLabel("+ Ch (m)"))
+        self.end_ch_spin = QDoubleSpinBox()
+        self.end_ch_spin.setRange(0.0, 999.99)
+        self.end_ch_spin.setValue(40.0)
+        end_row.addWidget(self.end_ch_spin)
+        chainage_layout.addLayout(end_row)
+
+        verify_row = QHBoxLayout()
+        self.verify_btn = QPushButton("✔ Verify Chainage")
+        self.verify_btn.setObjectName("btnVerify")
+        self.verify_btn.setCursor(Qt.PointingHandCursor)
+        self.verify_btn.clicked.connect(self.verify_chainage)
+        verify_row.addWidget(self.verify_btn)
+
+        self.status_label = QLabel("")
+        verify_row.addWidget(self.status_label)
+        verify_row.addStretch()
+        chainage_layout.addLayout(verify_row)
+
+        side_row = QHBoxLayout()
+        side_row.addWidget(QLabel("Side:"))
+        self.radio_left = QRadioButton("Left (LHS)")
+        self.radio_right = QRadioButton("Right (RHS)")
+        self.radio_both = QRadioButton("Both Sides")
+        self.radio_left.setChecked(True)
+
+        self.side_group = QButtonGroup(self)
+        self.side_group.addButton(self.radio_left)
+        self.side_group.addButton(self.radio_right)
+        self.side_group.addButton(self.radio_both)
+
+        side_row.addWidget(self.radio_left)
+        side_row.addWidget(self.radio_right)
+        side_row.addWidget(self.radio_both)
+        side_row.addStretch()
+        chainage_layout.addLayout(side_row)
+
+        main_layout.addWidget(chainage_group)
+
+        type_group = QGroupBox("2. Barricade Type & Pattern")
+        type_layout = QGridLayout(type_group)
+        type_layout.setSpacing(8)
+
+        type_layout.addWidget(QLabel("Barricade Type:"), 0, 0)
+        self.type_combo = QComboBox()
+        self.type_combo.addItems([
+            "Metro Construction Hoarding Barricade",
+            "Plastic Jersey Barrier (Water-Filled)",
+            "Steel Safety Fence (Crowd Control)",
+            "High GI Sheet Wall (Metro/Urban)",
+            "Concrete New Jersey Barrier"
+        ])
+        type_layout.addWidget(self.type_combo, 0, 1)
+
+        type_layout.addWidget(QLabel("Color Pattern:"), 1, 0)
+        self.color_combo = QComboBox()
+        self.color_combo.addItems([
+            "Alternating Orange & White",
+            "Alternating Red & White",
+            "Solid Safety Orange",
+            "Yellow & Black Chevrons"
+        ])
+        type_layout.addWidget(self.color_combo, 1, 1)
+        main_layout.addWidget(type_group)
+
+        dim_group = QGroupBox("3. Offset & Dimensions")
+        dim_layout = QGridLayout(dim_group)
+        dim_layout.setSpacing(8)
+
+        dim_layout.addWidget(QLabel("Offset Distance (m):"), 0, 0)
+        self.offset_spin = QDoubleSpinBox()
+        self.offset_spin.setRange(-50.0, 50.0)
+        self.offset_spin.setValue(3.50)
+        self.offset_spin.setSingleStep(0.25)
+        dim_layout.addWidget(self.offset_spin, 0, 1)
+
+        dim_layout.addWidget(QLabel("Unit Length (m):"), 1, 0)
+        self.length_spin = QDoubleSpinBox()
+        self.length_spin.setRange(0.5, 10.0)
+        self.length_spin.setValue(1.20)
+        dim_layout.addWidget(self.length_spin, 1, 1)
+
+        dim_layout.addWidget(QLabel("Unit Height (m):"), 2, 0)
+        self.height_spin = QDoubleSpinBox()
+        self.height_spin.setRange(0.5, 5.0)
+        self.height_spin.setValue(0.80)
+        dim_layout.addWidget(self.height_spin, 2, 1)
+        main_layout.addWidget(dim_group)
+
+        safety_group = QGroupBox("4. Safety Options")
+        safety_layout = QVBoxLayout(safety_group)
+        safety_layout.setSpacing(6)
+
+        self.snap_ground_cb = QCheckBox("Snap Base to Ground / Point Cloud (Auto-Z)")
+        self.snap_ground_cb.setChecked(True)
+        safety_layout.addWidget(self.snap_ground_cb)
+
+        self.warning_signs_cb = QCheckBox("Add Warning Signboards at Ends (\"Men at Work\")")
+        self.warning_signs_cb.setChecked(True)
+        safety_layout.addWidget(self.warning_signs_cb)
+
+        main_layout.addWidget(safety_group)
+
+        btn_layout = QHBoxLayout()
+        btn_layout.addStretch()
+
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.setObjectName("btnCancel")
+        self.cancel_btn.setCursor(Qt.PointingHandCursor)
+        self.cancel_btn.clicked.connect(self.reject)
+        btn_layout.addWidget(self.cancel_btn)
+
+        self.generate_btn = QPushButton("🚧 Generate Barricades")
+        self.generate_btn.setObjectName("btnGenerate")
+        self.generate_btn.setCursor(Qt.PointingHandCursor)
+        self.generate_btn.clicked.connect(self.accept)
+        btn_layout.addWidget(self.generate_btn)
+
+        main_layout.addLayout(btn_layout)
+
+    def verify_chainage(self):
+        """Validates chainage strictly against zero_line_config JSON data."""
+        import math
+        from PyQt5.QtWidgets import QMessageBox
+        cfg = self.zero_line_config
+        if not cfg or not isinstance(cfg, dict) or not cfg.get("zero_line_set"):
+            self.status_label.setText("⚠ Warning: Zero Line not configured in JSON!")
+            self.status_label.setStyleSheet("color: #d9534f; font-weight: bold;")
+            QMessageBox.warning(
+                self,
+                "Zero Line Not Found",
+                "⚠ Zero Line data not found in JSON file!\n\nPlease configure the Zero Line first before adding barricades."
+            )
+            return False
+        p1 = cfg.get("point1", {})
+        p2 = cfg.get("point2", {})
+        z_from_km = p1.get("from_km")
+        z_from_ch = p1.get("from_chainage")
+        z_to_km = p2.get("to_km")
+        z_to_ch = p2.get("to_chainage")
+        if None in (z_from_km, z_from_ch, z_to_km, z_to_ch):
+            self.status_label.setText("⚠ Warning: Incomplete Zero Line chainage in JSON!")
+            self.status_label.setStyleSheet("color: #d9534f; font-weight: bold;")
+            QMessageBox.warning(self, "Data Error", "Missing KM or Chainage coordinates in zero_line_config.")
+            return False
+        zero_start_m = float(z_from_km) * 1000.0 + float(z_from_ch)
+        zero_end_m = float(z_to_km) * 1000.0 + float(z_to_ch)
+        min_zero_m = min(zero_start_m, zero_end_m)
+        max_zero_m = max(zero_start_m, zero_end_m)
+        user_start_km = self.start_km_spin.value()
+        user_start_ch = self.start_ch_spin.value()
+        user_end_km = self.end_km_spin.value()
+        user_end_ch = self.end_ch_spin.value()
+        user_start_m = user_start_km * 1000.0 + user_start_ch
+        user_end_m = user_end_km * 1000.0 + user_end_ch
+        if user_end_m <= user_start_m:
+            self.status_label.setText("⚠ End Chainage must be > Start Chainage!")
+            self.status_label.setStyleSheet("color: #d9534f; font-weight: bold;")
+            QMessageBox.warning(self, "Invalid Chainage", "End Chainage must be strictly greater than Start Chainage.")
+            return False
+        if user_start_m < min_zero_m or user_end_m > max_zero_m:
+            err_msg = (
+                f"Entered Chainage is outside the Zero Line limits!\n\n"
+                f"• Zero Line Range : Km {z_from_km:g}+{z_from_ch:05.1f} to Km {z_to_km:g}+{z_to_ch:05.1f}\n"
+                f"• Entered Range   : Km {user_start_km}+{user_start_ch:05.1f} to Km {user_end_km}+{user_end_ch:05.1f}\n\n"
+                f"Please enter chainage within the valid Zero Line range."
+            )
+            self.status_label.setText("⚠ Warning: Chainage out of Zero Line range!")
+            self.status_label.setStyleSheet("color: #d9534f; font-weight: bold;")
+            QMessageBox.warning(self, "Chainage Out of Range", err_msg)
+            return False
+        total_len = user_end_m - user_start_m
+        unit_len = self.length_spin.value()
+        units_needed = math.ceil(total_len / unit_len) if unit_len > 0 else 0
+        self.status_label.setText(f"✔ Verified: Length = {total_len:.1f}m (~{units_needed} units)")
+        self.status_label.setStyleSheet("color: #28a745; font-weight: bold;")
+        QMessageBox.information(
+            self,
+            "Chainage Verified",
+            f"✔ Chainage Verified Successfully within Zero Line!\n\n"
+            f"• Zero Line Limit : Km {z_from_km:g}+{z_from_ch:05.1f} to Km {z_to_km:g}+{z_to_ch:05.1f}\n"
+            f"• Verified Span   : {total_len:.1f} meters (~{units_needed} barricade units)"
+        )
+        return True
+
+    def accept(self):
+        """Ensure chainage is verified before generating barricades."""
+        if not self.verify_chainage():
+            return
+        super().accept()
+
+    def get_data(self):
+        """Returns all configured parameters as a dictionary."""
+        side = "Left" if self.radio_left.isChecked() else ("Right" if self.radio_right.isChecked() else "Both")
+        return {
+            "start_km": self.start_km_spin.value(),
+            "start_ch": self.start_ch_spin.value(),
+            "end_km": self.end_km_spin.value(),
+            "end_ch": self.end_ch_spin.value(),
+            "side": side,
+            "type": self.type_combo.currentText(),
+            "color_pattern": self.color_combo.currentText(),
+            "offset": self.offset_spin.value(),
+            "unit_length": self.length_spin.value(),
+            "unit_height": self.height_spin.value(),
+            "snap_to_ground": self.snap_ground_cb.isChecked(),
+            "add_warning_signs": self.warning_signs_cb.isChecked()
+        }
+
+
+class SiteMachineryDialog(QDialog):
+    """Dialog for selecting and placing 3D construction machinery at a clicked position."""
+
+    def __init__(self, click_pos, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("🚜 Place Construction Machinery")
+        self.setFixedWidth(460)
+        self.click_pos = list(click_pos) if click_pos else [0.0, 0.0, 0.0]
+        self._init_ui()
+
+    def _init_ui(self):
+        from PyQt5.QtWidgets import (
+            QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QComboBox,
+            QDoubleSpinBox, QSlider, QPushButton, QGroupBox
+        )
+        from PyQt5.QtCore import Qt
+
+        self.setStyleSheet("""
+            QDialog {
+                background-color: #f7f9fa;
+                font-family: 'Segoe UI', Arial, sans-serif;
+            }
+            QGroupBox {
+                font-weight: bold;
+                border: 1px solid #dcdcdc;
+                border-radius: 6px;
+                margin-top: 10px;
+                padding-top: 10px;
+                background-color: #ffffff;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 4px;
+                color: #2c3e50;
+            }
+            QComboBox, QDoubleSpinBox {
+                border: 1px solid #bdc3c7;
+                border-radius: 4px;
+                padding: 5px;
+                background-color: #ffffff;
+                font-size: 12px;
+            }
+            QPushButton#btnPlace {
+                background-color: #27ae60;
+                color: white;
+                font-weight: bold;
+                border-radius: 4px;
+                padding: 8px 18px;
+            }
+            QPushButton#btnPlace:hover {
+                background-color: #219150;
+            }
+            QPushButton#btnCancel {
+                background-color: #95a5a6;
+                color: white;
+                font-weight: bold;
+                border-radius: 4px;
+                padding: 8px 18px;
+            }
+            QPushButton#btnCancel:hover {
+                background-color: #7f8c8d;
+            }
+        """)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+
+        mach_group = QGroupBox("1. Select Construction Vehicle")
+        mach_layout = QVBoxLayout(mach_group)
+
+        self.mach_combo = QComboBox()
+        self.mach_combo.addItem("🏗️ Heavy Crawler Crane (Bridge Erection)", "crawler_crane.glb")
+        self.mach_combo.addItem("🚜 JCB / Hydraulic Excavator (ZX200)", "excavator_jcb.glb")
+        self.mach_combo.addItem("🚛 Heavy Site Dumper Carrier (IC120)", "dumper_truck.glb")
+        self.mach_combo.addItem("🚜 Earthmoving Bulldozer (D37)", "bulldozer.glb")
+        self.mach_combo.addItem("🚜 Road Compactor Roller", "road_roller.glb")
+        self.mach_combo.addItem("🚚 Material Transport Truck", "transport_truck.glb")
+        mach_layout.addWidget(self.mach_combo)
+        layout.addWidget(mach_group)
+
+        pos_group = QGroupBox("2. Target 3D Position (Clicked Point)")
+        pos_layout = QGridLayout(pos_group)
+        pos_layout.addWidget(QLabel("X (m):"), 0, 0)
+        self.x_spin = QDoubleSpinBox()
+        self.x_spin.setRange(-999999999.0, 999999999.0)
+        self.x_spin.setDecimals(2)
+        self.x_spin.setValue(self.click_pos[0])
+        pos_layout.addWidget(self.x_spin, 0, 1)
+
+        pos_layout.addWidget(QLabel("Y (m):"), 0, 2)
+        self.y_spin = QDoubleSpinBox()
+        self.y_spin.setRange(-999999999.0, 999999999.0)
+        self.y_spin.setDecimals(2)
+        self.y_spin.setValue(self.click_pos[1])
+        pos_layout.addWidget(self.y_spin, 0, 3)
+
+        pos_layout.addWidget(QLabel("Ground Z (m):"), 1, 0)
+        self.z_spin = QDoubleSpinBox()
+        self.z_spin.setRange(-999999999.0, 999999999.0)
+        self.z_spin.setDecimals(2)
+        self.z_spin.setValue(self.click_pos[2])
+        pos_layout.addWidget(self.z_spin, 1, 1)
+        layout.addWidget(pos_group)
+
+        rot_group = QGroupBox("3. Orientation & Scale")
+        rot_layout = QGridLayout(rot_group)
+
+        rot_layout.addWidget(QLabel("Facing Angle (°):"), 0, 0)
+        self.rot_slider = QSlider(Qt.Horizontal)
+        self.rot_slider.setRange(0, 360)
+        self.rot_slider.setValue(0)
+        rot_layout.addWidget(self.rot_slider, 0, 1)
+
+        self.rot_spin = QDoubleSpinBox()
+        self.rot_spin.setRange(0.0, 360.0)
+        self.rot_spin.setValue(0.0)
+        rot_layout.addWidget(self.rot_spin, 0, 2)
+
+        self.rot_slider.valueChanged.connect(lambda v: self.rot_spin.setValue(float(v)))
+        self.rot_spin.valueChanged.connect(lambda v: self.rot_slider.setValue(int(v)))
+
+        rot_layout.addWidget(QLabel("Model Scale:"), 1, 0)
+        self.scale_spin = QDoubleSpinBox()
+        self.scale_spin.setRange(0.1, 10.0)
+        self.scale_spin.setSingleStep(0.1)
+        self.scale_spin.setValue(1.0)
+        rot_layout.addWidget(self.scale_spin, 1, 1)
+        layout.addWidget(rot_group)
+
+        btn_layout = QHBoxLayout()
+        btn_layout.addStretch()
+
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.setObjectName("btnCancel")
+        self.cancel_btn.setCursor(Qt.PointingHandCursor)
+        self.cancel_btn.clicked.connect(self.reject)
+        btn_layout.addWidget(self.cancel_btn)
+
+        self.place_btn = QPushButton("➕ Place Vehicle")
+        self.place_btn.setObjectName("btnPlace")
+        self.place_btn.setCursor(Qt.PointingHandCursor)
+        self.place_btn.clicked.connect(self.accept)
+        btn_layout.addWidget(self.place_btn)
+
+        layout.addLayout(btn_layout)
+
+    def get_data(self):
+        return {
+            "file_name": self.mach_combo.currentData(),
+            "vehicle_name": self.mach_combo.currentText(),
+            "position": [self.x_spin.value(), self.y_spin.value(), self.z_spin.value()],
+            "rotation_deg": self.rot_spin.value(),
+            "scale": self.scale_spin.value()
+        }
+# ===== VEDANT CHANGE bridge_barricades_and_machinery_dialogs END | 25-11-2026 16:16 =====
+
+# ===== VEDANT CHANGE digging_safety_barricades_dialog START | 25-11-2026 16:41 add DiggingSafetyBarricadesDialog at end of dialogs.py =====
+class DiggingSafetyBarricadesDialog(QDialog):
+    """Dialog for configuring safety barricades along a digging without chainage."""
+
+    def __init__(self, digging_items=None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("🚧 Digging Safety Barricades Configuration")
+        self.setModal(True)
+        self.setFixedWidth(520)
+        self.digging_items = digging_items or []
+
+        self.setStyleSheet("""
+            QDialog {
+                background-color: #f8f9fa;
+                border-radius: 8px;
+            }
+            QGroupBox {
+                font-weight: bold;
+                font-size: 13px;
+                color: #2c3e50;
+                border: 1px solid #ced4da;
+                border-radius: 6px;
+                margin-top: 10px;
+                padding-top: 15px;
+                background-color: #ffffff;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                subcontrol-position: top left;
+                padding: 0 6px;
+                color: #1e7e34;
+            }
+            QLabel {
+                font-size: 12px;
+                color: #495057;
+            }
+            QDoubleSpinBox, QComboBox {
+                padding: 5px;
+                border: 1px solid #ced4da;
+                border-radius: 4px;
+                background-color: #ffffff;
+                font-size: 12px;
+            }
+            QRadioButton, QCheckBox {
+                font-size: 12px;
+                color: #333333;
+            }
+            QPushButton#btnGenerate {
+                background-color: #28a745;
+                color: white;
+                font-weight: bold;
+                padding: 8px 18px;
+                border: none;
+                border-radius: 4px;
+                font-size: 13px;
+            }
+            QPushButton#btnGenerate:hover {
+                background-color: #218838;
+            }
+            QPushButton#btnCancel {
+                background-color: #6c757d;
+                color: white;
+                padding: 8px 16px;
+                border: none;
+                border-radius: 4px;
+                font-size: 13px;
+            }
+            QPushButton#btnCancel:hover {
+                background-color: #5a6268;
+            }
+        """)
+
+        main_layout = QVBoxLayout(self)
+        main_layout.setSpacing(12)
+        main_layout.setContentsMargins(15, 15, 15, 15)
+
+        # 1. Digging Reference & Side
+        dig_group = QGroupBox("1. Digging Reference & Side")
+        dig_layout = QVBoxLayout(dig_group)
+        dig_layout.setSpacing(8)
+
+        dig_row = QHBoxLayout()
+        dig_row.addWidget(QLabel("Select Digging:"))
+        self.digging_combo = QComboBox()
+        for item in self.digging_items:
+            if isinstance(item, dict):
+                d_name = str(item.get("name") or (item.get("parameters") or {}).get("name") or item.get("id") or "Digging").strip()
+                self.digging_combo.addItem(d_name, item)
+        if self.digging_combo.count() == 0:
+            self.digging_combo.addItem("No Digging Available", None)
+        dig_row.addWidget(self.digging_combo, 1)
+        dig_layout.addLayout(dig_row)
+
+        side_row = QHBoxLayout()
+        side_row.addWidget(QLabel("Side:"))
+        self.radio_left = QRadioButton("Left (LHS)")
+        self.radio_right = QRadioButton("Right (RHS)")
+        self.radio_both = QRadioButton("Both Sides")
+        self.radio_both.setChecked(True)
+
+        self.side_group = QButtonGroup(self)
+        self.side_group.addButton(self.radio_left)
+        self.side_group.addButton(self.radio_right)
+        self.side_group.addButton(self.radio_both)
+
+        side_row.addWidget(self.radio_left)
+        side_row.addWidget(self.radio_right)
+        side_row.addWidget(self.radio_both)
+        side_row.addStretch()
+        dig_layout.addLayout(side_row)
+
+        main_layout.addWidget(dig_group)
+
+        # 2. Barricade Type & Pattern
+        type_group = QGroupBox("2. Barricade Type & Pattern")
+        type_layout = QGridLayout(type_group)
+        type_layout.setSpacing(8)
+
+        type_layout.addWidget(QLabel("Barricade Type:"), 0, 0)
+        self.type_combo = QComboBox()
+        self.type_combo.addItems([
+            "Metro Construction Hoarding Barricade",
+            "Plastic Jersey Barrier (Water-Filled)",
+            "Steel Safety Fence (Crowd Control)",
+            "High GI Sheet Wall (Metro/Urban)",
+            "Concrete New Jersey Barrier"
+        ])
+        type_layout.addWidget(self.type_combo, 0, 1)
+
+        type_layout.addWidget(QLabel("Color Pattern:"), 1, 0)
+        self.color_combo = QComboBox()
+        self.color_combo.addItems([
+            "Alternating Orange & White",
+            "Alternating Red & White",
+            "Solid Safety Orange",
+            "Yellow & Black Chevrons"
+        ])
+        type_layout.addWidget(self.color_combo, 1, 1)
+        main_layout.addWidget(type_group)
+
+        # 3. Offset & Dimensions
+        dim_group = QGroupBox("3. Offset from Digging & Dimensions")
+        dim_layout = QGridLayout(dim_group)
+        dim_layout.setSpacing(8)
+
+        dim_layout.addWidget(QLabel("Offset from Digging (m):"), 0, 0)
+        self.offset_spin = QDoubleSpinBox()
+        self.offset_spin.setRange(-50.0, 50.0)
+        self.offset_spin.setValue(1.00)
+        self.offset_spin.setSingleStep(0.25)
+        dim_layout.addWidget(self.offset_spin, 0, 1)
+
+        dim_layout.addWidget(QLabel("Unit Length (m):"), 1, 0)
+        self.length_spin = QDoubleSpinBox()
+        self.length_spin.setRange(0.5, 10.0)
+        self.length_spin.setValue(1.20)
+        dim_layout.addWidget(self.length_spin, 1, 1)
+
+        dim_layout.addWidget(QLabel("Unit Height (m):"), 2, 0)
+        self.height_spin = QDoubleSpinBox()
+        self.height_spin.setRange(0.5, 5.0)
+        self.height_spin.setValue(0.80)
+        dim_layout.addWidget(self.height_spin, 2, 1)
+        main_layout.addWidget(dim_group)
+
+        # 4. Safety Options
+        safety_group = QGroupBox("4. Safety Options")
+        safety_layout = QVBoxLayout(safety_group)
+        safety_layout.setSpacing(6)
+
+        self.snap_ground_cb = QCheckBox("Snap Base to Ground / Point Cloud (Auto-Z)")
+        self.snap_ground_cb.setChecked(True)
+        safety_layout.addWidget(self.snap_ground_cb)
+
+        self.warning_signs_cb = QCheckBox("Add Warning Signboards at Ends (\"Men at Work\")")
+        self.warning_signs_cb.setChecked(True)
+        safety_layout.addWidget(self.warning_signs_cb)
+
+        main_layout.addWidget(safety_group)
+
+        btn_layout = QHBoxLayout()
+        btn_layout.addStretch()
+
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.setObjectName("btnCancel")
+        self.cancel_btn.setCursor(Qt.PointingHandCursor)
+        self.cancel_btn.clicked.connect(self.reject)
+        btn_layout.addWidget(self.cancel_btn)
+
+        self.generate_btn = QPushButton("🚧 Generate Barricades")
+        self.generate_btn.setObjectName("btnGenerate")
+        self.generate_btn.setCursor(Qt.PointingHandCursor)
+        self.generate_btn.clicked.connect(self.accept)
+        btn_layout.addWidget(self.generate_btn)
+
+        main_layout.addLayout(btn_layout)
+
+    def accept(self):
+        from PyQt5.QtWidgets import QMessageBox
+        if not self.digging_combo.currentData():
+            QMessageBox.warning(
+                self,
+                "No Digging Selected",
+                "No digging found in the active layer. Please create a digging first."
+            )
+            return
+        super().accept()
+
+    def get_selected_digging(self):
+        return self.digging_combo.currentData()
+
+    def get_data(self):
+        side = "Left" if self.radio_left.isChecked() else ("Right" if self.radio_right.isChecked() else "Both")
+        d_rec = self.digging_combo.currentData() or {}
+        return {
+            "mode": "digging",
+            "digging_name": self.digging_combo.currentText(),
+            "digging_id": d_rec.get("id", ""),
+            "side": side,
+            "type": self.type_combo.currentText(),
+            "color_pattern": self.color_combo.currentText(),
+            "offset": self.offset_spin.value(),
+            "unit_length": self.length_spin.value(),
+            "unit_height": self.height_spin.value(),
+            "snap_to_ground": self.snap_ground_cb.isChecked(),
+            "add_warning_signs": self.warning_signs_cb.isChecked()
+        }
+# ===== VEDANT CHANGE digging_safety_barricades_dialog END | 25-11-2026 16:41 =====
+
+
+# VEDANT CHANGE pipeline_segment_digging_blue_dot START | 30-11-2026 12:28 dialog for digging width, depth, and slope between two pipeline points
+# VEDANT CHANGE pipeline_segment_digging_and_saddle_form START | 01-12-2026 12:57 add 2-option selector (1. Digging, 2. Saddle Installation) with dedicated Saddle Installation form
+class PipelineSegmentDiggingDialog(QDialog):
+    """Dialog to configure either Digging or Saddle Installation between two clicked pipeline points."""
+    def __init__(self, leg_data=None, existing_params=None, existing_saddle_params=None, parent=None):
+        super().__init__(parent)
+        from PyQt5.QtWidgets import (
+            QFormLayout, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
+            QDoubleSpinBox, QSpinBox, QPushButton, QComboBox, QRadioButton,
+            QButtonGroup, QStackedWidget, QWidget, QFrame, QCheckBox
+        )
+        from PyQt5.QtCore import Qt
+
+        leg_data = leg_data or {}
+        existing_params = existing_params or {}
+        existing_saddle_params = existing_saddle_params or {}
+
+        self.pipeline_name = str(leg_data.get('pipeline_name') or 'Pipeline 1')
+        self.leg_index = int(leg_data.get('leg_index', 0))
+        self.leg_length = float(leg_data.get('leg_length', 0.0))
+        self.p_start = leg_data.get('p_start') or [0.0, 0.0, 0.0]
+        self.p_end = leg_data.get('p_end') or [0.0, 0.0, 0.0]
+
+        self.setFixedWidth(480)
+        self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+        layout.setContentsMargins(20, 18, 20, 18)
+
+        self.title_lbl = QLabel("⛏ Pipeline Segment Digging")
+        self.title_lbl.setStyleSheet("font-size: 16px; font-weight: bold; color: #1e3a8a;")
+        self.title_lbl.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self.title_lbl)
+
+        # 2-Option Mode Selector: 1. Digging | 2. Saddle Installation
+        mode_frame = QFrame()
+        mode_frame.setStyleSheet(
+            "QFrame { background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; }"
+        )
+        mode_row = QHBoxLayout(mode_frame)
+        mode_row.setContentsMargins(10, 6, 10, 6)
+        mode_row.setSpacing(16)
+
+        mode_lbl = QLabel("Operation:")
+        mode_lbl.setStyleSheet("font-weight: bold; color: #1e293b; border: none;")
+        mode_row.addWidget(mode_lbl)
+
+        self.digging_radio = QRadioButton("1. Digging")
+        self.saddle_radio = QRadioButton("2. Saddle Installation")
+        self.digging_radio.setStyleSheet("font-weight: bold; color: #0f172a;")
+        self.saddle_radio.setStyleSheet("font-weight: bold; color: #0f172a;")
+
+        self.mode_group = QButtonGroup(self)
+        self.mode_group.addButton(self.digging_radio, 0)
+        self.mode_group.addButton(self.saddle_radio, 1)
+
+        mode_row.addWidget(self.digging_radio)
+        mode_row.addWidget(self.saddle_radio)
+        mode_row.addStretch(1)
+        layout.addWidget(mode_frame)
+
+        # Shared segment reference fields
+        common_form = QFormLayout()
+        common_form.setSpacing(10)
+        common_form.setLabelAlignment(Qt.AlignRight)
+
+        self.pipe_name_edit = QLineEdit(self.pipeline_name)
+        self.pipe_name_edit.setReadOnly(True)
+        self.pipe_name_edit.setStyleSheet("background-color: #f1f5f9; color: #1e293b; font-weight: bold; border: 1px solid #cbd5e1; border-radius: 4px; padding: 5px 8px;")
+        common_form.addRow("Pipeline Name:", self.pipe_name_edit)
+
+        coord_str = (
+            f"P{self.leg_index + 1}({self.p_start[0]:.2f}, {self.p_start[1]:.2f}, {self.p_start[2]:.2f}) → "
+            f"P{self.leg_index + 2}({self.p_end[0]:.2f}, {self.p_end[1]:.2f}, {self.p_end[2]:.2f})"
+        )
+        self.coord_edit = QLineEdit(coord_str)
+        self.coord_edit.setReadOnly(True)
+        self.coord_edit.setStyleSheet("background-color: #f1f5f9; color: #334155; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 5px 8px;")
+        common_form.addRow("Reference Coordinates:", self.coord_edit)
+
+        self.length_edit = QLineEdit(f"{self.leg_length:.3f} m")
+        self.length_edit.setReadOnly(True)
+        self.length_edit.setStyleSheet("background-color: #f1f5f9; color: #1e293b; font-weight: bold; border: 1px solid #cbd5e1; border-radius: 4px; padding: 5px 8px;")
+        common_form.addRow("Segment Length:", self.length_edit)
+        layout.addLayout(common_form)
+
+        # Stacked forms for Option 1 (Digging) and Option 2 (Saddle Installation)
+        self.mode_stack = QStackedWidget()
+
+        # --- Page 0: Digging Form ---
+        dig_page = QWidget()
+        form_layout = QFormLayout(dig_page)
+        form_layout.setContentsMargins(0, 0, 0, 0)
+        form_layout.setSpacing(10)
+        form_layout.setLabelAlignment(Qt.AlignRight)
+
+        default_dig_name = str(existing_params.get('name') or f"{self.pipeline_name} - Digging {self.leg_index + 1}")
+        self.dig_name_edit = QLineEdit(default_dig_name)
+        self.dig_name_edit.setStyleSheet("background-color: #ffffff; color: #0f172a; font-weight: bold; border: 1px solid #3b82f6; border-radius: 4px; padding: 5px 8px;")
+        form_layout.addRow("Digging Name:", self.dig_name_edit)
+
+        self.width_spin = QDoubleSpinBox()
+        self.width_spin.setRange(0.1, 100.0)
+        self.width_spin.setDecimals(3)
+        self.width_spin.setSingleStep(0.1)
+        self.width_spin.setSuffix(" m")
+        self.width_spin.setValue(float(existing_params.get('width_m', 2.0)))
+        form_layout.addRow("Digging Width:", self.width_spin)
+
+        self.depth_spin = QDoubleSpinBox()
+        self.depth_spin.setRange(0.1, 100.0)
+        self.depth_spin.setDecimals(3)
+        self.depth_spin.setSingleStep(0.1)
+        self.depth_spin.setSuffix(" m")
+        self.depth_spin.setValue(float(existing_params.get('depth_m', 1.5)))
+        form_layout.addRow("Digging Depth:", self.depth_spin)
+
+        self.slope_spin = QDoubleSpinBox()
+        self.slope_spin.setRange(-100.0, 100.0)
+        self.slope_spin.setDecimals(2)
+        self.slope_spin.setSingleStep(0.5)
+        self.slope_spin.setSuffix(" %")
+        self.slope_spin.setValue(float(existing_params.get('slope_pct', 0.0)))
+        form_layout.addRow("Digging Slope:", self.slope_spin)
+
+        # VEDANT CHANGE pipeline_inside_digging_depth START | 30-11-2026 14:45 option to place pipeline inside digging at user-defined depth below surface
+        self.put_pipe_cb = QCheckBox("Put Pipeline Inside Digging")
+        self.put_pipe_cb.setChecked(bool(existing_params.get('put_pipe_in_digging', False)))
+        form_layout.addRow("Pipeline Placement:", self.put_pipe_cb)
+
+        self.pipe_depth_spin = QDoubleSpinBox()
+        self.pipe_depth_spin.setRange(0.0, 100.0)
+        self.pipe_depth_spin.setDecimals(3)
+        self.pipe_depth_spin.setSingleStep(0.1)
+        self.pipe_depth_spin.setSuffix(" m")
+        self.pipe_depth_spin.setValue(float(existing_params.get('pipe_depth_below_m', 1.0)))
+        self.pipe_depth_spin.setEnabled(self.put_pipe_cb.isChecked())
+        self.put_pipe_cb.toggled.connect(self.pipe_depth_spin.setEnabled)
+        form_layout.addRow("Pipe Depth Below (m):", self.pipe_depth_spin)
+        # // VEDANT CHANGE pipeline_inside_digging_depth END | 30-11-2026 14:45
+
+        self.mode_stack.addWidget(dig_page)
+
+        # --- Page 1: Saddle Installation Form ---
+        saddle_page = QWidget()
+        saddle_form = QFormLayout(saddle_page)
+        saddle_form.setContentsMargins(0, 0, 0, 0)
+        saddle_form.setSpacing(10)
+        saddle_form.setLabelAlignment(Qt.AlignRight)
+
+        default_saddle_name = str(existing_saddle_params.get('name') or f"{self.pipeline_name} - Saddle {self.leg_index + 1}")
+        self.saddle_name_edit = QLineEdit(default_saddle_name)
+        self.saddle_name_edit.setStyleSheet("background-color: #ffffff; color: #0f172a; font-weight: bold; border: 1px solid #3b82f6; border-radius: 4px; padding: 5px 8px;")
+        saddle_form.addRow("Saddle Name:", self.saddle_name_edit)
+
+        # VEDANT CHANGE pipeline_saddle_assets_library_picker START | 01-12-2026 15:35 replace hardcoded saddle type/material/foundation dropdowns with direct Assets Library picker
+        saved_aid = str(existing_saddle_params.get('saddle_asset_id') or 'DR-SUP-001')
+        saved_name = str(existing_saddle_params.get('saddle_type') or 'Standard Adjustable Pipe Saddle Stand (Open Cradle)')
+        saved_mat = str(existing_saddle_params.get('material') or 'Hot-Dip Galvanized Steel (IS 2062) with Rubber / FRP Wear Pad Liner')
+        saved_found = str(existing_saddle_params.get('foundation_type') or 'Above-Ground / Trench Pedestal Mount with 4x Anchor Bolts')
+        self.selected_saddle_asset = {
+            "asset_id": saved_aid,
+            "asset_name": saved_name,
+            "material": saved_mat,
+            "earth_cover": saved_found,
+        }
+
+        saddle_asset_row = QHBoxLayout()
+        saddle_asset_row.setSpacing(6)
+        self.saddle_asset_display = QLineEdit(f"{saved_aid} • {saved_name}")
+        self.saddle_asset_display.setReadOnly(True)
+        self.saddle_asset_display.setStyleSheet("background-color: #f1f5f9; color: #0f172a; font-weight: bold; border: 1px solid #cbd5e1; border-radius: 4px; padding: 5px 8px;")
+        self.browse_saddle_lib_btn = QPushButton("Assets Library...")
+        self.browse_saddle_lib_btn.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 5px 10px; border-radius: 4px;")
+        self.browse_saddle_lib_btn.clicked.connect(self._on_browse_saddle_library)
+        saddle_asset_row.addWidget(self.saddle_asset_display, 1)
+        saddle_asset_row.addWidget(self.browse_saddle_lib_btn)
+        saddle_form.addRow("Saddle Asset:", saddle_asset_row)
+        # // VEDANT CHANGE pipeline_saddle_assets_library_picker END | 01-12-2026 15:35
+
+        self.saddle_spacing_spin = QDoubleSpinBox()
+        self.saddle_spacing_spin.setRange(0.50, 50.00)
+        self.saddle_spacing_spin.setDecimals(2)
+        self.saddle_spacing_spin.setSingleStep(0.50)
+        self.saddle_spacing_spin.setSuffix(" m")
+        self.saddle_spacing_spin.setValue(float(existing_saddle_params.get('spacing_m', 3.0)))
+        saddle_form.addRow("Saddle Spacing:", self.saddle_spacing_spin)
+
+        self.saddle_end_offset_spin = QDoubleSpinBox()
+        self.saddle_end_offset_spin.setRange(0.00, 20.00)
+        self.saddle_end_offset_spin.setDecimals(2)
+        self.saddle_end_offset_spin.setSingleStep(0.10)
+        self.saddle_end_offset_spin.setSuffix(" m")
+        self.saddle_end_offset_spin.setValue(float(existing_saddle_params.get('end_offset_m', 0.5)))
+        saddle_form.addRow("Start / End Offset:", self.saddle_end_offset_spin)
+
+        self.saddle_count_spin = QSpinBox()
+        self.saddle_count_spin.setRange(1, 500)
+        if 'saddle_count' in existing_saddle_params:
+            self.saddle_count_spin.setValue(int(existing_saddle_params.get('saddle_count', 1)))
+        else:
+            self._recalc_saddle_count()
+        self.saddle_spacing_spin.valueChanged.connect(self._recalc_saddle_count)
+        self.saddle_end_offset_spin.valueChanged.connect(self._recalc_saddle_count)
+        saddle_form.addRow("Saddle Count:", self.saddle_count_spin)
+
+        self.saddle_height_spin = QDoubleSpinBox()
+        self.saddle_height_spin.setRange(0.20, 10.00)
+        self.saddle_height_spin.setDecimals(3)
+        self.saddle_height_spin.setSingleStep(0.05)
+        self.saddle_height_spin.setSuffix(" m")
+        self.saddle_height_spin.setValue(float(existing_saddle_params.get('stand_height_m', 0.60)))
+        saddle_form.addRow("Stand Height:", self.saddle_height_spin)
+
+        self.saddle_base_width_spin = QDoubleSpinBox()
+        self.saddle_base_width_spin.setRange(0.20, 5.00)
+        self.saddle_base_width_spin.setDecimals(3)
+        self.saddle_base_width_spin.setSingleStep(0.05)
+        self.saddle_base_width_spin.setSuffix(" m")
+        self.saddle_base_width_spin.setValue(float(existing_saddle_params.get('base_width_m', 0.50)))
+        saddle_form.addRow("Base Plate Width:", self.saddle_base_width_spin)
+
+        self.mode_stack.addWidget(saddle_page)
+        layout.addWidget(self.mode_stack)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.clicked.connect(self.reject)
+        self.save_btn = QPushButton("Save & Load Digging")
+        self.save_btn.setStyleSheet("background-color: #2563eb; color: white; font-weight: bold; padding: 7px 14px; border-radius: 4px;")
+        self.save_btn.clicked.connect(self.accept)
+        btn_row.addWidget(cancel_btn)
+        btn_row.addWidget(self.save_btn)
+        layout.addLayout(btn_row)
+
+        self.mode_group.buttonClicked[int].connect(self._on_mode_changed)
+        init_mode = 1 if (not existing_params and existing_saddle_params) else 0
+        if init_mode == 1:
+            self.saddle_radio.setChecked(True)
+        else:
+            self.digging_radio.setChecked(True)
+        self._on_mode_changed(init_mode)
+
+    def _recalc_saddle_count(self):
+        usable_len = max(0.0, float(self.leg_length) - 2.0 * float(self.saddle_end_offset_spin.value()))
+        spacing = max(0.1, float(self.saddle_spacing_spin.value()))
+        count = max(1, int(usable_len // spacing) + 1)
+        self.saddle_count_spin.setValue(count)
+
+    def _on_mode_changed(self, mode_idx):
+        self.mode_stack.setCurrentIndex(mode_idx)
+        if mode_idx == 1:
+            self.setWindowTitle(f"Pipeline Saddle Installation: {self.pipeline_name} (Segment {self.leg_index + 1})")
+            self.title_lbl.setText("🔩 Pipeline Segment Saddle Installation")
+            self.save_btn.setText("Save & Load Saddle")
+        else:
+            self.setWindowTitle(f"Pipeline Digging: {self.pipeline_name} (Segment {self.leg_index + 1})")
+            self.title_lbl.setText("⛏ Pipeline Segment Digging")
+            self.save_btn.setText("Save & Load Digging")
+        self.adjustSize()
+
+    def get_mode(self):
+        return "saddle" if self.mode_group.checkedId() == 1 else "digging"
+
+    def get_digging_parameters(self):
+        w = float(self.width_spin.value())
+        d = float(self.depth_spin.value())
+        s = float(self.slope_spin.value())
+        area = self.leg_length * w
+        vol = area * d
+        return {
+            "mode": "digging",
+            "name": self.dig_name_edit.text().strip() or f"{self.pipeline_name} - Digging {self.leg_index + 1}",
+            "pipeline_name": self.pipeline_name,
+            "leg_index": self.leg_index,
+            "reference_coordinates": [list(self.p_start), list(self.p_end)],
+            "length_m": float(self.leg_length),
+            "width_m": w,
+            "depth_m": d,
+            "slope_pct": s,
+            "area_m2": float(area),
+            "volume_m3": float(vol),
+            "put_pipe_in_digging": bool(self.put_pipe_cb.isChecked()),
+            "pipe_depth_below_m": float(self.pipe_depth_spin.value()),
+        }
+
+    # VEDANT CHANGE pipeline_saddle_assets_library_picker START | 01-12-2026 15:35 open Assets Library to pick Pipe Support & Stand asset
+    def _on_browse_saddle_library(self):
+        from PyQt5.QtWidgets import QDialog
+        from assetslibrary import DrainageAssetsLibraryDialog
+        lib_dlg = DrainageAssetsLibraryDialog(parent=self, is_saddle_mode=True)
+        if lib_dlg.exec_() == QDialog.Accepted and isinstance(getattr(lib_dlg, 'config_result', None), dict):
+            res = lib_dlg.config_result
+            self.selected_saddle_asset = dict(res)
+            aid = str(res.get('asset_id') or 'DR-SUP-001')
+            aname = str(res.get('asset_name') or '')
+            self.saddle_asset_display.setText(f"{aid} • {aname}")
+    # // VEDANT CHANGE pipeline_saddle_assets_library_picker END | 01-12-2026 15:35
+
+    def get_saddle_parameters(self):
+        sel = getattr(self, 'selected_saddle_asset', {}) or {}
+        return {
+            "mode": "saddle",
+            "name": self.saddle_name_edit.text().strip() or f"{self.pipeline_name} - Saddle {self.leg_index + 1}",
+            "pipeline_name": self.pipeline_name,
+            "leg_index": self.leg_index,
+            "reference_coordinates": [list(self.p_start), list(self.p_end)],
+            "length_m": float(self.leg_length),
+            "saddle_asset_id": str(sel.get("asset_id") or "DR-SUP-001"),
+            "saddle_type": str(sel.get("asset_name") or ""),
+            "spacing_m": float(self.saddle_spacing_spin.value()),
+            "end_offset_m": float(self.saddle_end_offset_spin.value()),
+            "saddle_count": int(self.saddle_count_spin.value()),
+            "stand_height_m": float(self.saddle_height_spin.value()),
+            "base_width_m": float(self.saddle_base_width_spin.value()),
+            "material": str(sel.get("material") or ""),
+            "foundation_type": str(sel.get("earth_cover") or ""),
+        }
+
+    def get_parameters(self):
+        if self.get_mode() == "saddle":
+            return self.get_saddle_parameters()
+        return self.get_digging_parameters()
+# // VEDANT CHANGE pipeline_segment_digging_and_saddle_form END | 01-12-2026 12:57
+# // VEDANT CHANGE pipeline_segment_digging_blue_dot END | 30-11-2026 12:28
+
+
+# ADINATH CHANGE road_marking_dialog START | 04-12-2026 10:38 add RoadMarkingDialog for road markers
+class RoadMarkingDialog(QDialog):
+    """Dialog for configuring IRC:35-2015 / IRC:79 road markings and reflectors."""
+
+    CATEGORIES = [
+        ("Directional Arrow", "arrow"),
+        ("Restricted Area Marking", "restricted_area"),
+        ("Regulatory & Control Road Markings", "prohibition_area"),
+        ("Pedestrian Crossing (Zebra)", "pedestrian_crossing"),
+        ("Reflectors (Road Studs)", "reflector"),
+        ("Speed Limit Marking", "speed_limit"),
+    ]
+
+    def __init__(
+        self,
+        layer_folder=None,
+        road_surface_data=None,
+        initial_category=None,
+        existing_data=None,
+        is_edit_mode=False,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle("Road Marking Configuration")
+        self.setModal(True)
+        self.setMinimumWidth(540)
+
+        screen = QApplication.primaryScreen()
+        screen_h = screen.availableGeometry().height() if screen else 800
+        dialog_h = min(720, max(500, int(screen_h * 0.84)))
+        self.resize(560, dialog_h)
+        self.setMaximumHeight(int(screen_h * 0.92))
+
+        self.layer_folder = layer_folder or self._resolve_current_layer_folder()
+        self.road_surface_data = road_surface_data
+        self.initial_data = dict(existing_data) if isinstance(existing_data, dict) else {}
+        self.is_edit_mode = bool(is_edit_mode)
+        self.lane_widths = {}
+        self.chainage_mode = "single"
+
+        self._paint_colors = {
+            "arrow": "#FFFFFF",
+            "restricted_area": "#FFFFFF",
+            "prohibition_area": "#FACC15",
+            "pedestrian_crossing": "#FFFFFF",
+            "speed_limit": "#FFFFFF",
+            "speed_limit_ring": "#EF4444",
+        }
+        self._color_buttons = {}
+
+        self.setStyleSheet("""
+            QDialog {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #f0f4ff, stop:1 #e6e6fa);
+                border-radius: 12px;
+            }
+            QLabel { font-weight: bold; color: #333; background: transparent; }
+            QCheckBox, QRadioButton { font-weight: bold; color: #333; background: transparent; }
+            QLineEdit, QDoubleSpinBox {
+                padding: 6px; border: 1px solid #ccc; border-radius: 4px;
+                background-color: white; color: #333333;
+            }
+            QComboBox {
+                padding: 6px; border: 1px solid #ccc; border-radius: 4px;
+                background-color: white; color: #333333;
+            }
+            QComboBox QAbstractItemView {
+                background-color: white; color: #333333;
+                selection-background-color: #007bff; selection-color: white;
+                border: 1px solid #ccc; outline: 0;
+            }
+            QComboBox QAbstractItemView::item {
+                background-color: white; color: #333333; padding: 4px 8px;
+            }
+            QComboBox QAbstractItemView::item:selected,
+            QComboBox QAbstractItemView::item:hover {
+                background-color: #007bff; color: white;
+            }
+            QPushButton {
+                padding: 8px 15px; border-radius: 6px; font-weight: bold;
+                background-color: #007bff; color: white; border: none;
+            }
+            QPushButton:hover { background-color: #0056b3; }
+            QPushButton#getLaneBtn { background-color: #28a745; color: white; }
+            QPushButton#getLaneBtn:hover { background-color: #218838; color: white; }
+            QGroupBox {
+                border: 1px solid #aaa; border-radius: 8px; margin-top: 10px;
+                padding-top: 15px; font-weight: bold; color: #333;
+            }
+            QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 3px; color: #333; }
+        """)
+
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(10, 10, 10, 10)
+        main_layout.setSpacing(8)
+
+        # Mode Selection (Edit vs Drop)
+        self.mode_group = QWidget()
+        self.mode_group.setStyleSheet("background: transparent;")
+        mode_bar = QHBoxLayout(self.mode_group)
+        mode_bar.setContentsMargins(0, 0, 0, 4)
+        self.radio_edit = QRadioButton("Add / Edit")
+        self.radio_edit.setChecked(True)
+        self.radio_drop = QRadioButton("Drop")
+        mode_bar.addWidget(self.radio_edit)
+        mode_bar.addWidget(self.radio_drop)
+        mode_bar.addStretch()
+        main_layout.addWidget(self.mode_group)
+        self.radio_edit.toggled.connect(self._toggle_mode)
+        self.radio_drop.toggled.connect(self._toggle_mode)
+        if not self.is_edit_mode:
+            self.mode_group.setVisible(False)
+
+        # Scrollable Form Body
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
+
+        scroll_content = QWidget()
+        scroll_content.setStyleSheet("background: transparent;")
+        layout = QVBoxLayout(scroll_content)
+        layout.setContentsMargins(0, 0, 8, 0)
+        layout.setSpacing(8)
+        
+        # 1. Chainage Configuration
+        self.ch_group = QGroupBox("1. Chainage Configuration")
+        ch_grid = QGridLayout(self.ch_group)
+
+        self.single_ch_radio = QRadioButton("Single Chainage")
+        self.range_ch_radio = QRadioButton("Chainage Range")
+        self.single_ch_radio.setChecked(True)
+        ch_mode_row = QHBoxLayout()
+        ch_mode_row.addWidget(self.single_ch_radio)
+        ch_mode_row.addWidget(self.range_ch_radio)
+        ch_mode_row.addStretch()
+        ch_grid.addLayout(ch_mode_row, 0, 0, 1, 4)
+
+        self.single_km_lbl = QLabel("KM:")
+        self.single_km = QLineEdit()
+        self.single_km.setPlaceholderText("e.g. 100")
+        self.single_ch_lbl = QLabel("Chainage (m):")
+        self.single_ch = QLineEdit()
+        self.single_ch.setPlaceholderText("e.g. 050")
+        ch_grid.addWidget(self.single_km_lbl, 1, 0)
+        ch_grid.addWidget(self.single_km, 1, 1)
+        ch_grid.addWidget(self.single_ch_lbl, 1, 2)
+        ch_grid.addWidget(self.single_ch, 1, 3)
+
+        self.from_km_lbl = QLabel("From KM:")
+        self.from_km = QLineEdit()
+        self.from_km.setPlaceholderText("e.g. 100")
+        self.from_ch_lbl = QLabel("From Chainage:")
+        self.from_ch = QLineEdit()
+        self.from_ch.setPlaceholderText("e.g. 000")
+        ch_grid.addWidget(self.from_km_lbl, 2, 0)
+        ch_grid.addWidget(self.from_km, 2, 1)
+        ch_grid.addWidget(self.from_ch_lbl, 2, 2)
+        ch_grid.addWidget(self.from_ch, 2, 3)
+
+        self.to_km_lbl = QLabel("To KM:")
+        self.to_km = QLineEdit()
+        self.to_km.setPlaceholderText("e.g. 100")
+        self.to_ch_lbl = QLabel("To Chainage:")
+        self.to_ch = QLineEdit()
+        self.to_ch.setPlaceholderText("e.g. 100")
+        ch_grid.addWidget(self.to_km_lbl, 3, 0)
+        ch_grid.addWidget(self.to_km, 3, 1)
+        ch_grid.addWidget(self.to_ch_lbl, 3, 2)
+        ch_grid.addWidget(self.to_ch, 3, 3)
+
+        self.repeat_lbl = QLabel("Repeat Spacing (m):")
+        self.repeat_spin = QDoubleSpinBox()
+        self.repeat_spin.setRange(0.5, 1000.0)
+        self.repeat_spin.setDecimals(2)
+        self.repeat_spin.setValue(25.0)
+        self.repeat_spin.setSuffix(" m")
+        ch_grid.addWidget(self.repeat_lbl, 4, 0, 1, 2)
+        ch_grid.addWidget(self.repeat_spin, 4, 2, 1, 2)
+
+        self.length_lbl = QLabel("Span Length (m):")
+        self.length_edit = QLineEdit("0.00")
+        self.length_edit.setReadOnly(True)
+        self.length_edit.setStyleSheet("background-color: #e9ecef; color: #000000;")
+        ch_grid.addWidget(self.length_lbl, 5, 0, 1, 2)
+        ch_grid.addWidget(self.length_edit, 5, 2, 1, 2)
+
+        self.get_lane_btn = QPushButton("Get Lanes")
+        self.get_lane_btn.setObjectName("getLaneBtn")
+        self.get_lane_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #28a745; color: white; padding: 8px 15px;
+                border-radius: 6px; font-weight: bold; border: none;
+            }
+            QPushButton:hover { background-color: #218838; color: white; }
+        """)
+        self.get_lane_btn.clicked.connect(self.fetch_lanes)
+        ch_grid.addWidget(self.get_lane_btn, 6, 0, 1, 4)
+
+        layout.addWidget(self.ch_group)
+
+        # 2. Marking Category & Preset
+        self.cat_group = QGroupBox("2. Marking Category && Standard")
+        cat_grid = QGridLayout(self.cat_group)
+
+        cat_grid.addWidget(QLabel("Marking Category:"), 0, 0)
+        self.category_combo = QComboBox()
+        for label, key in self.CATEGORIES:
+            self.category_combo.addItem(label, key)
+        cat_grid.addWidget(self.category_combo, 0, 1)
+
+        cat_grid.addWidget(QLabel("IRC Standard Preset:"), 1, 0)
+        self.preset_combo = QComboBox()
+        self.preset_combo.addItem("Urban Road (<= 50 km/h) - IRC:35", "urban")
+        self.preset_combo.addItem("Highway (> 50 km/h) - IRC:35", "highway")
+        self.preset_combo.addItem("Custom", "custom")
+        cat_grid.addWidget(self.preset_combo, 1, 1)
+        layout.addWidget(self.cat_group)
+        
+        # 3. Lane & Lateral Placement
+        self.loc_group = QGroupBox("3. Lane && Lateral Placement")
+        loc_grid = QGridLayout(self.loc_group)
+
+        loc_grid.addWidget(QLabel("Target Lane / Edge:"), 0, 0)
+        self.target_combo = QComboBox()
+        self.target_combo.setMinimumWidth(220)
+        loc_grid.addWidget(self.target_combo, 0, 1)
+
+        loc_grid.addWidget(QLabel("Traffic / Facing Direction:"), 1, 0)
+        self.direction_combo = QComboBox()
+        self.direction_combo.addItem("Auto (From Selected Lane)", "auto")
+        self.direction_combo.addItem("With Chainage (+)", "with_chainage")
+        self.direction_combo.addItem("Against Chainage (-)", "against_chainage")
+        loc_grid.addWidget(self.direction_combo, 1, 1)
+
+        loc_grid.addWidget(QLabel("Lateral Offset (m):"), 2, 0)
+        self.lateral_offset_spin = QDoubleSpinBox()
+        self.lateral_offset_spin.setRange(-50.0, 50.0)
+        self.lateral_offset_spin.setDecimals(2)
+        self.lateral_offset_spin.setValue(0.0)
+        self.lateral_offset_spin.setSuffix(" m")
+        loc_grid.addWidget(self.lateral_offset_spin, 2, 1)
+        layout.addWidget(self.loc_group)
+
+        # 4. Type-Specific Parameters
+        self.spec_group = QGroupBox("4. Marking Dimensions && Style")
+        spec_vbox = QVBoxLayout(self.spec_group)
+        self.type_stack = QStackedWidget()
+        spec_vbox.addWidget(self.type_stack)
+
+        self._build_arrow_page()
+        self._build_restricted_page()
+        self._build_prohibition_page()
+        self._build_pedestrian_page()
+        self._build_reflector_page()
+        self._build_speed_limit_page()
+        layout.addWidget(self.spec_group)
+
+        scroll.setWidget(scroll_content)
+        main_layout.addWidget(scroll)
+
+        # Live Summary Strip
+        self.summary_label = QLabel("Configure chainage and click 'Get Lanes' to load road lanes.")
+        self.summary_label.setWordWrap(True)
+        self.summary_label.setStyleSheet(
+            "padding: 6px 8px; background-color: rgba(255, 255, 255, 0.75); border: 1px solid #aaa; "
+            "border-radius: 6px; color: #333; font-weight: bold;"
+        )
+        main_layout.addWidget(self.summary_label)
+        
+        # Fixed Footer Buttons
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        self.ok_btn = QPushButton("Place Marking")
+        self.ok_btn.clicked.connect(self.accept_validation)
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.setStyleSheet("background-color: #6c757d; color: #ffffff;")
+        self.cancel_btn.clicked.connect(self.reject)
+        btn_row.addWidget(self.ok_btn)
+        btn_row.addWidget(self.cancel_btn)
+        main_layout.addLayout(btn_row)
+
+        # Signals & Initial State
+        self.category_combo.currentIndexChanged.connect(self._on_category_changed)
+        self.preset_combo.currentIndexChanged.connect(self._on_preset_changed)
+        self.single_ch_radio.toggled.connect(self._on_chainage_mode_toggled)
+        self.range_ch_radio.toggled.connect(self._on_chainage_mode_toggled)
+        for le in (self.single_km, self.single_ch, self.from_km, self.from_ch, self.to_km, self.to_ch):
+            le.textChanged.connect(self._update_length_and_summary)
+        self.target_combo.currentIndexChanged.connect(self._on_target_changed)
+        self.repeat_spin.valueChanged.connect(self._update_length_and_summary)
+
+        # VEDANT CHANGE road_marking_combo_popup_fix START | 04-12-2026 12:01 ensure white popup background and dark text on all dropdowns
+        combo_popup_css = (
+            "QAbstractItemView { background-color: #ffffff; color: #333333; "
+            "selection-background-color: #007bff; selection-color: #ffffff; border: 1px solid #cccccc; }"
+            "QAbstractItemView::item { background-color: #ffffff; color: #333333; padding: 4px 8px; }"
+            "QAbstractItemView::item:selected, QAbstractItemView::item:hover { background-color: #007bff; color: #ffffff; }"
+        )
+        for cmb in self.findChildren(QComboBox):
+            cmb.view().setStyleSheet(combo_popup_css)
+            if cmb.view().parentWidget():
+                cmb.view().parentWidget().setStyleSheet("background-color: #ffffff;")
+        # // VEDANT CHANGE road_marking_combo_popup_fix END | 04-12-2026 12:01
+
+        self._load_lanes_silently()
+        if initial_category:
+            idx = self.category_combo.findData(initial_category)
+            if idx >= 0:
+                self.category_combo.setCurrentIndex(idx)
+        if self.initial_data:
+            self._populate_initial_data()
+        else:
+            self._on_category_changed()
+
+    def _make_color_button(self, category_key, initial_hex):
+        btn = QPushButton(f"Select Color ({initial_hex})")
+        self._apply_color_btn_style(btn, initial_hex)
+        btn.clicked.connect(lambda: self._choose_color(category_key))
+        self._color_buttons[category_key] = btn
+        return btn
+
+    def _apply_color_btn_style(self, btn, hex_color):
+        qcol = QColor(hex_color)
+        txt = "#000000" if qcol.lightness() > 128 else "#ffffff"
+        btn.setText(f"Color ({hex_color.upper()})")
+        btn.setStyleSheet(f"background-color: {hex_color}; color: {txt}; border: 1px solid #333333;")
+
+    def _choose_color(self, category_key):
+        current = QColor(self._paint_colors.get(category_key, "#FFFFFF"))
+        chosen = QColorDialog.getColor(current, self, "Select Marking Paint Color")
+        if chosen.isValid():
+            hex_val = chosen.name().upper()
+            self._paint_colors[category_key] = hex_val
+            self._apply_color_btn_style(self._color_buttons[category_key], hex_val)
+
+    def _build_arrow_page(self):
+        page = QWidget()
+        grid = QGridLayout(page)
+        grid.addWidget(QLabel("Arrow Shape:"), 0, 0)
+        self.arrow_shape_combo = QComboBox()
+        for label, key in [
+            ("Straight Ahead", "straight"),
+            ("Left Turn", "left"),
+            ("Right Turn", "right"),
+            ("Straight + Left", "straight_left"),
+            ("Straight + Right", "straight_right"),
+            ("U-Turn", "u_turn"),
+            ("Lane Drop / Deflection", "lane_drop"),
+        ]:
+            self.arrow_shape_combo.addItem(label, key)
+        grid.addWidget(self.arrow_shape_combo, 0, 1)
+
+        grid.addWidget(QLabel("Arrow Length (m):"), 1, 0)
+        self.arrow_len_spin = QDoubleSpinBox()
+        self.arrow_len_spin.setRange(1.0, 15.0)
+        self.arrow_len_spin.setValue(3.5)
+        self.arrow_len_spin.setSuffix(" m")
+        grid.addWidget(self.arrow_len_spin, 1, 1)
+
+        grid.addWidget(QLabel("Stem Width (m):"), 2, 0)
+        self.arrow_stem_spin = QDoubleSpinBox()
+        self.arrow_stem_spin.setRange(0.05, 1.0)
+        self.arrow_stem_spin.setDecimals(2)
+        self.arrow_stem_spin.setValue(0.15)
+        self.arrow_stem_spin.setSuffix(" m")
+        grid.addWidget(self.arrow_stem_spin, 2, 1)
+
+        grid.addWidget(QLabel("Head Width (m):"), 3, 0)
+        self.arrow_head_spin = QDoubleSpinBox()
+        self.arrow_head_spin.setRange(0.2, 3.0)
+        self.arrow_head_spin.setDecimals(2)
+        self.arrow_head_spin.setValue(0.55)
+        self.arrow_head_spin.setSuffix(" m")
+        grid.addWidget(self.arrow_head_spin, 3, 1)
+
+        grid.addWidget(QLabel("Paint Color:"), 4, 0)
+        grid.addWidget(self._make_color_button("arrow", "#FFFFFF"), 4, 1)
+        for sp in (self.arrow_len_spin, self.arrow_stem_spin, self.arrow_head_spin):
+            sp.valueChanged.connect(self._update_length_and_summary)
+        self.type_stack.addWidget(page)
+
+    def _build_restricted_page(self):
+        page = QWidget()
+        grid = QGridLayout(page)
+        grid.addWidget(QLabel("Pattern Type:"), 0, 0)
+        self.rest_pattern_combo = QComboBox()
+        for label, key in [
+            ("Diagonal Hatching", "diagonal_hatch"),
+            ("Diverging Chevron (V)", "chevron_diverge"),
+            ("Converging Chevron (V)", "chevron_converge"),
+        ]:
+            self.rest_pattern_combo.addItem(label, key)
+        grid.addWidget(self.rest_pattern_combo, 0, 1)
+
+        grid.addWidget(QLabel("Zone Width (m):"), 1, 0)
+        self.rest_width_spin = QDoubleSpinBox()
+        self.rest_width_spin.setRange(0.3, 25.0)
+        self.rest_width_spin.setDecimals(2)
+        self.rest_width_spin.setValue(3.5)
+        self.rest_width_spin.setSuffix(" m")
+        grid.addWidget(self.rest_width_spin, 1, 1)
+
+        grid.addWidget(QLabel("Border Line Width (m):"), 2, 0)
+        self.rest_border_spin = QDoubleSpinBox()
+        self.rest_border_spin.setRange(0.05, 0.5)
+        self.rest_border_spin.setDecimals(2)
+        self.rest_border_spin.setValue(0.15)
+        self.rest_border_spin.setSuffix(" m")
+        grid.addWidget(self.rest_border_spin, 2, 1)
+
+        grid.addWidget(QLabel("Bar Width (m):"), 3, 0)
+        self.rest_bar_spin = QDoubleSpinBox()
+        self.rest_bar_spin.setRange(0.1, 1.5)
+        self.rest_bar_spin.setDecimals(2)
+        self.rest_bar_spin.setValue(0.35)
+        self.rest_bar_spin.setSuffix(" m")
+        grid.addWidget(self.rest_bar_spin, 3, 1)
+
+        grid.addWidget(QLabel("Bar Spacing (m):"), 4, 0)
+        self.rest_gap_spin = QDoubleSpinBox()
+        self.rest_gap_spin.setRange(0.3, 10.0)
+        self.rest_gap_spin.setDecimals(2)
+        self.rest_gap_spin.setValue(1.5)
+        self.rest_gap_spin.setSuffix(" m")
+        grid.addWidget(self.rest_gap_spin, 4, 1)
+
+        grid.addWidget(QLabel("Bar Angle (deg):"), 5, 0)
+        self.rest_angle_spin = QDoubleSpinBox()
+        self.rest_angle_spin.setRange(15.0, 75.0)
+        self.rest_angle_spin.setValue(45.0)
+        self.rest_angle_spin.setSuffix(" deg")
+        grid.addWidget(self.rest_angle_spin, 5, 1)
+
+        grid.addWidget(QLabel("Paint Color:"), 6, 0)
+        grid.addWidget(self._make_color_button("restricted_area", "#FFFFFF"), 6, 1)
+        for sp in (self.rest_width_spin, self.rest_bar_spin, self.rest_gap_spin):
+            sp.valueChanged.connect(self._update_length_and_summary)
+        self.type_stack.addWidget(page)
+
+    def _build_prohibition_page(self):
+        page = QWidget()
+        grid = QGridLayout(page)
+        grid.addWidget(QLabel("Regulatory & Control Type:"), 0, 0)
+        self.proh_type_combo = QComboBox()
+        for label, key in [
+            ("Yellow Box Junction (Cross-Hatch)", "box_junction"),
+            ("Single Yellow No-Waiting Edge", "single_yellow_edge"),
+            ("Double Yellow No-Parking Edge", "double_yellow_edge"),
+            ("Zig-Zag Approach Line", "zig_zag"),
+            ("Transverse Stop Line", "stop_line"),
+        ]:
+            self.proh_type_combo.addItem(label, key)
+        grid.addWidget(self.proh_type_combo, 0, 1)
+
+        grid.addWidget(QLabel("Zone Width (m):"), 1, 0)
+        self.proh_width_spin = QDoubleSpinBox()
+        self.proh_width_spin.setRange(0.1, 30.0)
+        self.proh_width_spin.setDecimals(2)
+        self.proh_width_spin.setValue(3.5)
+        self.proh_width_spin.setSuffix(" m")
+        grid.addWidget(self.proh_width_spin, 1, 1)
+
+        grid.addWidget(QLabel("Line / Bar Thickness (m):"), 2, 0)
+        self.proh_line_spin = QDoubleSpinBox()
+        self.proh_line_spin.setRange(0.05, 1.0)
+        self.proh_line_spin.setDecimals(2)
+        self.proh_line_spin.setValue(0.15)
+        self.proh_line_spin.setSuffix(" m")
+        grid.addWidget(self.proh_line_spin, 2, 1)
+
+        grid.addWidget(QLabel("Grid / Zig-Zag Pitch (m):"), 3, 0)
+        self.proh_pitch_spin = QDoubleSpinBox()
+        self.proh_pitch_spin.setRange(0.5, 10.0)
+        self.proh_pitch_spin.setDecimals(2)
+        self.proh_pitch_spin.setValue(2.0)
+        self.proh_pitch_spin.setSuffix(" m")
+        grid.addWidget(self.proh_pitch_spin, 3, 1)
+
+        self.proh_border_chk = QCheckBox("Include Outer Perimeter Border")
+        self.proh_border_chk.setChecked(True)
+        grid.addWidget(self.proh_border_chk, 4, 0, 1, 2)
+
+        grid.addWidget(QLabel("Paint Color:"), 5, 0)
+        grid.addWidget(self._make_color_button("prohibition_area", "#FACC15"), 5, 1)
+        for sp in (self.proh_width_spin, self.proh_line_spin, self.proh_pitch_spin):
+            sp.valueChanged.connect(self._update_length_and_summary)
+        self.type_stack.addWidget(page)
+
+    def _build_pedestrian_page(self):
+        page = QWidget()
+        grid = QGridLayout(page)
+        grid.addWidget(QLabel("Crossing Depth / Length (m):"), 0, 0)
+        self.ped_depth_spin = QDoubleSpinBox()
+        self.ped_depth_spin.setRange(1.5, 10.0)
+        self.ped_depth_spin.setDecimals(2)
+        self.ped_depth_spin.setValue(3.0)
+        self.ped_depth_spin.setSuffix(" m")
+        grid.addWidget(self.ped_depth_spin, 0, 1)
+
+        grid.addWidget(QLabel("Zebra Bar Width (m):"), 1, 0)
+        self.ped_bar_spin = QDoubleSpinBox()
+        self.ped_bar_spin.setRange(0.2, 1.5)
+        self.ped_bar_spin.setDecimals(2)
+        self.ped_bar_spin.setValue(0.50)
+        self.ped_bar_spin.setSuffix(" m")
+        grid.addWidget(self.ped_bar_spin, 1, 1)
+
+        grid.addWidget(QLabel("Gap Between Bars (m):"), 2, 0)
+        self.ped_gap_spin = QDoubleSpinBox()
+        self.ped_gap_spin.setRange(0.2, 1.5)
+        self.ped_gap_spin.setDecimals(2)
+        self.ped_gap_spin.setValue(0.50)
+        self.ped_gap_spin.setSuffix(" m")
+        grid.addWidget(self.ped_gap_spin, 2, 1)
+
+        self.ped_stop_chk = QCheckBox("Include Upstream Transverse Stop Line")
+        self.ped_stop_chk.setChecked(True)
+        grid.addWidget(self.ped_stop_chk, 3, 0, 1, 2)
+
+        grid.addWidget(QLabel("Stop Line Offset (m):"), 4, 0)
+        self.ped_stop_offset_spin = QDoubleSpinBox()
+        self.ped_stop_offset_spin.setRange(0.5, 5.0)
+        self.ped_stop_offset_spin.setDecimals(2)
+        self.ped_stop_offset_spin.setValue(1.50)
+        self.ped_stop_offset_spin.setSuffix(" m")
+        grid.addWidget(self.ped_stop_offset_spin, 4, 1)
+
+        grid.addWidget(QLabel("Stop Line Width (m):"), 5, 0)
+        self.ped_stop_width_spin = QDoubleSpinBox()
+        self.ped_stop_width_spin.setRange(0.10, 0.60)
+        self.ped_stop_width_spin.setDecimals(2)
+        self.ped_stop_width_spin.setValue(0.25)
+        self.ped_stop_width_spin.setSuffix(" m")
+        grid.addWidget(self.ped_stop_width_spin, 5, 1)
+
+        grid.addWidget(QLabel("Paint Color:"), 6, 0)
+        grid.addWidget(self._make_color_button("pedestrian_crossing", "#FFFFFF"), 6, 1)
+
+        self.ped_stop_chk.toggled.connect(self.ped_stop_offset_spin.setEnabled)
+        self.ped_stop_chk.toggled.connect(self.ped_stop_width_spin.setEnabled)
+        for sp in (self.ped_depth_spin, self.ped_bar_spin, self.ped_gap_spin):
+            sp.valueChanged.connect(self._update_length_and_summary)
+        self.type_stack.addWidget(page)
+
+    def _build_reflector_page(self):
+        page = QWidget()
+        grid = QGridLayout(page)
+        grid.addWidget(QLabel("Stud Type:"), 0, 0)
+        self.ref_type_combo = QComboBox()
+        for label, key in [
+            ("Bidirectional (2-Way Lens)", "bidirectional"),
+            ("Unidirectional (1-Way Lens)", "unidirectional"),
+            ("Solar LED Road Stud", "solar_led"),
+        ]:
+            self.ref_type_combo.addItem(label, key)
+        grid.addWidget(self.ref_type_combo, 0, 1)
+
+        grid.addWidget(QLabel("Lens Color (IRC:35):"), 1, 0)
+        self.ref_color_combo = QComboBox()
+        for label, hex_c in [
+            ("White (Lane Divider)", "#FFFFFF"),
+            ("Amber / Yellow (Median / Hazard)", "#FACC15"),
+            ("Red (Left Edge / No-Entry)", "#EF4444"),
+            ("Green (Exit / Lay-by)", "#22C55E"),
+        ]:
+            self.ref_color_combo.addItem(label, hex_c)
+        grid.addWidget(self.ref_color_combo, 1, 1)
+
+        grid.addWidget(QLabel("Stud Spacing (m):"), 2, 0)
+        self.ref_spacing_spin = QDoubleSpinBox()
+        self.ref_spacing_spin.setRange(0.5, 50.0)
+        self.ref_spacing_spin.setDecimals(2)
+        self.ref_spacing_spin.setValue(9.0)
+        self.ref_spacing_spin.setSuffix(" m")
+        grid.addWidget(self.ref_spacing_spin, 2, 1)
+
+        grid.addWidget(QLabel("Stud Footprint (mm):"), 3, 0)
+        self.ref_size_spin = QDoubleSpinBox()
+        self.ref_size_spin.setRange(50.0, 250.0)
+        self.ref_size_spin.setValue(100.0)
+        self.ref_size_spin.setSuffix(" mm")
+        grid.addWidget(self.ref_size_spin, 3, 1)
+
+        grid.addWidget(QLabel("Stud Height (mm):"), 4, 0)
+        self.ref_height_spin = QDoubleSpinBox()
+        self.ref_height_spin.setRange(10.0, 50.0)
+        self.ref_height_spin.setValue(20.0)
+        self.ref_height_spin.setSuffix(" mm")
+        grid.addWidget(self.ref_height_spin, 4, 1)
+
+        grid.addWidget(QLabel("Housing Finish:"), 5, 0)
+        self.ref_housing_combo = QComboBox()
+        self.ref_housing_combo.addItem("Dark Aluminum / Black", "#2B2D30")
+        self.ref_housing_combo.addItem("Safety Yellow ABS", "#EAB308")
+        grid.addWidget(self.ref_housing_combo, 5, 1)
+
+        self.ref_spacing_spin.valueChanged.connect(self._update_length_and_summary)
+        self.type_stack.addWidget(page)
+
+# VEDANT CHANGE road_marking_speed_limit START | 04-12-2026 16:12 build speed limit parameter page and wire category/preset/repeat
+    def _build_speed_limit_page(self):
+        page = QWidget()
+        grid = QGridLayout(page)
+
+        grid.addWidget(QLabel("Speed Limit (km/h):"), 0, 0)
+        self.speed_val_combo = QComboBox()
+        self.speed_val_combo.setEditable(True)
+        for spd in ["20", "30", "40", "50", "60", "80", "100", "120"]:
+            self.speed_val_combo.addItem(spd, spd)
+        self.speed_val_combo.setCurrentText("60")
+        grid.addWidget(self.speed_val_combo, 0, 1)
+
+        grid.addWidget(QLabel("Marking Style:"), 1, 0)
+        self.speed_style_combo = QComboBox()
+        self.speed_style_combo.addItem("Numeral Only (e.g. 60)", "numeral_only")
+        self.speed_style_combo.addItem("Roundel Circle + Speed", "roundel")
+        grid.addWidget(self.speed_style_combo, 1, 1)
+
+        grid.addWidget(QLabel("Digit Length (m):"), 2, 0)
+        self.speed_len_spin = QDoubleSpinBox()
+        self.speed_len_spin.setRange(1.0, 8.0)
+        self.speed_len_spin.setDecimals(2)
+        self.speed_len_spin.setValue(2.5)
+        self.speed_len_spin.setSuffix(" m")
+        grid.addWidget(self.speed_len_spin, 2, 1)
+
+        grid.addWidget(QLabel("Stroke Thickness (m):"), 3, 0)
+        self.speed_stroke_spin = QDoubleSpinBox()
+        self.speed_stroke_spin.setRange(0.06, 0.50)
+        self.speed_stroke_spin.setDecimals(2)
+        self.speed_stroke_spin.setValue(0.18)
+        self.speed_stroke_spin.setSuffix(" m")
+        grid.addWidget(self.speed_stroke_spin, 3, 1)
+
+        grid.addWidget(QLabel("Numeral Color:"), 4, 0)
+        grid.addWidget(self._make_color_button("speed_limit", "#FFFFFF"), 4, 1)
+
+        grid.addWidget(QLabel("Roundel Ring Color:"), 5, 0)
+        grid.addWidget(self._make_color_button("speed_limit_ring", "#EF4444"), 5, 1)
+
+        self.speed_val_combo.currentTextChanged.connect(self._update_length_and_summary)
+        self.speed_style_combo.currentIndexChanged.connect(self._update_length_and_summary)
+        self.speed_len_spin.valueChanged.connect(self._update_length_and_summary)
+        self.type_stack.addWidget(page)
+
+    def _on_category_changed(self):
+        idx = self.category_combo.currentIndex()
+        cat_key = self.category_combo.currentData()
+        self.type_stack.setCurrentIndex(idx)
+
+        if cat_key == "pedestrian_crossing":
+            self.single_ch_radio.setChecked(True)
+            self.range_ch_radio.setEnabled(False)
+            self.repeat_lbl.setVisible(False)
+            self.repeat_spin.setVisible(False)
+        elif cat_key in ("arrow", "speed_limit"):
+            self.range_ch_radio.setEnabled(True)
+            self._on_chainage_mode_toggled()
+        else:
+            self.range_ch_radio.setEnabled(True)
+            self.range_ch_radio.setChecked(True)
+            self.repeat_lbl.setVisible(False)
+            self.repeat_spin.setVisible(False)
+
+        self._on_preset_changed()
+        self._update_length_and_summary()
+
+    def _on_preset_changed(self):
+        preset = self.preset_combo.currentData()
+        if preset == "custom":
+            return
+        cat_key = self.category_combo.currentData()
+        is_hw = (preset == "highway")
+
+        if cat_key == "arrow":
+            self.arrow_len_spin.setValue(5.0 if is_hw else 3.5)
+            self.arrow_stem_spin.setValue(0.20 if is_hw else 0.15)
+            self.arrow_head_spin.setValue(0.85 if is_hw else 0.55)
+        elif cat_key == "pedestrian_crossing":
+            self.ped_depth_spin.setValue(4.0 if is_hw else 3.0)
+            self.ped_bar_spin.setValue(0.50)
+            self.ped_gap_spin.setValue(0.50)
+            self.ped_stop_offset_spin.setValue(2.0 if is_hw else 1.5)
+        elif cat_key == "reflector":
+            self.ref_spacing_spin.setValue(18.0 if is_hw else 9.0)
+        elif cat_key == "speed_limit":
+            self.speed_len_spin.setValue(4.0 if is_hw else 2.5)
+            self.speed_stroke_spin.setValue(0.24 if is_hw else 0.18)
+
+    def _on_chainage_mode_toggled(self):
+        is_single = self.single_ch_radio.isChecked()
+        self.chainage_mode = "single" if is_single else "multiple"
+        cat_key = self.category_combo.currentData()
+
+        for w in (self.single_km_lbl, self.single_km, self.single_ch_lbl, self.single_ch):
+            w.setVisible(is_single)
+        for w in (self.from_km_lbl, self.from_km, self.from_ch_lbl, self.from_ch,
+                  self.to_km_lbl, self.to_km, self.to_ch_lbl, self.to_ch,
+                  self.length_lbl, self.length_edit):
+            w.setVisible(not is_single)
+
+        show_repeat = (not is_single) and (cat_key in ("arrow", "speed_limit"))
+        self.repeat_lbl.setVisible(show_repeat)
+        self.repeat_spin.setVisible(show_repeat)
+        self._update_length_and_summary()
+# // VEDANT CHANGE road_marking_speed_limit END | 04-12-2026 16:12
+
+    def _toggle_mode(self):
+        is_drop = self.radio_drop.isChecked()
+        self.spec_group.setVisible(not is_drop)
+        self.ok_btn.setText("Drop Marking" if is_drop else "Place Marking")
+        self._update_length_and_summary()
+
+    def _resolve_current_layer_folder(self):
+        parent = self.parent()
+        if not parent:
+            return None
+        direct = getattr(parent, "current_design_layer_path", None)
+        if direct and os.path.exists(direct):
+            return direct
+        base_dir = getattr(parent, "WORKSHEETS_BASE_DIR", None)
+        ws = getattr(parent, "current_worksheet_name", None)
+        sub = getattr(parent, "current_subfolder_type", "designs")
+        lyr = getattr(parent, "current_layer_name", None)
+        if base_dir and ws and lyr:
+            return os.path.join(base_dir, ws, sub, lyr)
+        return None
+
+    def _extract_lanes_and_widths(self, config):
+        lanes = []
+        # VEDANT CHANGE road_marking_default_driving_lane START | 04-12-2026 16:26 list driving lanes before center lane so markings default to a driving lane
+        for i in range(1, int(config.get("lanes_left", 0) or 0) + 1):
+            nm = str(config.get(f"Left Lane {i} Name", config.get(f"Left Lane {i} name", f"Left Lane {i}"))).strip()
+            w = float(config.get(f"Left Lane {i} Width", config.get(f"Left Lane {i} width", 0.0)) or 0.0)
+            if nm and w > 0:
+                lanes.append((nm, w))
+
+        for i in range(1, int(config.get("lanes_right", 0) or 0) + 1):
+            nm = str(config.get(f"Right Lane {i} Name", config.get(f"Right Lane {i} name", f"Right Lane {i}"))).strip()
+            w = float(config.get(f"Right Lane {i} Width", config.get(f"Right Lane {i} width", 0.0)) or 0.0)
+            if nm and w > 0:
+                lanes.append((nm, w))
+
+        center_name = str(config.get("center_lane_name", "")).strip()
+        center_w = float(config.get("center_lane_width", 0.0) or 0.0)
+        if center_name and center_w > 0:
+            lanes.append((center_name, center_w))
+        # // VEDANT CHANGE road_marking_default_driving_lane END | 04-12-2026 16:26
+
+        if config.get("hard_shoulder_left", False):
+            nm = str(config.get("Left Shoulder lane name", config.get("Left Shoulder lane Name", "Left Shoulder"))).strip()
+            w = float(config.get("Left shoulder lane width", config.get("Left shoulder lane Width", 0.0)) or 0.0)
+            if nm and w > 0:
+                lanes.append((nm, w))
+
+        if config.get("hard_shoulder_right", False):
+            nm = str(config.get("Right shoulder lane name", config.get("Right shoulder lane Name", "Right Shoulder"))).strip()
+            w = float(config.get("Right shoulder lane width", config.get("Right shoulder lane Width", 0.0)) or 0.0)
+            if nm and w > 0:
+                lanes.append((nm, w))
+        return lanes
+
+    def _load_lanes_silently(self):
+        self.target_combo.clear()
+        self.lane_widths.clear()
+        if not self.layer_folder or not os.path.exists(self.layer_folder):
+            return 0
+
+        lane_data = DesignConstructionManager.get_lane_marking(self.layer_folder)
+        if not lane_data:
+            return 0
+        configs = lane_data if isinstance(lane_data, list) else [lane_data]
+        seen = set()
+        for cfg in configs:
+            if not isinstance(cfg, dict):
+                continue
+            for nm, w in self._extract_lanes_and_widths(cfg):
+                k = nm.lower()
+                if k not in seen:
+                    seen.add(k)
+                    self.lane_widths[nm] = w
+                    self.target_combo.addItem(f"{nm} ({w:g} m)", nm)
+
+        if self.lane_widths:
+            for extra_lbl, extra_key in [
+                ("Full Carriageway (All Lanes)", "__FULL_ROAD__"),
+                ("Left Carriageway (All Left Lanes)", "__LEFT_CARRIAGEWAY__"),
+                ("Right Carriageway (All Right Lanes)", "__RIGHT_CARRIAGEWAY__"),
+                ("Road Centerline", "__CENTERLINE__"),
+                ("Left Outer Edge", "__LEFT_EDGE__"),
+                ("Right Outer Edge", "__RIGHT_EDGE__"),
+            ]:
+                self.target_combo.addItem(extra_lbl, extra_key)
+        return len(seen)
+
+    def fetch_lanes(self):
+        count = self._load_lanes_silently()
+        if count > 0:
+            QMessageBox.information(self, "Lanes Loaded", f"Loaded {count} lane(s) from saved lane_marking configuration.")
+        else:
+            QMessageBox.warning(self, "No Lanes", "No saved lane configuration found in current layer. Configure Lane Marking first.")
+        self._update_length_and_summary()
+
+    # ADINATH CHANGE road_marking_lane_fit START | 04-12-2026 11:36 auto-scale marking dimensions to selected lane width
+    def _on_target_changed(self):
+        key = self.target_combo.currentData()
+        if key in self.lane_widths:
+            w = float(self.lane_widths[key])
+            inner_w = round(max(0.30, w - 0.30), 2)
+            self.rest_width_spin.setValue(inner_w)
+            self.proh_width_spin.setValue(inner_w)
+            self.rest_bar_spin.setValue(round(min(0.35, max(0.10, inner_w * 0.10)), 2))
+            self.rest_border_spin.setValue(round(min(0.15, max(0.05, inner_w * 0.05)), 2))
+            self.proh_line_spin.setValue(round(min(0.15, max(0.05, inner_w * 0.06)), 2))
+            self.arrow_head_spin.setValue(round(min(float(self.arrow_head_spin.value()), max(0.20, inner_w * 0.55)), 2))
+            self.arrow_stem_spin.setValue(round(min(float(self.arrow_stem_spin.value()), max(0.06, inner_w * 0.12)), 2))
+        self._update_length_and_summary()
+    # // ADINATH CHANGE road_marking_lane_fit END | 04-12-2026 11:36
+
+    def _parse_abs_chainage(self, km_edit, ch_edit):
+        km = float(km_edit.text().strip() or 0.0)
+        ch = float(ch_edit.text().strip() or 0.0)
+        return km * 1000.0 + ch
+
+    def _update_length_and_summary(self):
+        try:
+            if self.chainage_mode == "single":
+                span_len = 0.0
+            else:
+                f_abs = self._parse_abs_chainage(self.from_km, self.from_ch)
+                t_abs = self._parse_abs_chainage(self.to_km, self.to_ch)
+                span_len = abs(t_abs - f_abs)
+            self.length_edit.setText(f"{span_len:.2f}")
+        except ValueError:
+            span_len = 0.0
+            self.length_edit.setText("0.00")
+
+        if self.radio_drop.isChecked():
+            self.summary_label.setText("Drop Mode: Matching road markings in the selected chainage/target will be removed.")
+            return
+
+        cat_key = self.category_combo.currentData()
+        if cat_key == "arrow":
+            if self.chainage_mode == "single":
+                count = 1
+            else:
+                step = max(0.5, float(self.repeat_spin.value()))
+                count = int(span_len // step) + 1 if span_len > 0 else 1
+            self.summary_label.setText(
+                f"Directional Arrow ({self.arrow_shape_combo.currentText()}): {count} unit(s), "
+                f"Length {self.arrow_len_spin.value():.2f} m."
+            )
+        elif cat_key == "restricted_area":
+            step = max(0.3, float(self.rest_gap_spin.value()))
+            bars = int(span_len // step) + 1 if span_len > 0 else 0
+            self.summary_label.setText(
+                f"Restricted Area ({self.rest_pattern_combo.currentText()}): Span {span_len:.1f} m x "
+                f"Width {self.rest_width_spin.value():.2f} m (~{bars} bars)."
+            )
+        elif cat_key == "prohibition_area":
+            self.summary_label.setText(
+                f"Regulatory & Control ({self.proh_type_combo.currentText()}): Span {span_len:.1f} m x "
+                f"Width {self.proh_width_spin.value():.2f} m."
+            )
+        elif cat_key == "pedestrian_crossing":
+            t_key = self.target_combo.currentData()
+            lat_w = self.lane_widths.get(t_key, sum(self.lane_widths.values()) or 7.0)
+            pitch = max(0.4, float(self.ped_bar_spin.value()) + float(self.ped_gap_spin.value()))
+            bars = max(1, int(lat_w // pitch))
+            self.summary_label.setText(
+                f"Pedestrian Crossing: ~{bars} zebra bars ({self.ped_bar_spin.value():.2f} m wide) x "
+                f"{self.ped_depth_spin.value():.2f} m depth."
+            )
+        elif cat_key == "reflector":
+            step = max(0.5, float(self.ref_spacing_spin.value()))
+            studs = int(span_len // step) + 1 if span_len > 0 else 0
+            self.summary_label.setText(
+                f"Reflectors ({self.ref_color_combo.currentText()}): ~{studs} stud(s) at {step:.1f} m spacing."
+            )
+        elif cat_key == "speed_limit":
+            if self.chainage_mode == "single":
+                count = 1
+            else:
+                step = max(0.5, float(self.repeat_spin.value()))
+                count = int(span_len // step) + 1 if span_len > 0 else 1
+            spd_txt = self.speed_val_combo.currentText().strip() or "60"
+            self.summary_label.setText(
+                f"Speed Limit ({spd_txt} km/h, {self.speed_style_combo.currentText()}): "
+                f"{count} unit(s), Length {self.speed_len_spin.value():.2f} m."
+            )
+
+    def _populate_initial_data(self):
+        d = self.initial_data
+        idx = self.category_combo.findData(d.get("marking_type"))
+        if idx >= 0:
+            self.category_combo.setCurrentIndex(idx)
+        if d.get("chainage_mode") == "multiple":
+            self.range_ch_radio.setChecked(True)
+            self.from_km.setText(str(d.get("from_km", "")))
+            self.from_ch.setText(str(d.get("from_chainage", "")))
+            self.to_km.setText(str(d.get("to_km", "")))
+            self.to_ch.setText(str(d.get("to_chainage", "")))
+        else:
+            self.single_ch_radio.setChecked(True)
+            self.single_km.setText(str(d.get("from_km", "")))
+            self.single_ch.setText(str(d.get("from_chainage", "")))
+        if d.get("placement_target"):
+            t_idx = self.target_combo.findData(d["placement_target"])
+            if t_idx >= 0:
+                self.target_combo.setCurrentIndex(t_idx)
+        if d.get("lateral_offset_m") is not None:
+            self.lateral_offset_spin.setValue(float(d["lateral_offset_m"]))
+
+    def accept_validation(self):
+        if self.target_combo.currentIndex() < 0 or not self.target_combo.currentData():
+            QMessageBox.warning(self, "Target Required", "Please click 'Get Lanes' and select a lane or road edge.")
+            return
+
+        try:
+            if self.chainage_mode == "single":
+                if not self.single_km.text().strip() or not self.single_ch.text().strip():
+                    raise ValueError("Please enter both KM and Chainage.")
+                self._parse_abs_chainage(self.single_km, self.single_ch)
+            else:
+                if not all(e.text().strip() for e in (self.from_km, self.from_ch, self.to_km, self.to_ch)):
+                    raise ValueError("Please fill From KM, From Chainage, To KM, and To Chainage.")
+                f_abs = self._parse_abs_chainage(self.from_km, self.from_ch)
+                t_abs = self._parse_abs_chainage(self.to_km, self.to_ch)
+                if t_abs <= f_abs:
+                    raise ValueError("To Chainage must be greater than From Chainage.")
+        except ValueError as exc:
+            QMessageBox.warning(self, "Invalid Chainage", str(exc))
+            return
+
+        self.accept()
+
+    def get_data(self):
+        cat_key = self.category_combo.currentData()
+        if self.chainage_mode == "single":
+            f_km = self.single_km.text().strip()
+            f_ch = self.single_ch.text().strip()
+            t_km, t_ch = f_km, f_ch
+            f_abs = self._parse_abs_chainage(self.single_km, self.single_ch)
+            t_abs = f_abs
+        else:
+            f_km = self.from_km.text().strip()
+            f_ch = self.from_ch.text().strip()
+            t_km = self.to_km.text().strip()
+            t_ch = self.to_ch.text().strip()
+            f_abs = self._parse_abs_chainage(self.from_km, self.from_ch)
+            t_abs = self._parse_abs_chainage(self.to_km, self.to_ch)
+
+        if cat_key == "arrow":
+            sub_type = self.arrow_shape_combo.currentData()
+            params = {
+                "shape": sub_type,
+                "length_m": float(self.arrow_len_spin.value()),
+                "stem_width_m": float(self.arrow_stem_spin.value()),
+                "head_width_m": float(self.arrow_head_spin.value()),
+                "color": self._paint_colors["arrow"],
+            }
+        elif cat_key == "restricted_area":
+            sub_type = self.rest_pattern_combo.currentData()
+            params = {
+                "pattern": sub_type,
+                "zone_width_m": float(self.rest_width_spin.value()),
+                "border_width_m": float(self.rest_border_spin.value()),
+                "bar_width_m": float(self.rest_bar_spin.value()),
+                "bar_spacing_m": float(self.rest_gap_spin.value()),
+                "angle_deg": float(self.rest_angle_spin.value()),
+                "color": self._paint_colors["restricted_area"],
+            }
+        elif cat_key == "prohibition_area":
+            sub_type = self.proh_type_combo.currentData()
+            params = {
+                "pattern": sub_type,
+                "zone_width_m": float(self.proh_width_spin.value()),
+                "line_width_m": float(self.proh_line_spin.value()),
+                "pitch_m": float(self.proh_pitch_spin.value()),
+                "include_border": bool(self.proh_border_chk.isChecked()),
+                "color": self._paint_colors["prohibition_area"],
+            }
+        elif cat_key == "pedestrian_crossing":
+            sub_type = "zebra_crossing"
+            params = {
+                "depth_m": float(self.ped_depth_spin.value()),
+                "bar_width_m": float(self.ped_bar_spin.value()),
+                "gap_m": float(self.ped_gap_spin.value()),
+                "include_stop_line": bool(self.ped_stop_chk.isChecked()),
+                "stop_line_offset_m": float(self.ped_stop_offset_spin.value()),
+                "stop_line_width_m": float(self.ped_stop_width_spin.value()),
+                "color": self._paint_colors["pedestrian_crossing"],
+            }
+# VEDANT CHANGE road_marking_speed_limit START | 04-12-2026 16:12 return speed_limit payload and repeat_interval_m
+        elif cat_key == "reflector":
+            sub_type = self.ref_type_combo.currentData()
+            params = {
+                "stud_type": sub_type,
+                "lens_color": self.ref_color_combo.currentData(),
+                "spacing_m": float(self.ref_spacing_spin.value()),
+                "footprint_mm": float(self.ref_size_spin.value()),
+                "height_mm": float(self.ref_height_spin.value()),
+                "housing_color": self.ref_housing_combo.currentData(),
+            }
+        else:
+            sub_type = self.speed_style_combo.currentData()
+            spd_digits = "".join(ch for ch in self.speed_val_combo.currentText().strip() if ch.isdigit()) or "60"
+            params = {
+                "speed_value": spd_digits,
+                "style": sub_type,
+                "length_m": float(self.speed_len_spin.value()),
+                "stroke_width_m": float(self.speed_stroke_spin.value()),
+                "color": self._paint_colors["speed_limit"],
+                "ring_color": self._paint_colors["speed_limit_ring"],
+            }
+
+        return {
+            "marking_type": cat_key,
+            "sub_type": sub_type,
+            "standard_preset": self.preset_combo.currentData(),
+            "chainage_mode": self.chainage_mode,
+            "from_km": f_km,
+            "from_chainage": f_ch,
+            "to_km": t_km,
+            "to_chainage": t_ch,
+            "from_abs_m": f_abs,
+            "to_abs_m": t_abs,
+            "repeat_interval_m": float(self.repeat_spin.value()) if (cat_key in ("arrow", "speed_limit") and self.chainage_mode == "multiple") else 0.0,
+            "placement_target": self.target_combo.currentData(),
+            "placement_label": self.target_combo.currentText(),
+            "traffic_direction": self.direction_combo.currentData(),
+            "lateral_offset_m": float(self.lateral_offset_spin.value()),
+            "params": params,
+            "is_drop_mode": bool(self.radio_drop.isChecked()),
+        }
+# // VEDANT CHANGE road_marking_speed_limit END | 04-12-2026 16:12
+# // ADINATH CHANGE road_marking_dialog END | 04-12-2026 10:38

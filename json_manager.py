@@ -66,7 +66,8 @@ class DesignConstructionManager:
             "reference_assets": {
                 "side_wall": None,
                 "divider": None,
-                "footpath": None
+                "footpath": None,
+                "road_markings": None
             },
             "asset_mapping": None
         }
@@ -878,11 +879,17 @@ class DesignConstructionManager:
         # ===== VEDANT CHANGE preserve_pipeline_design_link START | 03-11-2026 11:58 =====
         # Ensure selected_design_layer is preserved from design_layer_config.txt if missing (unless urban domain)
         # ===== VEDANT CHANGE urban_pipeline_domain_json_support START | 23-11-2026 11:28 preserve urban domain and None design layer for urban pipeline =====
-        is_urban_domain = (
+        # VEDANT CHANGE fix_highway_vs_urban_pipelayer_detection START | 30-11-2026 09:17 never overwrite highway pipeline_domain/selected_design_layer with urban
+        _pipe_is_highway = (
+            str(pipe_data.get("pipeline_domain", "")).strip().lower() == "highway"
+            and str(pipe_data.get("selected_design_layer", "")).strip().lower() not in ("", "none", "null")
+        )
+        is_urban_domain = (not _pipe_is_highway) and (
             str(pipe_data.get("pipeline_domain", "")).lower() == "urban"
             or str(drainage_data.get("pipeline_domain", "")).lower() == "urban"
             or str(drainage_data.get("reference_mode", "")).lower() == "urban"
         )
+        # // VEDANT CHANGE fix_highway_vs_urban_pipelayer_detection END | 30-11-2026 09:17
         if is_urban_domain:
             pipe_data["pipeline_domain"] = "urban"
             pipe_data["selected_design_layer"] = "None"
@@ -1080,7 +1087,7 @@ class DesignConstructionManager:
                     flattened[f"{key}_default"] = val
                 else:
                     for sub_k, sub_val in val.items():
-                        if isinstance(sub_val, dict):
+                        if isinstance(sub_val, (dict, list)):
                             flattened[f"{key}_{sub_k}"] = sub_val
                         else:
                             flattened[f"{key}"] = val
@@ -1616,6 +1623,20 @@ class DesignConstructionManager:
         """
         layer_data = DesignConstructionManager.load_all_design_layer_baselines(layer_root, layer_name)
         return layer_data.get(baseline_key)
+
+# ADINATH CHANGE road_marking_placement START | 04-12-2026 11:23 add road_markings getters and setters in DesignConstructionManager
+    @staticmethod
+    def get_road_markings(layer_root: str):
+        data = DesignConstructionManager.load_master(layer_root)
+        items = data.get("road_markings")
+        return items if isinstance(items, list) else []
+
+    @staticmethod
+    def set_road_markings(layer_root: str, markings) -> bool:
+        data = DesignConstructionManager.load_master(layer_root)
+        data["road_markings"] = list(markings or [])
+        return DesignConstructionManager.save_master(layer_root, data)
+# // ADINATH CHANGE road_marking_placement END | 04-12-2026 11:23
 
 
 def update_design_construction_config(directory_path, key, data):

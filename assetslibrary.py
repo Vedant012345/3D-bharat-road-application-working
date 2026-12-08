@@ -947,6 +947,293 @@ class DrainageAssetIconWidget(QWidget):
             painter.drawLine(QPointF(w * 0.22, h * 0.51), QPointF(w * 0.78, h * 0.51))
         # ===== VEDANT CHANGE categories_format_all_drainage_road END | 08-10-2026 =====
 
+        # ===== VEDANT CHANGE angle_fitting_feature_icons START | 27-11-2026 10:23 render distinct vector icons for all 12 Pipe Angles & Fittings =====
+        elif itype in (
+            'ang_bend_45', 'ang_bend_90', 'ang_bend_90_door',
+            'ang_tee_90', 'ang_tee_90_door', 'ang_cross_tee', 'ang_cross_tee_door',
+            'ang_wye_45', 'ang_wye_45_door', 'ang_pipe_cowl', 'ang_nahani_trap', 'ang_pipe_clip'
+        ):
+            cx, cy = w * 0.50, h * 0.50
+            u = min(w, h)
+            body_pen = QPen(QColor(51, 65, 85), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            collar_brush = QBrush(QColor(71, 85, 105))
+
+            def _swr_grad(x1, y1, x2, y2):
+                g = QLinearGradient(x1, y1, x2, y2)
+                g.setColorAt(0.0, QColor(148, 163, 184))
+                g.setColorAt(0.35, QColor(226, 232, 240))
+                g.setColorAt(0.75, QColor(120, 140, 165))
+                g.setColorAt(1.0, QColor(71, 85, 105))
+                return QBrush(g)
+
+            def _draw_door_cap(dx, dy, r):
+                painter.setPen(QPen(QColor(154, 52, 18), 1.4))
+                painter.setBrush(QBrush(QColor(234, 88, 12)))
+                painter.drawEllipse(QPointF(dx, dy), r, r)
+                painter.setPen(QPen(QColor(254, 215, 170), 1.3, Qt.SolidLine, Qt.RoundCap))
+                painter.drawLine(QPointF(dx - r * 0.5, dy), QPointF(dx + r * 0.5, dy))
+                painter.drawLine(QPointF(dx, dy - r * 0.5), QPointF(dx, dy + r * 0.5))
+
+            def _draw_collar(rx, ry, rw, rh):
+                painter.setPen(body_pen)
+                painter.setBrush(collar_brush)
+                painter.drawRoundedRect(QRectF(rx, ry, rw, rh), 2.5, 2.5)
+
+            if itype == 'ang_bend_45':
+                # 45-degree streamlined elbow
+                p = QPainterPath()
+                p.moveTo(cx - u * 0.42, cy + u * 0.08)
+                p.lineTo(cx - u * 0.06, cy + u * 0.08)
+                p.quadTo(cx + u * 0.04, cy + u * 0.08, cx + u * 0.14, cy - u * 0.02)
+                p.lineTo(cx + u * 0.34, cy - u * 0.22)
+                p.lineTo(cx + u * 0.18, cy - u * 0.38)
+                p.lineTo(cx - u * 0.02, cy - u * 0.18)
+                p.quadTo(cx - u * 0.08, cy - u * 0.14, cx - u * 0.14, cy - u * 0.14)
+                p.lineTo(cx - u * 0.42, cy - u * 0.14)
+                p.closeSubpath()
+                painter.setPen(body_pen)
+                painter.setBrush(_swr_grad(cx - u * 0.4, cy - u * 0.3, cx + u * 0.3, cy + u * 0.2))
+                painter.drawPath(p)
+                _draw_collar(cx - u * 0.46, cy - u * 0.18, u * 0.09, u * 0.30)
+                # Angled outlet collar
+                painter.save()
+                painter.translate(cx + u * 0.28, cy - u * 0.32)
+                painter.rotate(-45.0)
+                _draw_collar(-u * 0.045, -u * 0.15, u * 0.09, u * 0.30)
+                painter.restore()
+
+            elif itype in ('ang_bend_90', 'ang_bend_90_door'):
+                # 90-degree L-bend elbow
+                p = QPainterPath()
+                p.moveTo(cx - u * 0.40, cy + u * 0.30)
+                p.lineTo(cx + u * 0.06, cy + u * 0.30)
+                p.quadTo(cx + u * 0.26, cy + u * 0.30, cx + u * 0.26, cy + u * 0.10)
+                p.lineTo(cx + u * 0.26, cy - u * 0.34)
+                p.lineTo(cx + u * 0.02, cy - u * 0.34)
+                p.lineTo(cx + u * 0.02, cy + u * 0.02)
+                p.quadTo(cx + u * 0.02, cy + u * 0.06, cx - u * 0.04, cy + u * 0.06)
+                p.lineTo(cx - u * 0.40, cy + u * 0.06)
+                p.closeSubpath()
+                painter.setPen(body_pen)
+                painter.setBrush(_swr_grad(cx - u * 0.4, cy - u * 0.3, cx + u * 0.3, cy + u * 0.3))
+                painter.drawPath(p)
+                _draw_collar(cx - u * 0.44, cy + u * 0.02, u * 0.09, u * 0.32)
+                _draw_collar(cx - u * 0.02, cy - u * 0.39, u * 0.32, u * 0.09)
+                if itype == 'ang_bend_90_door':
+                    _draw_door_cap(cx + u * 0.16, cy + u * 0.18, u * 0.11)
+
+            elif itype in ('ang_tee_90', 'ang_tee_90_door'):
+                # 90-degree Tee (horizontal main + top vertical branch)
+                painter.setPen(body_pen)
+                painter.setBrush(_swr_grad(cx, cy - u * 0.02, cx, cy + u * 0.24))
+                painter.drawRoundedRect(QRectF(cx - u * 0.44, cy - u * 0.02, u * 0.88, u * 0.26), 3.0, 3.0)
+                painter.setBrush(_swr_grad(cx - u * 0.13, cy, cx + u * 0.13, cy))
+                painter.drawRoundedRect(QRectF(cx - u * 0.13, cy - u * 0.36, u * 0.26, u * 0.38), 3.0, 3.0)
+                _draw_collar(cx - u * 0.48, cy - u * 0.06, u * 0.09, u * 0.34)
+                _draw_collar(cx + u * 0.39, cy - u * 0.06, u * 0.09, u * 0.34)
+                _draw_collar(cx - u * 0.17, cy - u * 0.40, u * 0.34, u * 0.09)
+                if itype == 'ang_tee_90_door':
+                    _draw_door_cap(cx, cy + u * 0.11, u * 0.10)
+
+            elif itype in ('ang_cross_tee', 'ang_cross_tee_door'):
+                # 4-way Cross Tee
+                painter.setPen(body_pen)
+                painter.setBrush(_swr_grad(cx, cy - u * 0.13, cx, cy + u * 0.13))
+                painter.drawRoundedRect(QRectF(cx - u * 0.44, cy - u * 0.13, u * 0.88, u * 0.26), 3.0, 3.0)
+                painter.setBrush(_swr_grad(cx - u * 0.13, cy, cx + u * 0.13, cy))
+                painter.drawRoundedRect(QRectF(cx - u * 0.13, cy - u * 0.38, u * 0.26, u * 0.76), 3.0, 3.0)
+                _draw_collar(cx - u * 0.48, cy - u * 0.17, u * 0.09, u * 0.34)
+                _draw_collar(cx + u * 0.39, cy - u * 0.17, u * 0.09, u * 0.34)
+                _draw_collar(cx - u * 0.17, cy - u * 0.42, u * 0.34, u * 0.09)
+                _draw_collar(cx - u * 0.17, cy + u * 0.33, u * 0.34, u * 0.09)
+                if itype == 'ang_cross_tee_door':
+                    _draw_door_cap(cx, cy, u * 0.11)
+
+            elif itype in ('ang_wye_45', 'ang_wye_45_door'):
+                # 45-degree Y-branch (Wye)
+                painter.setPen(body_pen)
+                painter.setBrush(_swr_grad(cx, cy, cx, cy + u * 0.24))
+                painter.drawRoundedRect(QRectF(cx - u * 0.44, cy, u * 0.88, u * 0.24), 3.0, 3.0)
+                wye_p = QPainterPath()
+                wye_p.moveTo(cx - u * 0.12, cy + u * 0.04)
+                wye_p.lineTo(cx + u * 0.18, cy - u * 0.30)
+                wye_p.lineTo(cx + u * 0.34, cy - u * 0.16)
+                wye_p.lineTo(cx + u * 0.08, cy + u * 0.12)
+                wye_p.closeSubpath()
+                painter.setBrush(_swr_grad(cx - u * 0.1, cy - u * 0.3, cx + u * 0.3, cy + u * 0.1))
+                painter.drawPath(wye_p)
+                _draw_collar(cx - u * 0.48, cy - u * 0.04, u * 0.09, u * 0.32)
+                _draw_collar(cx + u * 0.39, cy - u * 0.04, u * 0.09, u * 0.32)
+                painter.save()
+                painter.translate(cx + u * 0.28, cy - u * 0.25)
+                painter.rotate(-45.0)
+                _draw_collar(-u * 0.045, -u * 0.14, u * 0.09, u * 0.28)
+                painter.restore()
+                if itype == 'ang_wye_45_door':
+                    _draw_door_cap(cx - u * 0.02, cy + u * 0.11, u * 0.10)
+
+            elif itype == 'ang_pipe_cowl':
+                # Aerated Terminal Ventilation Cowl
+                painter.setPen(body_pen)
+                painter.setBrush(_swr_grad(cx - u * 0.14, cy, cx + u * 0.14, cy))
+                painter.drawRoundedRect(QRectF(cx - u * 0.14, cy - u * 0.06, u * 0.28, u * 0.44), 3.0, 3.0)
+                _draw_collar(cx - u * 0.18, cy + u * 0.32, u * 0.36, u * 0.09)
+                # Louvered cage
+                painter.setBrush(QBrush(QColor(100, 116, 139)))
+                painter.drawRoundedRect(QRectF(cx - u * 0.22, cy - u * 0.24, u * 0.44, u * 0.20), 3.0, 3.0)
+                painter.setPen(QPen(QColor(30, 41, 59), 1.6))
+                for lx in (-0.12, 0.0, 0.12):
+                    painter.drawLine(QPointF(cx + u * lx, cy - u * 0.20), QPointF(cx + u * lx, cy - u * 0.08))
+                # Domed cowl cap
+                cap = QPainterPath()
+                cap.moveTo(cx - u * 0.32, cy - u * 0.22)
+                cap.quadTo(cx, cy - u * 0.46, cx + u * 0.32, cy - u * 0.22)
+                cap.closeSubpath()
+                painter.setPen(body_pen)
+                painter.setBrush(collar_brush)
+                painter.drawPath(cap)
+
+            elif itype == 'ang_nahani_trap':
+                # Nahani Floor Gully Water-Seal Trap with top strainer grate
+                trap_p = QPainterPath()
+                trap_p.moveTo(cx - u * 0.30, cy - u * 0.26)
+                trap_p.lineTo(cx + u * 0.10, cy - u * 0.26)
+                trap_p.lineTo(cx + u * 0.10, cy - u * 0.02)
+                trap_p.lineTo(cx + u * 0.38, cy - u * 0.02)
+                trap_p.lineTo(cx + u * 0.38, cy + u * 0.20)
+                trap_p.lineTo(cx + u * 0.06, cy + u * 0.20)
+                trap_p.quadTo(cx - u * 0.08, cy + u * 0.36, cx - u * 0.26, cy + u * 0.20)
+                trap_p.quadTo(cx - u * 0.32, cy + u * 0.08, cx - u * 0.30, cy - u * 0.26)
+                trap_p.closeSubpath()
+                painter.setPen(body_pen)
+                painter.setBrush(_swr_grad(cx - u * 0.3, cy - u * 0.2, cx + u * 0.3, cy + u * 0.3))
+                painter.drawPath(trap_p)
+                # Top strainer grate
+                painter.setBrush(QBrush(QColor(203, 213, 225)))
+                painter.drawRoundedRect(QRectF(cx - u * 0.34, cy - u * 0.34, u * 0.48, u * 0.10), 2.5, 2.5)
+                painter.setPen(QPen(QColor(51, 65, 85), 1.4))
+                for gx in (-0.24, -0.14, -0.04, 0.06):
+                    painter.drawLine(QPointF(cx + u * gx, cy - u * 0.32), QPointF(cx + u * gx, cy - u * 0.26))
+                _draw_collar(cx + u * 0.34, cy - u * 0.06, u * 0.09, u * 0.30)
+
+            elif itype == 'ang_pipe_clip':
+                # Structural Saddle Pipe Clamp / Clip
+                clip_pen = QPen(QColor(71, 85, 105), u * 0.11, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+                painter.setPen(clip_pen)
+                painter.setBrush(Qt.NoBrush)
+                painter.drawArc(QRectF(cx - u * 0.24, cy - u * 0.26, u * 0.48, u * 0.48), 0, 180 * 16)
+                painter.drawLine(QPointF(cx - u * 0.42, cy - u * 0.02), QPointF(cx - u * 0.24, cy - u * 0.02))
+                painter.drawLine(QPointF(cx + u * 0.24, cy - u * 0.02), QPointF(cx + u * 0.42, cy - u * 0.02))
+                # Inner pipe cross-section hint
+                painter.setPen(QPen(QColor(148, 163, 184), 1.4, Qt.DashLine))
+                painter.setBrush(QBrush(QColor(226, 232, 240, 120)))
+                painter.drawEllipse(QPointF(cx, cy + u * 0.02), u * 0.16, u * 0.16)
+                # Mounting bolts on ears
+                painter.setPen(QPen(QColor(30, 41, 59), 1.2))
+                painter.setBrush(QBrush(QColor(234, 88, 12)))
+                painter.drawEllipse(QPointF(cx - u * 0.34, cy - u * 0.02), u * 0.045, u * 0.045)
+                painter.drawEllipse(QPointF(cx + u * 0.34, cy - u * 0.02), u * 0.045, u * 0.045)
+        # // VEDANT CHANGE angle_fitting_feature_icons END | 27-11-2026 10:23
+
+        # VEDANT CHANGE pipe_support_stands_assets_library START | 30-11-2026 17:05 render vector icons for 5 Pipe Support & Stand assets
+        elif itype in ('sup_saddle_open', 'sup_saddle_ubolt', 'sup_full_clamp', 'sup_roller_stand', 'sup_fixed_stanchion'):
+            cx, cy = w * 0.50, h * 0.52
+            u = min(w, h) * 0.78
+            steel_pen = QPen(QColor(51, 65, 85), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            steel_grad = QLinearGradient(cx - u * 0.25, cy, cx + u * 0.25, cy)
+            steel_grad.setColorAt(0.0, QColor(148, 163, 184))
+            steel_grad.setColorAt(0.5, QColor(226, 232, 240))
+            steel_grad.setColorAt(1.0, QColor(100, 116, 139))
+
+            # Common base plate + anchor bolts at bottom
+            painter.setPen(steel_pen)
+            painter.setBrush(QBrush(QColor(100, 116, 139)))
+            painter.drawRoundedRect(QRectF(cx - u * 0.28, cy + u * 0.30, u * 0.56, u * 0.08), 2.0, 2.0)
+            painter.setBrush(QBrush(QColor(51, 65, 85)))
+            painter.drawRect(QRectF(cx - u * 0.22, cy + u * 0.26, u * 0.05, u * 0.04))
+            painter.drawRect(QRectF(cx + u * 0.17, cy + u * 0.26, u * 0.05, u * 0.04))
+
+            if itype == 'sup_fixed_stanchion':
+                # Solid welded vertical stanchion pipe + base gussets
+                painter.setPen(steel_pen)
+                painter.setBrush(QBrush(steel_grad))
+                painter.drawRect(QRectF(cx - u * 0.07, cy - u * 0.02, u * 0.14, u * 0.32))
+                painter.setBrush(QBrush(QColor(148, 163, 184)))
+                gus_l = QPainterPath()
+                gus_l.moveTo(cx - u * 0.07, cy + u * 0.30)
+                gus_l.lineTo(cx - u * 0.17, cy + u * 0.30)
+                gus_l.lineTo(cx - u * 0.07, cy + u * 0.18)
+                gus_l.closeSubpath()
+                painter.drawPath(gus_l)
+                gus_r = QPainterPath()
+                gus_r.moveTo(cx + u * 0.07, cy + u * 0.30)
+                gus_r.lineTo(cx + u * 0.17, cy + u * 0.30)
+                gus_r.lineTo(cx + u * 0.07, cy + u * 0.18)
+                gus_r.closeSubpath()
+                painter.drawPath(gus_r)
+            else:
+                # Outer guide sleeve + threaded center column + hex adjusting nut
+                painter.setPen(steel_pen)
+                painter.setBrush(QBrush(steel_grad))
+                painter.drawRect(QRectF(cx - u * 0.08, cy + u * 0.12, u * 0.16, u * 0.18))
+                painter.setBrush(QBrush(QColor(203, 213, 225)))
+                painter.drawRect(QRectF(cx - u * 0.045, cy - u * 0.03, u * 0.09, u * 0.15))
+                painter.setPen(QPen(QColor(71, 85, 105), 1.1))
+                for ty in (0.01, 0.04, 0.07, 0.10):
+                    painter.drawLine(QPointF(cx - u * 0.045, cy + u * ty), QPointF(cx + u * 0.045, cy + u * ty))
+                # Adjusting hex nut collar
+                painter.setPen(steel_pen)
+                painter.setBrush(QBrush(QColor(234, 88, 12)))
+                painter.drawRoundedRect(QRectF(cx - u * 0.10, cy + u * 0.09, u * 0.20, u * 0.06), 1.5, 1.5)
+
+            if itype in ('sup_saddle_open', 'sup_saddle_ubolt', 'sup_fixed_stanchion'):
+                # U-shaped curved cradle + black rubber liner
+                cradle_pen = QPen(QColor(71, 85, 105), u * 0.075, Qt.SolidLine, Qt.RoundCap)
+                painter.setPen(cradle_pen)
+                painter.setBrush(Qt.NoBrush)
+                painter.drawArc(QRectF(cx - u * 0.22, cy - u * 0.36, u * 0.44, u * 0.40), 205 * 16, 130 * 16)
+                # Black rubber liner inside cradle
+                painter.setPen(QPen(QColor(24, 24, 27), u * 0.04, Qt.SolidLine, Qt.RoundCap))
+                painter.drawArc(QRectF(cx - u * 0.19, cy - u * 0.33, u * 0.38, u * 0.34), 208 * 16, 124 * 16)
+                if itype == 'sup_saddle_ubolt':
+                    # Over-pipe U-bolt / top strap + side nuts
+                    painter.setPen(QPen(QColor(234, 88, 12), u * 0.045, Qt.SolidLine, Qt.RoundCap))
+                    painter.drawArc(QRectF(cx - u * 0.21, cy - u * 0.36, u * 0.42, u * 0.40), 0, 180 * 16)
+                    painter.setPen(QPen(QColor(30, 41, 59), 1.2))
+                    painter.setBrush(QBrush(QColor(71, 85, 105)))
+                    painter.drawRect(QRectF(cx - u * 0.26, cy - u * 0.18, u * 0.09, u * 0.05))
+                    painter.drawRect(QRectF(cx + u * 0.17, cy - u * 0.18, u * 0.09, u * 0.05))
+            elif itype == 'sup_full_clamp':
+                # Full-circle 2-piece bolted ring clamp
+                painter.setPen(QPen(QColor(51, 65, 85), u * 0.07))
+                painter.setBrush(QBrush(QColor(226, 232, 240, 120)))
+                painter.drawEllipse(QPointF(cx, cy - u * 0.18), u * 0.19, u * 0.19)
+                painter.setPen(QPen(QColor(24, 24, 27), u * 0.028))
+                painter.setBrush(Qt.NoBrush)
+                painter.drawEllipse(QPointF(cx, cy - u * 0.18), u * 0.155, u * 0.155)
+                # Side bolted clamp ears
+                painter.setPen(steel_pen)
+                painter.setBrush(QBrush(QColor(234, 88, 12)))
+                painter.drawRect(QRectF(cx - u * 0.28, cy - u * 0.21, u * 0.09, u * 0.06))
+                painter.drawRect(QRectF(cx + u * 0.19, cy - u * 0.21, u * 0.09, u * 0.06))
+            elif itype == 'sup_roller_stand':
+                # Cross yoke beam + two angled cast-iron rollers
+                painter.setPen(steel_pen)
+                painter.setBrush(QBrush(QColor(100, 116, 139)))
+                painter.drawRoundedRect(QRectF(cx - u * 0.26, cy - u * 0.06, u * 0.52, u * 0.07), 2.0, 2.0)
+                painter.setBrush(QBrush(QColor(39, 39, 42)))
+                painter.save()
+                painter.translate(cx - u * 0.13, cy - u * 0.14)
+                painter.rotate(-28)
+                painter.drawRoundedRect(QRectF(-u * 0.11, -u * 0.06, u * 0.22, u * 0.12), 3.0, 3.0)
+                painter.restore()
+                painter.save()
+                painter.translate(cx + u * 0.13, cy - u * 0.14)
+                painter.rotate(28)
+                painter.drawRoundedRect(QRectF(-u * 0.11, -u * 0.06, u * 0.22, u * 0.12), 3.0, 3.0)
+                painter.restore()
+        # // VEDANT CHANGE pipe_support_stands_assets_library END | 30-11-2026 17:05
+
         painter.end()
 
 
@@ -2044,13 +2331,14 @@ DRAINAGE_ASSETS_DATA = [
         "bedding": "Tack-coat primer applied on clean, dry bituminous or concrete surface"
     },
     # ===== VEDANT CHANGE enable_add_angle_and_branch_pipe_connection START | 05-11-2026 14:45 =====
+    # VEDANT CHANGE angle_fitting_feature_icons START | 27-11-2026 10:23 assign feature-specific icon_type for each DR-ANG fitting
     # Pipe Angles & Directional Fittings matching user SWR/drainage fitting specification
     {
         "id": "DR-ANG-001",
         "name": "Plain Bend 45°",
         "category": "Pipe Angles & Fittings",
         "domain": "Road",
-        "icon_type": "pipe_np3",
+        "icon_type": "ang_bend_45",
         "standard": "IS 15328 / IS 14735 / IRC:SP:42",
         "dimensions": "Angle 45° • Dia 300-1200mm • Wall 25-80mm",
         "material": "High-Impact Rigid uPVC / Precast SWR Polymer Concrete",
@@ -2063,7 +2351,7 @@ DRAINAGE_ASSETS_DATA = [
         "name": "Plain Bend 87.5° / 90°",
         "category": "Pipe Angles & Fittings",
         "domain": "Road",
-        "icon_type": "pipe_np3",
+        "icon_type": "ang_bend_90",
         "standard": "IS 15328 / IS 14735 / IRC:SP:42",
         "dimensions": "Angle 90° (87.5° self-draining) • Dia 300-1200mm",
         "material": "High-Impact Rigid uPVC / Precast SWR Polymer Concrete",
@@ -2076,7 +2364,7 @@ DRAINAGE_ASSETS_DATA = [
         "name": "Door Bend 87.5°",
         "category": "Pipe Angles & Fittings",
         "domain": "Road",
-        "icon_type": "pipe_np3",
+        "icon_type": "ang_bend_90_door",
         "standard": "IS 15328 / IS 14735 / IRC:SP:42",
         "dimensions": "Angle 90° with Cleanout Inspection Door • Dia 300-1200mm",
         "material": "High-Impact Rigid uPVC / Precast SWR Polymer Concrete",
@@ -2089,7 +2377,7 @@ DRAINAGE_ASSETS_DATA = [
         "name": "Plain Tee (90°)",
         "category": "Pipe Angles & Fittings",
         "domain": "Road",
-        "icon_type": "pipe_np3",
+        "icon_type": "ang_tee_90",
         "standard": "IS 15328 / IS 14735 / IRC:SP:42",
         "dimensions": "90° Equal Lateral Branch Tee • Dia 300-1200mm",
         "material": "High-Impact Rigid uPVC / Precast SWR Polymer Concrete",
@@ -2102,7 +2390,7 @@ DRAINAGE_ASSETS_DATA = [
         "name": "Door Tee",
         "category": "Pipe Angles & Fittings",
         "domain": "Road",
-        "icon_type": "pipe_np3",
+        "icon_type": "ang_tee_90_door",
         "standard": "IS 15328 / IS 14735 / IRC:SP:42",
         "dimensions": "90° Lateral Branch Tee with Inspection Cap • Dia 300-1200mm",
         "material": "High-Impact Rigid uPVC / Precast SWR Polymer Concrete",
@@ -2115,7 +2403,7 @@ DRAINAGE_ASSETS_DATA = [
         "name": "Plain Cross Tee",
         "category": "Pipe Angles & Fittings",
         "domain": "Road",
-        "icon_type": "pipe_np3",
+        "icon_type": "ang_cross_tee",
         "standard": "IS 15328 / IS 14735 / IRC:SP:42",
         "dimensions": "4-Way Cross Junction Hub • Dia 300-1200mm",
         "material": "High-Impact Rigid uPVC / Precast SWR Polymer Concrete",
@@ -2128,7 +2416,7 @@ DRAINAGE_ASSETS_DATA = [
         "name": "Door Cross Tee",
         "category": "Pipe Angles & Fittings",
         "domain": "Road",
-        "icon_type": "pipe_np3",
+        "icon_type": "ang_cross_tee_door",
         "standard": "IS 15328 / IS 14735 / IRC:SP:42",
         "dimensions": "4-Way Cross Junction Hub with Cleanout Door • Dia 300-1200mm",
         "material": "High-Impact Rigid uPVC / Precast SWR Polymer Concrete",
@@ -2141,7 +2429,7 @@ DRAINAGE_ASSETS_DATA = [
         "name": "Plain Y (45° Wye)",
         "category": "Pipe Angles & Fittings",
         "domain": "Road",
-        "icon_type": "pipe_np3",
+        "icon_type": "ang_wye_45",
         "standard": "IS 15328 / IS 14735 / IRC:SP:42",
         "dimensions": "45° Streamlined Inflow Wye Branch • Dia 300-1200mm",
         "material": "High-Impact Rigid uPVC / Precast SWR Polymer Concrete",
@@ -2154,7 +2442,7 @@ DRAINAGE_ASSETS_DATA = [
         "name": "Door Y (45° Wye)",
         "category": "Pipe Angles & Fittings",
         "domain": "Road",
-        "icon_type": "pipe_np3",
+        "icon_type": "ang_wye_45_door",
         "standard": "IS 15328 / IS 14735 / IRC:SP:42",
         "dimensions": "45° Inflow Wye Branch with Inspection Door • Dia 300-1200mm",
         "material": "High-Impact Rigid uPVC / Precast SWR Polymer Concrete",
@@ -2167,7 +2455,7 @@ DRAINAGE_ASSETS_DATA = [
         "name": "Pipe Cowl",
         "category": "Pipe Angles & Fittings",
         "domain": "Road",
-        "icon_type": "pipe_np3",
+        "icon_type": "ang_pipe_cowl",
         "standard": "IS 15328 / IS 14735",
         "dimensions": "Aerated Terminal Cowl • Dia 300-800mm",
         "material": "UV-Stabilized Rigid Polymer / Galvanized Steel Screen",
@@ -2180,7 +2468,7 @@ DRAINAGE_ASSETS_DATA = [
         "name": "Nahani Trap",
         "category": "Pipe Angles & Fittings",
         "domain": "Road",
-        "icon_type": "pipe_np3",
+        "icon_type": "ang_nahani_trap",
         "standard": "IS 15328 / IS 3989",
         "dimensions": "Floor Gully Water-Seal Trap • Dia 150-400mm",
         "material": "Cast Iron / Precast Rigid SWR Polymer with SS Strainer",
@@ -2193,7 +2481,7 @@ DRAINAGE_ASSETS_DATA = [
         "name": "Pipe Clip",
         "category": "Pipe Angles & Fittings",
         "domain": "Road",
-        "icon_type": "pipe_np3",
+        "icon_type": "ang_pipe_clip",
         "standard": "IS 15328 / IRC:SP:42",
         "dimensions": "Structural Mounting Saddle Clamp • Dia 300-1200mm",
         "material": "Heavy Electro-Galvanized Mild Steel / Ductile Iron",
@@ -2201,8 +2489,81 @@ DRAINAGE_ASSETS_DATA = [
         "connection_type": "mounting_clip",
         "num_ways": 0
     },
+    # // VEDANT CHANGE angle_fitting_feature_icons END | 27-11-2026 10:23
     # ===== VEDANT CHANGE enable_add_angle_and_branch_pipe_connection END | 05-11-2026 14:45 =====
     # ===== VEDANT CHANGE categories_format_all_drainage_road END | 08-10-2026 =====
+    # VEDANT CHANGE pipe_support_stands_assets_library START | 30-11-2026 17:05 add 5 Pipe Support & Stand assets to library
+    {
+        "id": "DR-SUP-001",
+        "name": "Standard Adjustable Pipe Saddle Stand (Open Cradle)",
+        "category": "Pipe Supports & Stands",
+        "domain": "Road",
+        "icon_type": "sup_saddle_open",
+        "standard": "MSS SP-58 / IS 15328 / IRC:SP:42",
+        "dimensions": "U-Shaped 120° Open Cradle • Threaded Center Column • Square Base Plate",
+        "material": "Hot-Dip Galvanized Steel (IS 2062) with Rubber / FRP Wear Pad Liner",
+        "hydraulic": "Height Leveling Adjustment Along Uneven Roadside Ground",
+        "application": "Supporting heavy water pipes from underneath where pipe weight keeps it seated",
+        "earth_cover": "Above-Ground / Trench Pedestal Mount with 4x Anchor Bolts",
+        "bedding": "Rubber / FRP Wear Pad Liner Prevents Metal-on-Metal Rust & Vibration"
+    },
+    {
+        "id": "DR-SUP-002",
+        "name": "Adjustable Pipe Saddle with U-Bolt / Top Strap",
+        "category": "Pipe Supports & Stands",
+        "domain": "Road",
+        "icon_type": "sup_saddle_ubolt",
+        "standard": "MSS SP-58 Type 37 / IS 15328",
+        "dimensions": "Curved Cradle + Over-Pipe U-Bolt / Bolted Top Strap • Threaded Column",
+        "material": "Galvanized Carbon Steel with Neoprene Liner & Heavy Hex Nuts",
+        "hydraulic": "Restrains Lateral & Uplift Forces from Water Hammer Surge",
+        "application": "Roadside pipelines needing lock-down against bumps, traffic vibration & surge",
+        "earth_cover": "Anchored Square Base Plate on Concrete Pad / Ground",
+        "bedding": "Lined Cradle + Bolted Top U-Bolt Strap"
+    },
+    {
+        "id": "DR-SUP-003",
+        "name": "Full-Circle Clamp Stand (Riser / Ring Support)",
+        "category": "Pipe Supports & Stands",
+        "domain": "Road",
+        "icon_type": "sup_full_clamp",
+        "standard": "MSS SP-58 Type 4 / IS 2062",
+        "dimensions": "Two-Piece 360° Bolted Ring Clamp • Adjustable Threaded Post",
+        "material": "Heavy Galvanized Steel / Ductile Iron Clamp with Elastomeric Liner",
+        "hydraulic": "360° Positive Lateral & Axial Restraint on Sloped / Vertical Runs",
+        "application": "Vertical or sloped roadside runs and areas prone to tampering or lateral shift",
+        "earth_cover": "Square Base Plate with 4x Expansion Anchor Bolts",
+        "bedding": "Full-Circle Bolted Split Ring with Side Clamping Ears"
+    },
+    {
+        "id": "DR-SUP-004",
+        "name": "Pipe Roller Stand",
+        "category": "Pipe Supports & Stands",
+        "domain": "Road",
+        "icon_type": "sup_roller_stand",
+        "standard": "MSS SP-58 Type 41 / 44 • IS 210 Cast Iron",
+        "dimensions": "Dual Angled Cast-Iron Rollers on Steel Axle Yoke • Adjustable Post",
+        "material": "Cast-Iron Contoured Rollers with Galvanized Steel Yoke & Base",
+        "hydraulic": "Permits Axial Thermal Expansion & Contraction Without Friction Drag",
+        "application": "Long runs of exposed roadside HDPE or MS water pipes under thermal cycling",
+        "earth_cover": "Heavy Square Base Plate Anchored to Roadside Plinth",
+        "bedding": "Low-Friction Dual Angled Roller Cradle"
+    },
+    {
+        "id": "DR-SUP-005",
+        "name": "Fixed (Non-Adjustable) Pipe Stanchion",
+        "category": "Pipe Supports & Stands",
+        "domain": "Road",
+        "icon_type": "sup_fixed_stanchion",
+        "standard": "IS 2062 / IS 1161 Structural Steel",
+        "dimensions": "Solid Welded Pipe Stanchion • Gusseted Base Plate & Curved Saddle",
+        "material": "Welded Structural Steel Pipe (Fe410) with Epoxy / HDG Finish",
+        "hydraulic": "Rigid Fixed-Elevation Support for Permanent Installations",
+        "application": "Lower-cost permanent installations on flat concrete pedestals",
+        "earth_cover": "Direct Bolted Base Plate on Flat Concrete Pedestal",
+        "bedding": "Welded Gusseted Stanchion & Curved Steel Saddle"
+    },
+    # // VEDANT CHANGE pipe_support_stands_assets_library END | 30-11-2026 17:05
 ]
 
 # ===== VEDANT CHANGE drainage_asset_instantiation START | 27-10-2026 =====
@@ -4049,6 +4410,18 @@ class AssetQuickConfigDialog(QDialog):
                     break
             form_layout.addRow("Material:", self.inputs["material"])
 
+            # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:10 add Pipeline Name and Target Pipelayer (design without digging) when placing new pipe
+            if self.target_slot is None or isinstance(self.target_slot, bool):
+                self.inputs["pipeline_name"] = QLineEdit()
+                self.inputs["pipeline_name"].setPlaceholderText("Enter pipeline name (e.g., Main Storm Line)")
+                self.inputs["pipeline_name"].setText(str(self.current_config.get("pipeline_name", "Pipeline 1")))
+                form_layout.addRow("Pipeline Name:", self.inputs["pipeline_name"])
+
+                self.inputs["target_pipelayer"] = QComboBox()
+                self._populate_design_draw_pipelayers(self.inputs["target_pipelayer"])
+                form_layout.addRow("Target Pipelayer:", self.inputs["target_pipelayer"])
+            # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:10
+
         elif "manhole" in cat_lower or "chamber" in cat_lower:
             is_cyl = any(w in asset_name.lower() for w in ["cylindrical", "circular"])
             if is_cyl:
@@ -4139,6 +4512,38 @@ class AssetQuickConfigDialog(QDialog):
             self.inputs["concrete_mix"].addItems(["M15 Concrete Cradle", "M20 Concrete Cradle", "Granular Cushion Type B"])
             form_layout.addRow("Material Type:", self.inputs["concrete_mix"])
 
+        # VEDANT CHANGE pipe_support_stands_assets_library START | 30-11-2026 17:05 add config fields for Pipe Supports & Stands
+        elif "support" in cat_lower or "stand" in cat_lower:
+            self.inputs["internal_diameter_mm"] = QDoubleSpinBox()
+            self.inputs["internal_diameter_mm"].setRange(100.0, 2400.0)
+            self.inputs["internal_diameter_mm"].setSingleStep(50.0)
+            self.inputs["internal_diameter_mm"].setSuffix(" mm")
+            self.inputs["internal_diameter_mm"].setValue(float(self.current_config.get("internal_diameter_mm", 400.0)))
+            form_layout.addRow("Supported Pipe Dia:", self.inputs["internal_diameter_mm"])
+
+            self.inputs["stand_height_m"] = QDoubleSpinBox()
+            self.inputs["stand_height_m"].setRange(0.15, 3.0)
+            self.inputs["stand_height_m"].setSingleStep(0.05)
+            self.inputs["stand_height_m"].setSuffix(" m")
+            self.inputs["stand_height_m"].setValue(float(self.current_config.get("stand_height_m", 0.55)))
+            form_layout.addRow("Stand Height:", self.inputs["stand_height_m"])
+
+            self.inputs["base_width_m"] = QDoubleSpinBox()
+            self.inputs["base_width_m"].setRange(0.20, 1.50)
+            self.inputs["base_width_m"].setSingleStep(0.05)
+            self.inputs["base_width_m"].setSuffix(" m")
+            self.inputs["base_width_m"].setValue(float(self.current_config.get("base_width_m", 0.40)))
+            form_layout.addRow("Base Plate Width:", self.inputs["base_width_m"])
+
+            self.inputs["material"] = QComboBox()
+            self.inputs["material"].addItems([
+                "Hot-Dip Galvanized Steel (IS 2062)",
+                "Stainless Steel (SS 304 / 316)",
+                "Epoxy Coated Mild Steel"
+            ])
+            form_layout.addRow("Stand Material:", self.inputs["material"])
+        # // VEDANT CHANGE pipe_support_stands_assets_library END | 30-11-2026 17:05
+
         elif "chute" in cat_lower or "outfall" in cat_lower:
             self.inputs["chute_width_m"] = QDoubleSpinBox()
             self.inputs["chute_width_m"].setRange(0.3, 4.0)
@@ -4200,13 +4605,63 @@ class AssetQuickConfigDialog(QDialog):
 
         layout.addLayout(btn_box)
 
+    # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:10 list only Design pipelayers without Have Digging
+    def _populate_design_draw_pipelayers(self, combo):
+        import os, json
+        combo.clear()
+        p = self.parent()
+        while p and not (hasattr(p, 'WORKSHEETS_BASE_DIR') and hasattr(p, 'current_worksheet_name')):
+            p = getattr(p, 'parent', lambda: None)()
+        ws_dir = None
+        if p and getattr(p, 'WORKSHEETS_BASE_DIR', None) and getattr(p, 'current_worksheet_name', None):
+            ws_dir = os.path.join(p.WORKSHEETS_BASE_DIR, p.current_worksheet_name)
+        # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:20 scan pipeline (and designs fallback) for Design pipelayers without Have Digging
+        seen_paths = set()
+        if ws_dir:
+            for sub_name in ("pipeline", "designs"):
+                sub_dir = os.path.join(ws_dir, sub_name)
+                if not os.path.exists(sub_dir):
+                    continue
+                for lyr_name in sorted(os.listdir(sub_dir)):
+                    lyr_path = os.path.join(sub_dir, lyr_name)
+                    if not os.path.isdir(lyr_path) or lyr_path in seen_paths:
+                        continue
+                    seen_paths.add(lyr_path)
+                    meta = {}
+                    for cfg_name in ("pipeline_material_config.json", "design_layer_config.txt"):
+                        cp = os.path.join(lyr_path, cfg_name)
+                        if os.path.exists(cp):
+                            try:
+                                with open(cp, "r", encoding="utf-8") as f:
+                                    d = json.load(f)
+                                if isinstance(d, dict):
+                                    meta.update(d)
+                            except Exception:
+                                pass
+                    if not meta.get("is_pipeline"):
+                        continue
+                    # VEDANT CHANGE urban_reference_target_pipelayer START | 01-12-2026 11:42 show Urban (and Design) reference pipelayers in Target Pipelayer dropdown while keeping Highway excluded
+                    dom = str(meta.get("pipeline_domain", "")).strip().lower()
+                    ptype = str(meta.get("pipeline_type", "")).strip().lower()
+                    ref_mode = str(meta.get("pipeline_reference_mode", "")).strip().lower()
+                    if dom == "urban" or ptype == "urban" or ref_mode in ("urban", "design_draw_pipeline", "design_digging"):
+                        combo.addItem(lyr_name, {"layer_name": lyr_name, "layer_path": lyr_path})
+                    # // VEDANT CHANGE urban_reference_target_pipelayer END | 01-12-2026 11:42
+        # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:20
+        if combo.count() == 0:
+            combo.addItem("No Urban Pipelayer Available", None)
+    # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:10
+
     def _collect_values(self):
         vals = {}
         for k, w in self.inputs.items():
             if isinstance(w, (QDoubleSpinBox, QSpinBox)):
                 vals[k] = w.value()
             elif isinstance(w, QComboBox):
-                vals[k] = w.currentText()
+                if k == "target_pipelayer":
+                    vals[k] = w.currentData()
+                else:
+                    vals[k] = w.currentText()
             elif isinstance(w, QLineEdit):
                 vals[k] = w.text()
         return vals
@@ -4217,11 +4672,14 @@ class AssetQuickConfigDialog(QDialog):
         try:
             from assetslibrary import DrainageAssetsLibraryDialog
             lib_dlg = DrainageAssetsLibraryDialog(parent=self)
+            # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:40 only set edit_mode when target_slot is a real actor
+            has_real_slot = not (self.target_slot is None or isinstance(self.target_slot, bool))
             if hasattr(lib_dlg, 'set_target_slot'):
-                lib_dlg.set_target_slot(self.target_slot, is_edit_mode=True)
+                lib_dlg.set_target_slot(self.target_slot, is_edit_mode=has_real_slot)
             elif hasattr(lib_dlg, 'target_slot'):
                 lib_dlg.target_slot = self.target_slot
-                lib_dlg.is_edit_mode = True
+                lib_dlg.is_edit_mode = has_real_slot
+            # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:40
 
             self.hide()
             res = lib_dlg.exec_()
@@ -4243,27 +4701,52 @@ class AssetQuickConfigDialog(QDialog):
         if self.forced_scope:
             scope = self.forced_scope
         else:
+            # VEDANT CHANGE pipeline_line_draw_scope_option START | 30-11-2026 10:38 show Draw Pipeline option when adding new pipe from Assets Library without affecting existing edit scope
+            cat_str = str(getattr(self.asset, 'category', '') or (self.asset.get('category', '') if isinstance(self.asset, dict) else '')).lower()
+            is_new_pipe_from_library = ((self.target_slot is None or isinstance(self.target_slot, bool)) and "pipe" in cat_str)
             msg = QMessageBox(self)
             msg.setWindowTitle("Apply Configuration Scope")
-            msg.setText("<b>Apply configuration to all similar connected objects or only this object?</b>")
-            msg.setInformativeText(
-                "• <b>Apply to All Similar</b>: Updates the default design parameters for all connected components of this category.<br>"
-                "• <b>Only This Object</b>: Keeps other objects unchanged and applies this configuration only to this individual component."
-            )
-            btn_all = msg.addButton("Apply to All Similar", QMessageBox.YesRole)
-            btn_single = msg.addButton("Only This Object", QMessageBox.NoRole)
-            btn_cancel = msg.addButton("Cancel", QMessageBox.RejectRole)
+            if is_new_pipe_from_library:
+                msg.setText("<b>Draw a new pipeline on the 3D design?</b>")
+                msg.setInformativeText(
+                    "• <b>Draw Pipeline</b>: Activates the cursor to draw the pipeline line on the 3D design and form the pipeline when you click Stop."
+                )
+                btn_draw = msg.addButton("Draw Pipeline", QMessageBox.YesRole)
+                btn_cancel = msg.addButton("Cancel", QMessageBox.RejectRole)
+                btn_draw.setStyleSheet("background-color: #0ea5e9; color: white; padding: 6px 14px; font-weight: bold; border-radius: 4px;")
+                btn_cancel.setStyleSheet("background-color: #444; color: white; padding: 6px 12px; border-radius: 4px;")
+                msg.exec_()
+                clicked = msg.clickedButton()
+                if clicked != btn_draw:
+                    return
+                if not values.get("target_pipelayer"):
+                    QMessageBox.warning(self, "No Target Pipelayer", "Please create a Design Pipelayer (without 'Have Digging') first to store this pipeline.")
+                    QMessageBox.warning(self, "No Target Pipelayer", "Please create an Urban or Design Pipelayer first to store this pipeline.")
+                    return
+                if not str(values.get("pipeline_name", "")).strip():
+                    values["pipeline_name"] = "Pipeline 1"
+                scope = "place_pipeline"
+            else:
+                msg.setText("<b>Apply configuration to all similar connected objects or only this object?</b>")
+                msg.setInformativeText(
+                    "• <b>Apply to All Similar</b>: Updates the default design parameters for all connected components of this category.<br>"
+                    "• <b>Only This Object</b>: Keeps other objects unchanged and applies this configuration only to this individual component."
+                )
+                btn_all = msg.addButton("Apply to All Similar", QMessageBox.YesRole)
+                btn_single = msg.addButton("Only This Object", QMessageBox.NoRole)
+                btn_cancel = msg.addButton("Cancel", QMessageBox.RejectRole)
 
-            btn_all.setStyleSheet("background-color: #1a73e8; color: white; padding: 6px 12px; font-weight: bold; border-radius: 4px;")
-            btn_single.setStyleSheet("background-color: #00897b; color: white; padding: 6px 12px; font-weight: bold; border-radius: 4px;")
-            btn_cancel.setStyleSheet("background-color: #444; color: white; border-radius: 4px;")
+                btn_all.setStyleSheet("background-color: #1a73e8; color: white; padding: 6px 12px; font-weight: bold; border-radius: 4px;")
+                btn_single.setStyleSheet("background-color: #00897b; color: white; padding: 6px 12px; font-weight: bold; border-radius: 4px;")
+                btn_cancel.setStyleSheet("background-color: #444; color: white; border-radius: 4px;")
 
-            msg.exec_()
-            clicked = msg.clickedButton()
-            if clicked == btn_cancel:
-                return
+                msg.exec_()
+                clicked = msg.clickedButton()
+                if clicked == btn_cancel:
+                    return
 
-            scope = "all" if clicked == btn_all else "single"
+                scope = "all" if clicked == btn_all else "single"
+            # // VEDANT CHANGE pipeline_line_draw_scope_option END | 30-11-2026 10:31
 
         self.result_data = {
             "scope": scope,
@@ -4605,16 +5088,29 @@ class AddDrainageSystemDialog(QDialog):
             cand_dirs.append(os.path.join(r"C:\3D_Tool\user", user_id, "road", ws_name, pipelayer_name))
         for p_dir in cand_dirs:
             if os.path.exists(p_dir):
-                for cfg_cand in ["pipeline_material_config.json", "design_layer_config.txt"]:
+                # VEDANT CHANGE fix_highway_vs_urban_pipelayer_detection START | 30-11-2026 09:55 inspect both config files so explicit urban or design_digging always hides road placement reference
+                found_highway = False
+                for cfg_cand in ["design_layer_config.txt", "pipeline_material_config.json"]:
                     cf_p = os.path.join(p_dir, cfg_cand)
                     if os.path.exists(cf_p) and os.path.getsize(cf_p) > 0:
                         try:
                             with open(cf_p, 'r', encoding='utf-8') as cf:
                                 dj = json.load(cf)
-                            if str(dj.get("pipeline_domain", "")).lower() == "urban" or str(dj.get("pipeline_type", "")).lower() == "urban" or str(dj.get("selected_design_layer", "")).strip().lower() in ["none", ""]:
+                            _dom = str(dj.get("pipeline_domain", "")).strip().lower()
+                            _ptype = str(dj.get("pipeline_type", "")).strip().lower()
+                            _ref_mode = str(dj.get("pipeline_reference_mode", "")).strip().lower()
+                            _des_ref = str(dj.get("selected_design_layer") or dj.get("pipeline_design_layer") or "").strip().lower()
+                            if _dom == "urban" or _ptype == "urban" or _ref_mode == "design_digging":
+                                return True
+                            if _dom == "highway" and _des_ref not in ("", "none", "null"):
+                                found_highway = True
+                            elif _des_ref in ("", "none", "null") and not found_highway:
                                 return True
                         except Exception:
                             pass
+                if found_highway:
+                    return False
+                # // VEDANT CHANGE fix_highway_vs_urban_pipelayer_detection END | 30-11-2026 09:55
         return False
 
     def _on_pipelayer_changed(self, index=0):
@@ -4826,26 +5322,34 @@ class DrainageAssetsLibraryDialog(QDialog):
     # Track is_edit_mode to enforce whole-series direct application when opened via Edit button
     # ===== VEDANT CHANGE enable_add_angle_and_branch_pipe_connection START | 05-11-2026 15:10 =====
     # Support is_angle_mode to pre-filter assets library to Pipe Angles & Fittings and allow direct angle branch connection
-    def __init__(self, parent=None, target_slot=None, is_edit_mode=False, is_angle_mode=False, *args, **kwargs):
+    # VEDANT CHANGE pipeline_saddle_assets_library_picker START | 01-12-2026 15:47 support is_saddle_mode to pick a Pipe Support & Stand directly from Assets Library
+    def __init__(self, parent=None, target_slot=None, is_edit_mode=False, is_angle_mode=False, is_saddle_mode=False, *args, **kwargs):
         super().__init__(parent)
         self.setWindowTitle("Assets Library - 3D Bharat")
         self.setModal(True)
         self.target_slot = None
         self.is_edit_mode = is_edit_mode
         self.is_angle_mode = is_angle_mode
+        self.is_saddle_mode = is_saddle_mode
         self.config_result = None
 
         self.current_domain = "Road"
-        if self.is_angle_mode:
+        if self.is_saddle_mode:
+            self.current_category = "Pipe Supports & Stands"
+            self.setWindowTitle("Assets Library - Select Pipe Saddle / Support")
+        elif self.is_angle_mode:
             self.current_category = "Pipe Angles & Fittings"
             self.setWindowTitle("Assets Library - Select Pipe Angle / Fitting")
         else:
             self.current_category = "All Categories"
         self.search_filter = ""
-        if self.is_angle_mode:
+        if self.is_saddle_mode:
+            self.selected_asset = next((a for a in DRAINAGE_ASSETS_DATA if a.get('category') == 'Pipe Supports & Stands'), (DRAINAGE_ASSETS_DATA[0] if DRAINAGE_ASSETS_DATA else None))
+        elif self.is_angle_mode:
             self.selected_asset = next((a for a in DRAINAGE_ASSETS_DATA if a.get('category') == 'Pipe Angles & Fittings'), (DRAINAGE_ASSETS_DATA[0] if DRAINAGE_ASSETS_DATA else None))
         else:
             self.selected_asset = DRAINAGE_ASSETS_DATA[0] if DRAINAGE_ASSETS_DATA else None
+        # // VEDANT CHANGE pipeline_saddle_assets_library_picker END | 01-12-2026 15:47
         self.card_widgets = []
 
         if target_slot is not None:
@@ -5101,6 +5605,9 @@ class DrainageAssetsLibraryDialog(QDialog):
             # Add Pipe Angles & Fittings category to visual library sidebar
             ("Pipe Angles & Fittings", "📐", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Pipe Angles & Fittings'), False, True),
             # ===== VEDANT CHANGE enable_add_angle_and_branch_pipe_connection END | 05-11-2026 15:10 =====
+            # VEDANT CHANGE pipe_support_stands_assets_library START | 30-11-2026 17:05 add Pipe Supports & Stands category
+            ("Pipe Supports & Stands", "🛠️", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Pipe Supports & Stands'), False, True),
+            # // VEDANT CHANGE pipe_support_stands_assets_library END | 30-11-2026 17:05
             ("Surface Inlets & Mouths", "🕳️", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Surface Inlets & Mouths'), False, True),
             ("Chutes & Outfalls", "⛰️", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Chutes & Outfalls'), False, True),
             ("Beddings & Foundations", "🏗️", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Beddings & Foundations'), False, True),
@@ -5814,7 +6321,11 @@ class DrainageAssetsLibraryDialog(QDialog):
             w.setText(friendly_info.get(key, "—"))
         # ===== VEDANT CHANGE direct_add_default_drainage_system START | 11-11-2026 16:15 update inspector button text =====
         if hasattr(self, 'configure_btn') and self.configure_btn:
-            if self.selected_asset and (self.selected_asset.get("category") == "Drainage Systems & Pipelines" or self.selected_asset.get("is_system_asset")):
+            # VEDANT CHANGE pipeline_saddle_assets_library_picker START | 01-12-2026 15:47 saddle selection button text
+            if getattr(self, 'is_saddle_mode', False):
+                self.configure_btn.setText("🔩 Select Saddle Asset")
+            elif self.selected_asset and (self.selected_asset.get("category") == "Drainage Systems & Pipelines" or self.selected_asset.get("is_system_asset")):
+            # // VEDANT CHANGE pipeline_saddle_assets_library_picker END | 01-12-2026 15:47
                 self.configure_btn.setText("🌐 Add System to Design...")
             elif self.selected_asset and (self.selected_asset.get("category") == "Pipe Angles & Fittings" or getattr(self, 'is_angle_mode', False)):
                 self.configure_btn.setText("📐 Connect Angle & Branch Pipe...")
@@ -5830,6 +6341,18 @@ class DrainageAssetsLibraryDialog(QDialog):
     def _on_configure_clicked(self):
         if not self.selected_asset:
             return
+        # VEDANT CHANGE pipeline_saddle_assets_library_picker START | 01-12-2026 15:35 return selected saddle asset directly without extra popup
+        if getattr(self, 'is_saddle_mode', False):
+            self.config_result = {
+                "asset_id": str(self.selected_asset.get("id") or "DR-SUP-001"),
+                "asset_name": str(self.selected_asset.get("name") or ""),
+                "material": str(self.selected_asset.get("material") or ""),
+                "earth_cover": str(self.selected_asset.get("earth_cover") or ""),
+                "bedding": str(self.selected_asset.get("bedding") or ""),
+            }
+            self.accept()
+            return
+        # // VEDANT CHANGE pipeline_saddle_assets_library_picker END | 01-12-2026 15:35
         forced_scope = "all" if getattr(self, 'is_edit_mode', False) else None
 
         curr_cfg = {}
@@ -5886,6 +6409,14 @@ class DrainageAssetsLibraryDialog(QDialog):
             self.config_result = cfg_dlg.result_data
             self.accept()
             p = self.parent()
+            # VEDANT CHANGE pipeline_line_draw_cursor_mode START | 30-11-2026 10:20 start pipeline line drawing cursor mode on parent viewer
+            if self.config_result.get("scope") == "place_pipeline":
+                while p and not hasattr(p, 'start_pipeline_line_mode'):
+                    p = getattr(p, 'parent', lambda: None)()
+                if p and hasattr(p, 'start_pipeline_line_mode'):
+                    p.start_pipeline_line_mode(self.config_result)
+                return
+            # // VEDANT CHANGE pipeline_line_draw_cursor_mode END | 30-11-2026 10:20
             if p and hasattr(p, 'apply_asset_configuration'):
                 p.apply_asset_configuration(self.config_result)
             elif p and hasattr(p, 'open_drainage_culvert_dialog'):
@@ -6947,6 +7478,263 @@ def _make_pipe_clip(r_out):
     app.Update()
     return app.GetOutput()
 
+
+# VEDANT CHANGE pipe_support_stands_assets_library START | 30-11-2026 17:05 high-detail real-life 3D polydata builders for 5 Pipe Support & Stand assets
+def _color_pd(pd, rgb):
+    import vtk
+    colors = vtk.vtkUnsignedCharArray()
+    colors.SetNumberOfComponents(3)
+    colors.SetName("Colors")
+    n_cells = pd.GetNumberOfCells()
+    r, g, b = int(rgb[0]), int(rgb[1]), int(rgb[2])
+    for _ in range(n_cells):
+        colors.InsertNextTypedTuple((r, g, b))
+    pd.GetCellData().SetScalars(colors)
+    return pd
+
+
+def _make_arc_shell(r_in, r_out, width_x, theta_start_deg, theta_end_deg, n_seg=24):
+    import vtk
+    import numpy as np
+    pts = vtk.vtkPoints()
+    polys = vtk.vtkCellArray()
+    hw = float(width_x) / 2.0
+    angles = np.linspace(np.radians(theta_start_deg), np.radians(theta_end_deg), n_seg + 1)
+    for a in angles:
+        ca, sa = np.cos(a), np.sin(a)
+        pts.InsertNextPoint(-hw, float(r_out * ca), float(r_out * sa))
+        pts.InsertNextPoint(hw, float(r_out * ca), float(r_out * sa))
+        pts.InsertNextPoint(hw, float(r_in * ca), float(r_in * sa))
+        pts.InsertNextPoint(-hw, float(r_in * ca), float(r_in * sa))
+
+    def add_q(i0, i1, i2, i3):
+        q = vtk.vtkQuad()
+        q.GetPointIds().SetId(0, i0)
+        q.GetPointIds().SetId(1, i1)
+        q.GetPointIds().SetId(2, i2)
+        q.GetPointIds().SetId(3, i3)
+        polys.InsertNextCell(q)
+
+    for i in range(n_seg):
+        b0 = i * 4
+        b1 = (i + 1) * 4
+        add_q(b0, b0 + 1, b1 + 1, b1)         # Outer arc
+        add_q(b0 + 2, b0 + 3, b1 + 3, b1 + 2) # Inner arc
+        add_q(b0 + 3, b0, b1, b1 + 3)         # -X side
+        add_q(b0 + 1, b0 + 2, b1 + 2, b1 + 1) # +X side
+    add_q(0, 3, 2, 1)
+    e = n_seg * 4
+    add_q(e, e + 1, e + 2, e + 3)
+
+    pd = vtk.vtkPolyData()
+    pd.SetPoints(pts)
+    pd.SetPolys(polys)
+    return pd
+
+
+def _make_u_bolt_tube(r_arc, r_rod, theta_start_deg=0.0, theta_end_deg=180.0, x_off=0.0, n_arc=24, n_cir=12):
+    import vtk
+    import numpy as np
+    pts = vtk.vtkPoints()
+    polys = vtk.vtkCellArray()
+    arc_angs = np.linspace(np.radians(theta_start_deg), np.radians(theta_end_deg), n_arc + 1)
+    cir_angs = np.linspace(0.0, 2.0 * np.pi, n_cir, endpoint=False)
+    for ta in arc_angs:
+        cy = r_arc * np.cos(ta)
+        cz = r_arc * np.sin(ta)
+        ny = np.cos(ta)
+        nz = np.sin(ta)
+        for ca in cir_angs:
+            px = x_off + r_rod * np.cos(ca)
+            py = cy + r_rod * np.sin(ca) * ny
+            pz = cz + r_rod * np.sin(ca) * nz
+            pts.InsertNextPoint(float(px), float(py), float(pz))
+    for i in range(n_arc):
+        for j in range(n_cir):
+            jn = (j + 1) % n_cir
+            p0 = i * n_cir + j
+            p1 = i * n_cir + jn
+            p2 = (i + 1) * n_cir + jn
+            p3 = (i + 1) * n_cir + j
+            q = vtk.vtkQuad()
+            q.GetPointIds().SetId(0, p0)
+            q.GetPointIds().SetId(1, p1)
+            q.GetPointIds().SetId(2, p2)
+            q.GetPointIds().SetId(3, p3)
+            polys.InsertNextCell(q)
+    pd = vtk.vtkPolyData()
+    pd.SetPoints(pts)
+    pd.SetPolys(polys)
+    return pd
+
+
+def _make_pipe_support_stand(aid, r_out, ev):
+    import vtk
+    import numpy as np
+    app = vtk.vtkAppendPolyData()
+
+    stand_h = max(0.20, float(ev.get('stand_height_m', max(0.45, r_out * 1.45))))
+    base_w = max(r_out * 1.5, float(ev.get('base_width_m', max(0.36, r_out * 1.75))))
+    t_base = max(0.018, base_w * 0.055)
+    cradle_w = max(0.14, min(0.42, r_out * 0.90))
+    t_saddle = max(0.012, r_out * 0.045)
+    t_liner = max(0.008, r_out * 0.028)
+
+    z_pipe_bot = -r_out
+    z_base_bot = z_pipe_bot - stand_h
+    z_base_top = z_base_bot + t_base
+
+    c_galv = (186, 195, 205)      # Hot-dip galvanized steel
+    c_steel = (92, 102, 114)      # Structural dark steel
+    c_rubber = (28, 30, 34)       # Black rubber / FRP liner
+    c_thread = (158, 166, 176)    # Threaded steel shaft
+    c_iron = (54, 58, 64)         # Cast-iron rollers / heavy hardware
+    c_brass = (188, 152, 78)      # Adjusting hex collar / nut
+
+    def add(pd_part, rgb):
+        app.AddInputData(_color_pd(pd_part, rgb))
+
+    # 1. Square Base Plate + 4 Corner Anchor Bolts (common to all 5 stands)
+    add(_make_box(base_w, base_w, t_base, offset=(0.0, 0.0, z_base_bot + t_base * 0.5)), c_galv)
+    bolt_off = base_w * 0.36
+    r_bolt = max(0.012, base_w * 0.042)
+    for bx in (-bolt_off, bolt_off):
+        for by in (-bolt_off, bolt_off):
+            add(_make_cyl(r_bolt * 1.35, t_base * 0.45, 'z', offset=(bx, by, z_base_top + t_base * 0.22), res=16), c_steel)
+            add(_make_cyl(r_bolt, t_base * 1.15, 'z', offset=(bx, by, z_base_top + t_base * 0.65), res=6), c_iron)
+
+    # 2. Vertical Column: Fixed Stanchion vs Adjustable Threaded Column
+    r_sleeve = max(0.032, base_w * 0.13)
+    if aid == 'DR-SUP-005':
+        # Fixed (Non-Adjustable) Welded Pipe Stanchion + 4 Base Gusset Fins
+        col_h = max(0.10, (z_pipe_bot - t_saddle) - z_base_top)
+        add(_make_cyl(r_sleeve * 0.92, col_h, 'z', offset=(0.0, 0.0, z_base_top + col_h * 0.5), res=24), c_galv)
+        gus_h = min(col_h * 0.45, base_w * 0.26)
+        gus_w = base_w * 0.18
+        gus_t = max(0.010, r_sleeve * 0.25)
+        for gx, gy, lx, ly in (
+            (r_sleeve + gus_w * 0.45, 0.0, gus_w, gus_t),
+            (-(r_sleeve + gus_w * 0.45), 0.0, gus_w, gus_t),
+            (0.0, r_sleeve + gus_w * 0.45, gus_t, gus_w),
+            (0.0, -(r_sleeve + gus_w * 0.45), gus_t, gus_w),
+        ):
+            add(_make_box(lx, ly, gus_h, offset=(gx, gy, z_base_top + gus_h * 0.5)), c_steel)
+    else:
+        # Outer guide sleeve + collar + threaded center column + adjusting hex nut
+        z_head_bot = z_pipe_bot - t_saddle - (r_out * 0.14 if aid == 'DR-SUP-004' else t_liner)
+        total_col = max(0.12, z_head_bot - z_base_top)
+        sleeve_h = total_col * 0.54
+        add(_make_cyl(r_sleeve, sleeve_h, 'z', offset=(0.0, 0.0, z_base_top + sleeve_h * 0.5), res=24), c_galv)
+        # Base weld flange ring
+        add(_make_cyl(r_sleeve * 1.28, t_base * 0.7, 'z', offset=(0.0, 0.0, z_base_top + t_base * 0.35), res=24), c_steel)
+        # Threaded center rod
+        r_rod = r_sleeve * 0.62
+        rod_h = total_col * 0.60
+        z_rod_bot = z_base_top + sleeve_h * 0.85
+        add(_make_cyl(r_rod, rod_h, 'z', offset=(0.0, 0.0, z_rod_bot + rod_h * 0.5), res=20), c_thread)
+        # Visible thread rings along exposed portion of center column
+        z_thr_start = z_base_top + sleeve_h + t_base * 0.9
+        z_thr_end = z_head_bot - 0.01
+        if z_thr_end > z_thr_start + 0.02:
+            n_thr = max(4, min(14, int((z_thr_end - z_thr_start) / max(0.015, r_rod * 0.55))))
+            for ti in range(n_thr):
+                zt = z_thr_start + (ti + 0.5) * (z_thr_end - z_thr_start) / n_thr
+                add(_make_cyl(r_rod * 1.12, max(0.006, r_rod * 0.22), 'z', offset=(0.0, 0.0, zt), res=16), c_steel)
+        # Adjusting Hex Nut + Locking Handle at sleeve top
+        z_nut = z_base_top + sleeve_h
+        add(_make_cyl(r_sleeve * 1.35, max(0.025, r_sleeve * 0.75), 'z', offset=(0.0, 0.0, z_nut), res=6), c_brass)
+        add(_make_cyl(r_rod * 0.35, r_sleeve * 2.2, 'y', offset=(0.0, r_sleeve * 1.2, z_nut), res=10), c_steel)
+
+    # 3. Top Head / Cradle / Clamp / Rollers
+    if aid in ('DR-SUP-001', 'DR-SUP-002', 'DR-SUP-005'):
+        # Curved U-Shaped Saddle Cradle + Black Rubber/FRP Liner + Neck Stiffeners
+        r_liner_in = r_out * 1.005
+        r_liner_out = r_liner_in + t_liner
+        r_sad_in = r_liner_out
+        r_sad_out = r_sad_in + t_saddle
+        add(_make_arc_shell(r_sad_in, r_sad_out, cradle_w, -152.0, -28.0, n_seg=24), c_galv)
+        add(_make_arc_shell(r_liner_in, r_liner_out, cradle_w * 0.96, -148.0, -32.0, n_seg=24), c_rubber)
+        # Neck top plate & side gussets under saddle
+        add(_make_box(cradle_w * 0.85, r_out * 0.55, t_saddle * 1.1, offset=(0.0, 0.0, -r_sad_out - t_saddle * 0.45)), c_steel)
+        for sx in (-cradle_w * 0.32, cradle_w * 0.32):
+            add(_make_box(t_saddle * 0.9, r_out * 0.72, t_saddle * 1.6, offset=(sx, 0.0, -r_sad_out - t_saddle * 0.3)), c_steel)
+
+        if aid == 'DR-SUP-002':
+            # Mounting side ears + Over-pipe U-bolt / Top Strap + Hex Nuts
+            ear_y = r_sad_out * 1.08
+            ear_w = max(0.05, r_out * 0.28)
+            for sy in (-1.0, 1.0):
+                add(_make_box(cradle_w * 0.95, ear_w, t_saddle * 1.2, offset=(0.0, sy * (ear_y + ear_w * 0.35), 0.0)), c_galv)
+            r_ubolt_rod = max(0.009, r_out * 0.04)
+            r_ubolt_arc = r_out + r_ubolt_rod * 1.15
+            for bx in (-cradle_w * 0.28, cradle_w * 0.28):
+                add(_make_u_bolt_tube(r_ubolt_arc, r_ubolt_rod, -5.0, 185.0, x_off=bx, n_arc=24, n_cir=12), c_iron)
+                for sy in (-1.0, 1.0):
+                    leg_z = -t_saddle * 1.6
+                    add(_make_cyl(r_ubolt_rod, abs(leg_z) * 1.4, 'z', offset=(bx, sy * r_ubolt_arc, leg_z * 0.5), res=10), c_iron)
+                    add(_make_cyl(r_ubolt_rod * 1.8, r_ubolt_rod * 1.8, 'z', offset=(bx, sy * r_ubolt_arc, -t_saddle * 1.2), res=6), c_brass)
+
+    elif aid == 'DR-SUP-003':
+        # Full-Circle 2-Piece Bolted Clamp Stand (360° Ring + Neoprene Liner + Side Bolted Ears)
+        r_lin_in = r_out * 1.005
+        r_lin_out = r_lin_in + t_liner
+        r_cl_in = r_lin_out
+        r_cl_out = r_cl_in + t_saddle * 1.15
+        add(_make_arc_shell(r_lin_in, r_lin_out, cradle_w * 0.95, 0.0, 360.0, n_seg=32), c_rubber)
+        add(_make_arc_shell(r_cl_in, r_cl_out, cradle_w, -176.0, -4.0, n_seg=24), c_galv)
+        add(_make_arc_shell(r_cl_in, r_cl_out, cradle_w, 4.0, 176.0, n_seg=24), c_galv)
+        # Neck plate
+        add(_make_box(cradle_w * 0.85, r_out * 0.48, t_saddle * 1.2, offset=(0.0, 0.0, -r_cl_out - t_saddle * 0.45)), c_steel)
+        # Split clamping ears & horizontal bolts on ±Y
+        ear_w = max(0.05, r_out * 0.30)
+        for sy in (-1.0, 1.0):
+            ey = sy * (r_cl_out + ear_w * 0.40)
+            add(_make_box(cradle_w, ear_w, t_saddle * 1.1, offset=(0.0, ey, t_saddle * 0.8)), c_galv)
+            add(_make_box(cradle_w, ear_w, t_saddle * 1.1, offset=(0.0, ey, -t_saddle * 0.8)), c_galv)
+            for bx in (-cradle_w * 0.28, cradle_w * 0.28):
+                add(_make_cyl(max(0.009, r_out * 0.04), t_saddle * 4.2, 'z', offset=(bx, ey, 0.0), res=6), c_iron)
+                add(_make_cyl(max(0.015, r_out * 0.065), t_saddle * 1.2, 'z', offset=(bx, ey, t_saddle * 1.7), res=6), c_brass)
+
+    elif aid == 'DR-SUP-004':
+        # Pipe Roller Stand: Heavy Steel Yoke + Dual Angled Cast-Iron Rollers + Axle Pins
+        r_roller = max(0.045, r_out * 0.26)
+        roll_len = max(0.10, cradle_w * 0.72)
+        yoke_w = max(base_w * 0.95, r_out * 1.75)
+        z_yoke = -r_out - r_roller * 1.35
+        # Yoke cross-channel beam
+        add(_make_box(cradle_w * 0.95, yoke_w, t_saddle * 1.8, offset=(0.0, 0.0, z_yoke)), c_steel)
+        # Outer & inner upright bearing brackets + angled cast-iron rollers
+        for sy in (-1.0, 1.0):
+            # Angled roller resting tangent to pipe bottom-sides (±30 deg)
+            ang = np.radians(30.0)
+            rc_y = sy * (r_out + r_roller) * np.sin(ang)
+            rc_z = -(r_out + r_roller) * np.cos(ang)
+            # Build roller along Y, then tilt around X
+            r_cyl = _make_cyl(r_roller, roll_len, 'y', offset=(0.0, 0.0, 0.0), res=24)
+            tf = vtk.vtkTransform()
+            tf.PostMultiply()
+            tf.RotateX(-sy * 30.0)
+            tf.Translate(0.0, float(rc_y), float(rc_z))
+            tff = vtk.vtkTransformPolyDataFilter()
+            tff.SetInputData(r_cyl)
+            tff.SetTransform(tf)
+            tff.Update()
+            add(tff.GetOutput(), c_iron)
+            # Steel axle pin through roller
+            ax_cyl = _make_cyl(r_roller * 0.28, roll_len * 1.32, 'y', offset=(0.0, 0.0, 0.0), res=14)
+            tff2 = vtk.vtkTransformPolyDataFilter()
+            tff2.SetInputData(ax_cyl)
+            tff2.SetTransform(tf)
+            tff2.Update()
+            add(tff2.GetOutput(), c_brass)
+            # Side yoke upright bracket
+            add(_make_box(cradle_w * 0.70, t_saddle * 1.4, abs(rc_z - z_yoke) + r_roller * 0.5,
+                          offset=(0.0, sy * (yoke_w * 0.44), (rc_z + z_yoke) * 0.5)), c_galv)
+
+    app.Update()
+    return app.GetOutput()
+# // VEDANT CHANGE pipe_support_stands_assets_library END | 30-11-2026 17:05
+
 def create_branch_pipe_polydata(p_start, p_end, r_out, r_in, up=None):
     """Generate authentic hollow cylindrical branch pipe connecting from manhole port outwards."""
     import vtk
@@ -7939,6 +8727,13 @@ def create_library_asset_actor(asset_id, center, dir_tan, dir_perp, up, spec=Non
     elif aid == 'DR-BED-002': # First Class Granular Bedding (Type B)
         app.AddInputData(_make_box(L, 1.4, 0.22, offset=(0, 0, -r_out * 0.8)))
         color_rgb = (0.68, 0.62, 0.48)
+
+    # VEDANT CHANGE pipe_support_stands_assets_library START | 30-11-2026 17:05 wire 5 Pipe Support & Stand 3D actors
+    elif aid in ('DR-SUP-001', 'DR-SUP-002', 'DR-SUP-003', 'DR-SUP-004', 'DR-SUP-005'):
+        app.AddInputData(_make_pipe_support_stand(aid, r_out, ev))
+        color_rgb = (0.73, 0.76, 0.80)
+        amb, diff, spec_v, spec_pow = 0.32, 0.85, 0.55, 28.0
+    # // VEDANT CHANGE pipe_support_stands_assets_library END | 30-11-2026 17:05
 
     # 6. ROAD ASSETS & FURNITURE (RD-POL-001 to RD-MRK-001)
     elif aid == 'RD-POL-001': # Octagonal Street Light Pole

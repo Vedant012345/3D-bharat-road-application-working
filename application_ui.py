@@ -7,6 +7,7 @@ from PyQt5.QtWidgets import (
     
 )
 from PyQt5.QtCore import Qt, QByteArray, QSize, QRectF, QTimer, QPoint, QEvent, QPropertyAnimation, QEasingCurve, QRect, QParallelAnimationGroup
+from datetime import datetime, timedelta
 from PyQt5.QtGui import QPixmap, QPainter, QIcon, QFont, QDoubleValidator, QCursor, QColor, QRegion, QPen, QBrush, QPainterPath
 import os
 from utils import resource_path
@@ -26,6 +27,128 @@ from vtkmodules.vtkCommonColor import vtkNamedColors
 from digging_point import DiggingPointInput
 from API import WorksheetAPI
 from dialogs import ShareWithBuddiesDialog, ExpandingRoadDialog
+
+# ===== VEDANT CHANGE bridge_ui_user_profile_card START | 25-11-2026 10:42 add Bridge UserProfileCard UI =====
+class UserProfileCard(QWidget):
+    """Floating user profile card shown when avatar button is clicked."""
+    def __init__(self, parent=None):
+        super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setFixedWidth(280)
+        self.setStyleSheet("""
+            UserProfileCard {
+                background: #ffffff;
+                border: 1px solid #e0e0e0;
+                border-radius: 12px;
+            }
+        """)
+        from PyQt5.QtWidgets import QGraphicsDropShadowEffect
+        shadow = QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(20)
+        shadow.setColor(QColor(0, 0, 0, 60))
+        shadow.setOffset(0, 4)
+        self.setGraphicsEffect(shadow)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        header = QFrame()
+        header.setFixedHeight(70)
+        header.setStyleSheet("background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #3f51b5,stop:1 #5c6bc0); border-radius: 12px 12px 0 0;")
+        h_lay = QHBoxLayout(header)
+        h_lay.setContentsMargins(15, 10, 15, 10)
+
+        self.avatar_lbl = QLabel("👤")
+        self.avatar_lbl.setStyleSheet("font-size: 32px; background: transparent; border: none;")
+        h_lay.addWidget(self.avatar_lbl)
+
+        name_col = QVBoxLayout()
+        self.name_lbl = QLabel("User")
+        self.name_lbl.setStyleSheet("color: white; font-weight: bold; font-size: 14px; background: transparent; border: none;")
+        self.role_lbl = QLabel("Student")
+        self.role_lbl.setStyleSheet("color: rgba(255,255,255,0.75); font-size: 11px; background: transparent; border: none;")
+        name_col.addWidget(self.name_lbl)
+        name_col.addWidget(self.role_lbl)
+        h_lay.addLayout(name_col)
+        layout.addWidget(header)
+
+        info_frame = QFrame()
+        info_frame.setStyleSheet("background: white; border: none;")
+        info_lay = QVBoxLayout(info_frame)
+        info_lay.setContentsMargins(15, 12, 15, 8)
+        info_lay.setSpacing(8)
+
+        self.email_row = self._row("📧", "email@example.com")
+        self.expiry_row = self._row("📅", "License: --")
+        info_lay.addLayout(self.email_row[0])
+        info_lay.addLayout(self.expiry_row[0])
+        layout.addWidget(info_frame)
+
+        div = QFrame()
+        div.setFrameShape(QFrame.HLine)
+        div.setStyleSheet("color: #eeeeee;")
+        layout.addWidget(div)
+
+        logout_container = QFrame()
+        logout_container.setStyleSheet("background: #fafafa; border-radius: 0 0 12px 12px;")
+        logout_lay = QVBoxLayout(logout_container)
+        logout_lay.setContentsMargins(10, 6, 10, 8)
+        logout_lay.setAlignment(Qt.AlignCenter)
+
+        self.logout_btn = QPushButton("🚪  Logout")
+        self.logout_btn.setFixedSize(110, 28)
+        self.logout_btn.setCursor(Qt.PointingHandCursor)
+        self.logout_btn.setToolTip("Logout")
+        logout_icon_path = resource_path(os.path.join("data", "logout_pill.png"))
+        if os.path.exists(logout_icon_path):
+            self.logout_btn.setText("")
+            self.logout_btn.setFixedSize(88, 28)
+            self.logout_btn.setIcon(QIcon(logout_icon_path))
+            self.logout_btn.setIconSize(QSize(84, 27))
+        self.logout_btn.setStyleSheet("""
+            QPushButton {
+                background: transparent;
+                border: none;
+                border-radius: 14px;
+                color: #c62828;
+                font-weight: bold;
+                font-size: 12px;
+            }
+            QPushButton:hover {
+                background: rgba(209, 79, 79, 0.12);
+            }
+            QPushButton:pressed {
+                background: rgba(209, 79, 79, 0.25);
+            }
+        """)
+        logout_lay.addWidget(self.logout_btn, alignment=Qt.AlignCenter)
+        layout.addWidget(logout_container)
+
+    def _row(self, icon, text):
+        row = QHBoxLayout()
+        icon_lbl = QLabel(icon)
+        icon_lbl.setFixedWidth(22)
+        icon_lbl.setStyleSheet("font-size: 14px; background: transparent; border: none;")
+        val_lbl = QLabel(text)
+        val_lbl.setStyleSheet("font-size: 12px; color: #444; background: transparent; border: none;")
+        val_lbl.setWordWrap(True)
+        row.addWidget(icon_lbl)
+        row.addWidget(val_lbl)
+        return row, val_lbl
+
+    def update_info(self, name, email, expiry_date_str):
+        self.name_lbl.setText(name)
+        self.email_row[1].setText(email)
+        self.expiry_row[1].setText(f"License Expires: {expiry_date_str}")
+        try:
+            exp = datetime.strptime(expiry_date_str, "%d %b %Y")
+            days_left = (exp - datetime.now()).days
+            color = "#e53935" if days_left <= 7 else "#2e7d32"
+            self.expiry_row[1].setStyleSheet(f"font-size: 12px; font-weight: bold; color: {color}; background: transparent; border: none;")
+        except Exception:
+            pass
+# ===== VEDANT CHANGE bridge_ui_user_profile_card END | 25-11-2026 10:42 =====
 # =====================================================================================================================================
 #                                               ***  CLASS - Start Page ***
 # =====================================================================================================================================
@@ -455,118 +578,344 @@ class ApplicationUI(QMainWindow):
         self.setWindowTitle('3D Bharat Design & Measurement Tool')
         self.setWindowIcon(QIcon(resource_path(os.path.join("data", "MI_logo.png"))))
         self.setGeometry(100, 100, 1200, 800)
-        
+        # ===== VEDANT CHANGE bridge_ui_titlebar_and_ribbon START | 25-11-2026 10:42 adopt Bridge frameless title bar and dark ribbon =====
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
+        self._drag_pos = None
+
         # Main vertical layout for the entire window
         main_layout = QVBoxLayout()
         main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(2)
-        
+        main_layout.setSpacing(0)
+
+        # Custom Title Bar (Bridge UI style)
+        title_bar = QFrame()
+        title_bar.setObjectName("CustomTitleBar")
+        title_bar.setFixedHeight(40)
+        title_bar.setStyleSheet("""
+            QFrame#CustomTitleBar {
+                background: #ffffff;
+                border: none;
+                border-bottom: 1px solid #e0e0e0;
+            }
+            QPushButton {
+                background: transparent; color: #263238; border: none;
+                font-size: 14px; padding: 0 10px;
+            }
+            QPushButton:hover#btn_min   { background: #f0f0f0; }
+            QPushButton:hover#btn_max   { background: #f0f0f0; }
+            QPushButton:hover#btn_close { background: #e53935; color: white; }
+            QPushButton:pressed#btn_min { background: #e0e0e0; }
+            QPushButton:pressed#btn_max { background: #e0e0e0; }
+            QPushButton:pressed#btn_close { background: #c62828; color: white; }
+        """)
+        tb_layout = QHBoxLayout(title_bar)
+        tb_layout.setContentsMargins(10, 0, 0, 0)
+        tb_layout.setSpacing(0)
+
+        tb_icon = QLabel()
+        tb_logo_path = resource_path(os.path.join("data", "3D Bharat logo.png"))
+        if os.path.exists(tb_logo_path):
+            pix = QPixmap(tb_logo_path).scaled(30, 30, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            tb_icon.setPixmap(pix)
+        tb_icon.setStyleSheet("background:transparent; border:none; margin-right:8px;")
+        tb_layout.addWidget(tb_icon)
+
+        tb_title = QLabel("3D Bharat Road Design Tool")
+        tb_title.setStyleSheet("color:#1a237e; font-size:15px; font-weight:bold; background:transparent; border:none;")
+        tb_layout.addWidget(tb_title)
+
+        tb_layout.addStretch()
+
+        # Compact Earnings pill in title bar (preserves Road earning_frame feature)
+        self.earning_frame = QFrame()
+        self.earning_frame.setFixedHeight(28)
+        self.earning_frame.setCursor(Qt.PointingHandCursor)
+        self.earning_frame.setToolTip("My Earnings — Click for details")
+        self.earning_frame.setStyleSheet("""
+            QFrame {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #e8f5e9, stop:1 #f1f8e9);
+                border: 1px solid #81c784;
+                border-radius: 14px;
+                padding: 0 8px;
+                margin-right: 10px;
+            }
+            QFrame:hover {
+                background: #c8e6c9;
+                border-color: #4caf50;
+            }
+            QLabel {
+                background: transparent;
+                border: none;
+                color: #1b5e20;
+                font-family: "Segoe UI", Arial, sans-serif;
+                font-size: 12px;
+                font-weight: bold;
+            }
+        """)
+        earning_layout = QHBoxLayout(self.earning_frame)
+        earning_layout.setContentsMargins(6, 0, 6, 0)
+        earning_layout.setSpacing(5)
+        top_earning_label = QLabel("💰 Earnings:")
+        amount_label = QLabel("$ 20.20")
+        earning_layout.addWidget(top_earning_label)
+        earning_layout.addWidget(amount_label)
+        self.earning_frame.mousePressEvent = self.show_how_to_earn_dialog
+        tb_layout.addWidget(self.earning_frame)
+
+        # User Profile Card + Avatar Button (Bridge UI style)
+        self.user_profile_card = UserProfileCard(self)
+        self.user_profile_card.logout_btn.clicked.connect(self.close)
+        self.user_profile_card.hide()
+
+        self.user_menu_btn = QPushButton("👤")
+        self.user_menu_btn.setObjectName("user_menu_btn")
+        self.user_menu_btn.setFixedSize(30, 30)
+        self.user_menu_btn.setToolTip("My Profile")
+        self.user_menu_btn.setCursor(Qt.PointingHandCursor)
+        self.user_menu_btn.setStyleSheet("""
+            QPushButton {
+                background: #3f51b5; color: white;
+                font-size: 13px; font-weight: bold;
+                border: 2px solid #e8eaf6;
+                border-radius: 15px; padding: 0;
+            }
+            QPushButton:hover { background: #303f9f; border-color: #3f51b5; }
+        """)
+
+        def _toggle_profile_card():
+            if self.user_profile_card.isVisible():
+                self.user_profile_card.hide()
+            else:
+                btn_pos = self.user_menu_btn.mapToGlobal(QPoint(0, self.user_menu_btn.height() + 4))
+                card_x = btn_pos.x() - self.user_profile_card.width() + self.user_menu_btn.width()
+                self.user_profile_card.move(card_x, btn_pos.y())
+                self.user_profile_card.show()
+                self.user_profile_card.raise_()
+
+        self.user_menu_btn.clicked.connect(_toggle_profile_card)
+        tb_layout.addWidget(self.user_menu_btn)
+
+        sep = QFrame()
+        sep.setFixedWidth(10)
+        sep.setStyleSheet("background:transparent; border:none;")
+        tb_layout.addWidget(sep)
+
+        btn_min = QPushButton("─")
+        btn_min.setObjectName("btn_min")
+        btn_min.setFixedSize(46, 40)
+        btn_min.clicked.connect(self.showMinimized)
+
+        self._is_maximized = False
+        btn_max = QPushButton("□")
+        btn_max.setObjectName("btn_max")
+        btn_max.setFixedSize(46, 40)
+
+        def _toggle_max():
+            if self._is_maximized:
+                self.showNormal()
+                btn_max.setText("□")
+            else:
+                self.showMaximized()
+                btn_max.setText("❐")
+            self._is_maximized = not self._is_maximized
+
+        btn_max.clicked.connect(_toggle_max)
+
+        btn_close = QPushButton("✕")
+        btn_close.setObjectName("btn_close")
+        btn_close.setFixedSize(46, 40)
+        btn_close.clicked.connect(self.close)
+
+        for b in (btn_min, btn_max, btn_close):
+            b.setStyleSheet(b.styleSheet())
+            tb_layout.addWidget(b)
+
+        title_bar.mousePressEvent = self._tb_mouse_press
+        title_bar.mouseMoveEvent = self._tb_mouse_move
+        title_bar.mouseDoubleClickEvent = lambda e: _toggle_max()
+
+        self.title_bar = title_bar
+        main_layout.addWidget(title_bar)
+
         # -----------------------------------------------------------------
-        # TOP SECTION – Toolbar
+        # TOP SECTION – Ribbon Tab Bar (Bridge UI Style)
         # ------------------------------------------------------------------
         top_section = QFrame()
-        top_section.setFrameStyle(QFrame.Box | QFrame.Raised)
-        top_section.setFixedHeight(80)
+        top_section.setObjectName("TopSection")
+        top_section.setFixedHeight(34)
         top_section.setStyleSheet("""
-            QFrame {
-                border: 3px solid #8F8F8F;
-                border-radius: 10px;
-                background-color: #8FBFEF;
-                margin-left: 3px;
-                margin-right: 3px;
+            QFrame#TopSection {
+                background-color: #262e38;
+                border: none;
+                border-bottom: 1px solid #1c222a;
             }
         """)
         top_layout = QHBoxLayout(top_section)
-        # ===== VEDANT CHANGE menubar_shift_right_and_cover_space START | 17-10-2026 =====
-        # Spacing and margins adjusted to shift menubar options rightward and cover empty space
-        top_layout.setContentsMargins(15, 5, 8, 5)
-        top_layout.setSpacing(10)
-        # ===== VEDANT CHANGE menubar_shift_right_and_cover_space END | 17-10-2026 =====
-        top_layout.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        top_layout.setContentsMargins(6, 3, 6, 3)
+        top_layout.setSpacing(4)
+        top_layout.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
 
-        # Logo instead of hamburger menu
-        top_logo = QLabel()
-        logo_path = resource_path(os.path.join("data", "3D Bharat logo.png"))
-        if os.path.exists(logo_path):
-            logo_pixmap = QPixmap(logo_path)
-            # ===== VEDANT CHANGE user_profile_and_assets_toolbar START | 06-10-2026 =====
-            scaled_logo = logo_pixmap.scaled(80, 80, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            # ===== VEDANT CHANGE user_profile_and_assets_toolbar END | 06-10-2026 =====
-            top_logo.setPixmap(scaled_logo)
-        top_logo.setStyleSheet("background: transparent; border:None;")
-        top_layout.addWidget(top_logo)
+        tab_btn_style = """
+            QPushButton {
+                background: transparent;
+                color: #d2d8e0;
+                border: none;
+                border-radius: 2px;
+                padding: 0 10px;
+                font-size: 12px;
+                font-weight: bold;
+                min-height: 26px;
+                max-height: 26px;
+            }
+            QPushButton:hover {
+                background-color: #374251;
+                color: #ffffff;
+            }
+            QPushButton:checked {
+                background-color: #1a2029;
+                color: #ffffff;
+                border-bottom: 2px solid #0078d4;
+            }
+            QPushButton:pressed {
+                background-color: #141920;
+            }
+        """
+        self.tab_btn_style = tab_btn_style
+
+        # Left Panel Toggle Button (green arrow button at far left)
+        self.left_panel_toggle_btn = QToolButton(top_section)
+        self.left_panel_toggle_btn.setFixedSize(36, 24)
+        self.left_panel_toggle_btn.setText("▶")
+        self.left_panel_toggle_btn.setCursor(Qt.PointingHandCursor)
+        self.left_panel_toggle_btn.setStyleSheet("""
+            QToolButton {
+                background-color: #28a745;
+                border: none;
+                border-radius: 3px;
+                color: white;
+                font-weight: bold;
+                font-size: 14px;
+            }
+            QToolButton:hover { background-color: #218838; }
+            QToolButton:pressed { background-color: #1e7e34; }
+            QToolTip {
+                background-color: #fffacd;
+                color: black;
+                border: 1px solid gray;
+                padding: 4px;
+                border-radius: 3px;
+                font-weight: bold;
+                font-size: 12px;
+            }
+        """)
+        self.left_panel_toggle_btn.setToolTip("Open Left Panel")
+        self.left_panel_toggle_btn.clicked.connect(self.toggle_left_panel)
+        top_layout.addWidget(self.left_panel_toggle_btn)
+
         # ------------------------------------------------------------------
-        # Helper: create a button with dropdown (New / Existing)
+        # Helper: create a ribbon tab button with white popup dropdown
         # ------------------------------------------------------------------
-        def create_dropdown_button(text, emoji, width=125):
-            btn = QPushButton(f"{emoji} {text}")
-            btn.setFixedWidth(width)
-            btn.setFixedHeight(65)
+        def create_dropdown_button(text, emoji="", width=None, options=None):
+            clean_text = text.replace("\n", "").strip()
+            btn = QPushButton(clean_text)
+            btn.setFixedHeight(28)
             btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setStyleSheet(tab_btn_style)
 
-            # Dropdown widget (the little box that appears below)
             dropdown = QWidget()
             dropdown.setWindowFlags(Qt.Popup)
             dropdown_layout = QVBoxLayout(dropdown)
             dropdown_layout.setContentsMargins(4, 4, 4, 4)
             dropdown_layout.setSpacing(2)
+            dropdown.setStyleSheet("QWidget { background-color: white; border: 1px solid #ced4da; }")
 
-            btn_new = QPushButton("New")
-            btn_existing = QPushButton("Existing")
-            btn_new.setFixedHeight(40)
-            btn_new.setFixedWidth(100)
-            btn_existing.setFixedWidth(100)
-            btn_existing.setFixedHeight(40)
+            if options is None:
+                options = ["New", "Existing"]
 
-            dropdown_layout.addWidget(btn_new)
-            dropdown_layout.addWidget(btn_existing)
+            option_buttons = []
+            for opt in options:
+                opt_btn = QPushButton(opt)
+                opt_btn.setFixedHeight(40)
+                opt_btn.setFixedWidth(120)
+                opt_btn.setCheckable(True)
+                opt_btn.setStyleSheet("""
+                    QPushButton {
+                        text-align: left;
+                        padding-left: 10px;
+                        background-color: white;
+                        border: none;
+                        font-size: 13px;
+                        color: #212529;
+                    }
+                    QPushButton:hover {
+                        background-color: #f8f9fa;
+                    }
+                    QPushButton:checked {
+                        background-color: #e8eaf6;
+                        color: #1a237e;
+                        font-weight: bold;
+                    }
+                """)
 
-            # Connect (you can change these slots to your real functions)
-            btn_new.clicked.connect(lambda: self.on_dropdown_choice(btn, "New"))
-            btn_existing.clicked.connect(lambda: self.on_dropdown_choice(btn, "Existing"))
+                def _update_btn_text(checked, b=opt_btn, o=opt):
+                    if checked:
+                        b.setText(f"✓   {o}")
+                    else:
+                        b.setText(f"      {o}")
 
-            # Show/hide logic
+                opt_btn.toggled.connect(_update_btn_text)
+                _update_btn_text(False, opt_btn, opt)
+
+                dropdown_layout.addWidget(opt_btn)
+                opt_btn.clicked.connect(lambda checked=False, b=btn, o=opt: self.on_dropdown_choice(b, o))
+                option_buttons.append(opt_btn)
+
+            from PyQt5.QtWidgets import QButtonGroup
+            btn_group = QButtonGroup(dropdown)
+            btn_group.setExclusive(True)
+            for opt_btn in option_buttons:
+                btn_group.addButton(opt_btn)
+
+            btn.setProperty("dropdown", dropdown)
+
+            def _on_dropdown_hide(event):
+                btn.setChecked(False)
+            dropdown.hideEvent = _on_dropdown_hide
+
             def toggle():
-                if btn.isChecked():
-                    # close any other open dropdown first
-                    # ===== VEDANT CHANGE menu_button_open_properly START | 17-10-2026 =====
-                    # Ensure menu bar button is included in mutual exclusivity list
-                    for other in [self.worksheet_button, self.design_button,
-                                  self.construction_button, self.setting_button,
-                                  self.buddy_button, self.measurement_button,
-                                  getattr(self, 'menu_bar_button', None)]:
-                        if other and other is not btn and other.isChecked():
+                if dropdown.isVisible():
+                    dropdown.hide()
+                    btn.setChecked(False)
+                else:
+                    for attr in ['mode_button', 'worksheet_button', 'design_button', 'construction_button', 'measurement_button', 'setting_button', 'menu_bar_button', 'buddy_button']:
+                        other = getattr(self, attr, None)
+                        if other and other is not btn:
                             other.setChecked(False)
-                            dd = other.property("dropdown")
-                            if dd:
-                                dd.hide()
-                    # ===== VEDANT CHANGE menu_button_open_properly END | 17-10-2026 =====
-                    # position exactly under the button
+                            dropdown_prop = other.property("dropdown")
+                            if dropdown_prop and dropdown_prop.isVisible():
+                                dropdown_prop.hide()
+
                     pos = btn.mapToGlobal(QPoint(0, btn.height()))
                     dropdown.move(pos)
                     dropdown.show()
-                    btn.setProperty("dropdown", dropdown)
-                else:
-                    dropdown.hide()
+                    dropdown.raise_()
+                    btn.setChecked(True)
 
             btn.clicked.connect(toggle)
-
-            # Close when clicking outside
             dropdown.installEventFilter(self)
 
-            return btn, dropdown, btn_new, btn_existing
+            return tuple([btn, dropdown] + option_buttons)
+        # ===== VEDANT CHANGE bridge_ui_titlebar_and_ribbon END | 25-11-2026 10:42 =====
         
 
-        # ------------------------------------------------------------------
-        # NEW: Earthwork button + dropdown (only "Rolling")
-        # ------------------------------------------------------------------
-        self.menu_bar_button = QPushButton("☰ \n Menu")
-        # ===== VEDANT CHANGE menubar_shift_right_and_cover_space START | 17-10-2026 =====
-        self.menu_bar_button.setFixedWidth(85)
-        # ===== VEDANT CHANGE menubar_shift_right_and_cover_space END | 17-10-2026 =====
-        self.menu_bar_button.setFixedHeight(65)
+        # ===== VEDANT CHANGE bridge_ui_ribbon_menu_mode START | 25-11-2026 10:42 style Menu and Mode buttons for dark ribbon =====
+        self.menu_bar_button = QPushButton("☰ Menu")
+        self.menu_bar_button.setFixedHeight(28)
         self.menu_bar_button.setCheckable(True)
-        self.menu_bar_button.setStyleSheet("font-weight: bold;")
+        self.menu_bar_button.setCursor(Qt.PointingHandCursor)
+        self.menu_bar_button.setStyleSheet(tab_btn_style)
+        # ===== VEDANT CHANGE bridge_ui_ribbon_menu_mode END | 25-11-2026 10:42 =====
 
         self.menu_bar_dropdown = QWidget()
         self.menu_bar_dropdown.setWindowFlags(Qt.Popup)
@@ -784,6 +1133,32 @@ class ApplicationUI(QMainWindow):
         self.plan_2d_button.clicked.connect(on_plan_2d_clicked)
         # ===== VEDANT CHANGE plan_2d_menu_option END | 22-10-2026 =====
 
+        # ===== VEDANT CHANGE bridge_barricades_and_machinery_menu START | 25-11-2026 16:16 add Site Machinery and Safety Barricades buttons to Menu dropdown =====
+        self.machinery_button = QPushButton("🚜 Site Machinery")
+        self.machinery_button.setStyleSheet(self.plan_2d_button.styleSheet())
+        menu_bar_dd_layout.addWidget(self.machinery_button)
+
+        def on_machinery_clicked():
+            menu_bar_dropdown.hide()
+            self.menu_bar_button.setChecked(False)
+            if hasattr(self, 'toggle_site_machinery_mode'):
+                self.toggle_site_machinery_mode()
+
+        self.machinery_button.clicked.connect(on_machinery_clicked)
+
+        self.safety_barricades_button = QPushButton("🚧 Safety Barricades")
+        self.safety_barricades_button.setStyleSheet(self.plan_2d_button.styleSheet())
+        menu_bar_dd_layout.addWidget(self.safety_barricades_button)
+
+        def on_safety_barricades_clicked():
+            menu_bar_dropdown.hide()
+            self.menu_bar_button.setChecked(False)
+            if hasattr(self, 'open_safety_barricades_dialog'):
+                self.open_safety_barricades_dialog()
+
+        self.safety_barricades_button.clicked.connect(on_safety_barricades_clicked)
+        # ===== VEDANT CHANGE bridge_barricades_and_machinery_menu END | 25-11-2026 16:16 =====
+
         # ===== VEDANT CHANGE menu_button_open_properly START | 17-10-2026 =====
         # Ensure Menu bar dropdown opens reliably on click and closes safely without getting stuck
         self.menu_bar_button.setProperty("dropdown", self.menu_bar_dropdown)
@@ -825,156 +1200,80 @@ class ApplicationUI(QMainWindow):
 
         top_layout.addWidget(self.menu_bar_button)
 
-    #  Aniket Added on 29-05-2026 : For the Modes of the application (Design, Measurement, Comparison, Simulation)
-        # ------------------------------------------------------------------
-        # Mode button + dropdown
-        # ------------------------------------------------------------------
-        self.mode_button = QToolButton(top_section)
-        self.mode_button.setText("Mode")
-        # ===== VEDANT CHANGE menubar_shift_right_and_cover_space START | 17-10-2026 =====
-        self.mode_button.setFixedWidth(95)
-        # ===== VEDANT CHANGE menubar_shift_right_and_cover_space END | 17-10-2026 =====
-        self.mode_button.setFixedHeight(65)
-        self.mode_button.setPopupMode(QToolButton.InstantPopup)
-        self.mode_button.setToolButtonStyle(Qt.ToolButtonTextOnly)
-        self.mode_button.setCursor(Qt.PointingHandCursor)
-        self.mode_button.setStyleSheet("""
-            QToolButton {
-                font-weight: bold;
-                padding: 6px 12px;
-            }
-            QToolButton::menu-indicator {
-                image: none;
-                width: 0px;
-                height: 0px;
-            }
-        """)
-
-        self.mode_menu = QMenu(self)
-        self.mode_menu.setStyleSheet("""
-            QMenu {
-                background-color: white;
-                border: 1px solid #3F51B5;
-                padding: 4px;
-            }
-            QMenu::item {
-                padding: 8px 24px;
-            }
-            QMenu::item:selected {
-                background-color: #E8EAF6;
-                color: #3F51B5;
-            }
-            QMenu::item:checked {
-                background-color: #DCE6FF;
-                color: #1A237E;
-                font-weight: bold;
-            }
-        """)
-
-        self.mode_actions = {}
-
-        for mode_name in ["Design", "Measurement", "Comparison", "Simulation"]:
-            action = self.mode_menu.addAction(mode_name)
-            action.setCheckable(True)
-            self.mode_actions[mode_name] = action
-            action.triggered.connect(lambda checked=False, name=mode_name: self.set_mode(name))
-
-        self.mode_button.setMenu(self.mode_menu)
+        # ===== VEDANT CHANGE bridge_ui_ribbon_tabs START | 25-11-2026 10:42 restyle Mode, Worksheet, Design, Construction, Measurement, Assets, Settings tabs =====
+        (self.mode_button, dropdown0,
+        self.design_mode_button,
+        self.measurement_mode_button,
+        self.comparison_mode_button,
+        self.simulation_mode_button) = create_dropdown_button(
+            "Mode", options=["Design", "Measurement", "Comparison", "Simulation"]
+        )
+        self.mode_actions = {
+            "Design": self.design_mode_button,
+            "Measurement": self.measurement_mode_button,
+            "Comparison": self.comparison_mode_button,
+            "Simulation": self.simulation_mode_button,
+        }
+        self.design_mode_button.setChecked(True)
         top_layout.addWidget(self.mode_button)
 
-        # ------------------------------------------------------------------
-        # ------------------------------------------------------------------
-        # Worksheet button + dropdown
-        # ------------------------------------------------------------------
-        # ===== VEDANT CHANGE user_profile_and_assets_toolbar START | 06-10-2026 =====
         (self.worksheet_button, dropdown1,
-        self.new_worksheet_button, self.existing_worksheet_button) = create_dropdown_button(
-            "\n Worksheet", "📊", width=110)
-        self.worksheet_button.setStyleSheet("font-weight: bold;")
-        # self.new_worksheet_button.clicked.connect(self.open_new_worksheet_dialog)
+        self.new_worksheet_button, self.existing_worksheet_button) = create_dropdown_button("Worksheet")
         top_layout.addWidget(self.worksheet_button)
 
-        # ------------------------------------------------------------------
-        # Design button + dropdown
-        # ------------------------------------------------------------------
         (self.design_button, dropdown2,
-        self.new_design_button, self.existing_design_button) = create_dropdown_button(
-            "\n Design", "📐", width=100)
-        self.design_button.setStyleSheet("font-weight: bold;")
-        # self.new_design_button.clicked.connect(self.open_create_new_design_layer_dialog)
+        self.new_design_button, self.existing_design_button) = create_dropdown_button("Design")
         top_layout.addWidget(self.design_button)
 
-        # ------------------------------------------------------------------
-        # Construction button + dropdown
-        # ------------------------------------------------------------------
         (self.construction_button, dropdown3,
-        self.new_construction_button, self.existing_construction_button) = create_dropdown_button(
-            "\n Construction", "🏗", width=130)
-        self.construction_button.setStyleSheet("font-weight: bold;")
-        # self.new_construction_button.clicked.connect(self.open_construction_layer_dialog)
+        self.new_construction_button, self.existing_construction_button) = create_dropdown_button("Construction")
         top_layout.addWidget(self.construction_button)
 
-        # ------------------------------------------------------------------
-        # Measurement button – toggles right-side measurement panel open/close
-        # ------------------------------------------------------------------
-        self.measurement_button = QPushButton("📏\n Measurement")
-        self.measurement_button.setFixedWidth(150)
-        self.measurement_button.setFixedHeight(65)
-        self.measurement_button.setStyleSheet("font-weight: bold;")
+        self.measurement_button = QPushButton("Measurement")
+        self.measurement_button.setFixedHeight(28)
+        self.measurement_button.setStyleSheet(tab_btn_style)
         self.measurement_button.setCursor(Qt.PointingHandCursor)
 
         def toggle_measurement_panel():
             panel = getattr(self, 'main_measurement_section', None)
             if panel and panel.isVisible():
-                # Panel is open → close it, revert to Design mode
                 panel.setVisible(False)
             else:
-                # Panel is closed → open it via Measurement mode
                 self.set_mode("Measurement")
 
         self.measurement_button.clicked.connect(toggle_measurement_panel)
         top_layout.addWidget(self.measurement_button)
 
-        # ---------------------------------------------------------------
-        # Other buttons (unchanged)
-        # ------------------------------------------------------------------
-        self.layers_button = QPushButton("🔀 \n Create Merger")
-        self.layers_button.setStyleSheet("font-weight: bold;")
-        self.layers_button.setFixedWidth(130)
-        self.layers_button.setFixedHeight(65)
+        self.layers_button = QPushButton("Create Merger")
+        self.layers_button.setStyleSheet(tab_btn_style)
+        self.layers_button.setFixedHeight(28)
+        self.layers_button.setCursor(Qt.PointingHandCursor)
         top_layout.addWidget(self.layers_button)
 
-
-        self.feedback_button = QPushButton("💬\n Feedback")
-        self.feedback_button.setStyleSheet("font-weight: bold;")
-        self.feedback_button.setFixedWidth(105)
-        self.feedback_button.setFixedHeight(65)
+        self.feedback_button = QPushButton("Feedback")
+        self.feedback_button.setStyleSheet(tab_btn_style)
+        self.feedback_button.setFixedHeight(28)
+        self.feedback_button.setCursor(Qt.PointingHandCursor)
         top_layout.addWidget(self.feedback_button)
 
-        # ========== BUY 3D FILES BUTTON ==========
-        self.buy_files_button = QPushButton("🛒\n Buy 3D Files")
-        self.buy_files_button.setStyleSheet("font-weight: bold;")
-        self.buy_files_button.setFixedWidth(115)
-        self.buy_files_button.setFixedHeight(65)
+        self.buy_files_button = QPushButton("Buy 3D Files")
+        self.buy_files_button.setStyleSheet(tab_btn_style)
+        self.buy_files_button.setFixedHeight(28)
+        self.buy_files_button.setCursor(Qt.PointingHandCursor)
         top_layout.addWidget(self.buy_files_button)
 
-        # Assets button added into toolbar as requested by USER
-        self.assets_button = QPushButton("🏛\n Assets")
-        self.assets_button.setStyleSheet("font-weight: bold;")
-        self.assets_button.setFixedWidth(105)
-        self.assets_button.setFixedHeight(65)
+        self.assets_button = QPushButton("Assets")
+        self.assets_button.setStyleSheet(tab_btn_style)
+        self.assets_button.setFixedHeight(28)
         self.assets_button.setCursor(Qt.PointingHandCursor)
         top_layout.addWidget(self.assets_button)
 
-        # ------------------------------------------------------------------
-        # UPDATED: Settings button with multi-level nested dropdowns
-        # ------------------------------------------------------------------
-        self.setting_button = QPushButton("⚙ \n Settings")
-        self.setting_button.setStyleSheet("font-weight: bold;")
-        self.setting_button.setFixedWidth(105)
-        self.setting_button.setFixedHeight(65)
+        self.setting_button = QPushButton("⚙ Settings")
+        self.setting_button.setStyleSheet(tab_btn_style)
+        self.setting_button.setFixedHeight(28)
         self.setting_button.setCheckable(True)
-        # ===== VEDANT CHANGE user_profile_and_assets_toolbar END | 06-10-2026 =====
+        self.setting_button.setCursor(Qt.PointingHandCursor)
+        # ===== VEDANT CHANGE bridge_ui_ribbon_tabs END | 25-11-2026 10:42 =====
 
         # Main Settings Dropdown
         settings_dropdown = QWidget()
@@ -1106,13 +1405,13 @@ class ApplicationUI(QMainWindow):
 
         top_layout.addWidget(self.setting_button)
 
-        # ===== VEDANT CHANGE user_profile_and_assets_toolbar START | 06-10-2026 =====
-        self.buddy_button = QPushButton("👥➕\n Buddy")
-        self.buddy_button.setStyleSheet("font-weight: bold;")
-        self.buddy_button.setFixedWidth(125)
-        self.buddy_button.setFixedHeight(65)
+        # ===== VEDANT CHANGE bridge_ui_ribbon_buddy_and_right_end START | 25-11-2026 10:42 restyle Buddy, Digging buttons, and right Menu button in dark ribbon =====
+        self.buddy_button = QPushButton("Buddy")
+        self.buddy_button.setStyleSheet(tab_btn_style)
+        self.buddy_button.setFixedHeight(28)
         self.buddy_button.setCheckable(True)
-        # ===== VEDANT CHANGE user_profile_and_assets_toolbar END | 06-10-2026 =====
+        self.buddy_button.setCursor(Qt.PointingHandCursor)
+        # ===== VEDANT CHANGE bridge_ui_ribbon_buddy_and_right_end END | 25-11-2026 10:42 =====
 
         buddy_bar_dropdown = QWidget()
         buddy_bar_dropdown.setWindowFlags(Qt.Popup)
@@ -1157,71 +1456,21 @@ class ApplicationUI(QMainWindow):
 
         top_layout.addWidget(self.buddy_button)
 
-        # ===== VEDANT CHANGE simulation_button_in_menu_bar START | 17-10-2026 =====
-        # Simulation button moved inside Menu dropdown (menu_bar_dropdown)
-        # ===== VEDANT CHANGE simulation_button_in_menu_bar END | 17-10-2026 =====
-
-        # ========== EARNINGS DISPLAY =========="
-        self.earning_frame = QFrame()
-        self.earning_frame.setFixedHeight(65)
-        self.earning_frame.setMinimumWidth(140)
-        self.earning_frame.setStyleSheet("""
-            QFrame {
-                background: qlineargradient(
-                    x1:0, y1:0, x2:1, y2:1,
-                    stop:0 #66bb6a,
-                    stop:1 #ffffff
-                );
-                border: 2px solid white;
-                border-radius: 5px;
-                margin: 0px;
-            }
-            QLabel {
-                background: transparent;
-                border: none;
-                color: black;
-                font-family: "Segoe UI", Arial, sans-serif;
-            }
-        """)
-        earning_layout = QVBoxLayout()
-        earning_layout.setContentsMargins(5, 2, 5, 2)
-        earning_layout.setSpacing(0)
-        
-        top_earning_layout = QHBoxLayout()
-        top_earning_label = QLabel("💰 Earnings")
-        top_earning_label.setStyleSheet("font-weight: bold; font-size: 18px;")
-        top_earning_label.setAlignment(Qt.AlignCenter)
-        top_earning_layout.addWidget(top_earning_label)
-        
-        bottom_earning_layout = QHBoxLayout()
-        bottom_earning_layout.setAlignment(Qt.AlignCenter)
-        amount_label = QLabel("$ 20.20")
-        amount_label.setStyleSheet("font-weight: bold; font-size: 20px;")
-        bottom_earning_layout.addWidget(amount_label)
-        
-        earning_layout.addLayout(top_earning_layout)
-        earning_layout.addLayout(bottom_earning_layout)
-        self.earning_frame.setLayout(earning_layout)
-        
-        self.earning_frame.setCursor(Qt.PointingHandCursor)
-        self.earning_frame.mousePressEvent = self.show_how_to_earn_dialog
-        
-        top_layout.addWidget(self.earning_frame)
-
+        # ===== VEDANT CHANGE bridge_ui_ribbon_end_controls START | 25-11-2026 10:42 compact digging buttons and Bridge-style right Menu button =====
         # ===== VEDANT CHANGE digging_buttons_to_top_menu START | 24-11-2026 10:20 move undo and stop digging buttons to top menu =====
         self.digging_undo_btn = QPushButton("↩ Undo")
         self.digging_undo_btn.setObjectName("DiggingUndoButton")
-        self.digging_undo_btn.setFixedHeight(50)
+        self.digging_undo_btn.setFixedHeight(26)
         self.digging_undo_btn.setCursor(Qt.PointingHandCursor)
         self.digging_undo_btn.setStyleSheet("""
             QPushButton#DiggingUndoButton {
                 background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #f39c12, stop:1 #d68910);
                 color: white;
-                font-size: 13px;
+                font-size: 12px;
                 font-weight: bold;
                 border: 1px solid #ffffff;
-                border-radius: 6px;
-                padding: 4px 12px;
+                border-radius: 4px;
+                padding: 2px 10px;
             }
             QPushButton#DiggingUndoButton:hover {
                 background: #f5b041;
@@ -1235,17 +1484,17 @@ class ApplicationUI(QMainWindow):
 
         self.digging_stop_btn = QPushButton("⏹ Stop Digging")
         self.digging_stop_btn.setObjectName("DiggingStopButton")
-        self.digging_stop_btn.setFixedHeight(50)
+        self.digging_stop_btn.setFixedHeight(26)
         self.digging_stop_btn.setCursor(Qt.PointingHandCursor)
         self.digging_stop_btn.setStyleSheet("""
             QPushButton#DiggingStopButton {
                 background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #e74c3c, stop:1 #c0392b);
                 color: white;
-                font-size: 13px;
+                font-size: 12px;
                 font-weight: bold;
                 border: 1px solid #ffffff;
-                border-radius: 6px;
-                padding: 4px 14px;
+                border-radius: 4px;
+                padding: 2px 10px;
             }
             QPushButton#DiggingStopButton:hover {
                 background: #ff6b6b;
@@ -1256,117 +1505,115 @@ class ApplicationUI(QMainWindow):
         """)
         self.digging_stop_btn.setVisible(False)
         top_layout.addWidget(self.digging_stop_btn)
+        # ===== VEDANT CHANGE digging_cancel_cross_btn START | 26-11-2026 12:47 add cross button to cancel digging =====
+        self.digging_cancel_btn = QPushButton("✖")
+        self.digging_cancel_btn.setObjectName("DiggingCancelButton")
+        self.digging_cancel_btn.setFixedSize(26, 26)
+        self.digging_cancel_btn.setToolTip("Cancel Digging")
+        self.digging_cancel_btn.setCursor(Qt.PointingHandCursor)
+        self.digging_cancel_btn.setStyleSheet("""
+            QPushButton#DiggingCancelButton {
+                background-color: #64748b;
+                color: white;
+                font-size: 13px;
+                font-weight: bold;
+                border: 1px solid #ffffff;
+                border-radius: 4px;
+                padding: 0px;
+            }
+            QPushButton#DiggingCancelButton:hover {
+                background-color: #dc2626;
+            }
+            QPushButton#DiggingCancelButton:pressed {
+                background-color: #991b1b;
+            }
+        """)
+        self.digging_cancel_btn.setVisible(False)
+        top_layout.addWidget(self.digging_cancel_btn)
+        # ===== VEDANT CHANGE digging_cancel_cross_btn END | 26-11-2026 12:47 =====
         # ===== VEDANT CHANGE digging_buttons_to_top_menu END | 24-11-2026 10:20 =====
 
-        top_layout.addStretch()          # push everything to the left  
-
-        # ------------------- Upload Design Button (moved to Settings dropdown) ========
-        # NOTE: self.upload_design_btn is now defined inside the Settings dropdown above.
-
-        main_layout.addWidget(top_section)
-        self.top_section = top_section  # store ref so menu panel can sit below it
-        # ===== VEDANT CHANGE fast_responsive_startup START | 06-10-2026 =====
-        # Pump Qt event loop after top section layout to prevent Windows screen freeze
-        QApplication.processEvents()
-        # ===== VEDANT CHANGE fast_responsive_startup END | 06-10-2026 =====
-        
-        # ------------------------------------------------------------------
-        # USER MENU BUTTON (Right side of header) - UPDATED
-        # ------------------------------------------------------------------
-        # Rectangle button with icon and initials
-        self.user_menu_btn = QPushButton(" 👤 G ")  # Default to 'Guest' with icon
-        self.user_menu_btn.setFixedHeight(65)
-        self.user_menu_btn.setFixedWidth(82)
-        self.user_menu_btn.setToolTip("Guest Account")
-        self.user_menu_btn.setCursor(Qt.PointingHandCursor)
-        
-        # Modern rectangle style
-        self.user_menu_btn.setStyleSheet("""
-            QPushButton {
-                background: qlineargradient(
-                    x1:0, y1:0, x2:1, y2:1,
-                    stop:0 #3f51b5,
-                    stop:1 #ffffff
-                );
-                color: black;   /* Better visibility on white center */
+        # VEDANT CHANGE pipeline_line_draw_buttons START | 30-11-2026 10:20 add undo, stop, cancel buttons for pipeline line drawing
+        self.pipeline_undo_btn = QPushButton("↩ Undo")
+        self.pipeline_undo_btn.setObjectName("PipelineUndoButton")
+        self.pipeline_undo_btn.setFixedHeight(26)
+        self.pipeline_undo_btn.setCursor(Qt.PointingHandCursor)
+        self.pipeline_undo_btn.setStyleSheet("""
+            QPushButton#PipelineUndoButton {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #f39c12, stop:1 #d68910);
+                color: white;
+                font-size: 12px;
                 font-weight: bold;
-                font-family: "Segoe UI", Arial, sans-serif;
-                font-size: 20px;
-                border: 2px solid white;
-                border-radius: 5px;
-                padding: 0 4px;
-                text-align: center;
-                margin: 0px;
-            }
-
-            QPushButton:hover {
-                background: qlineargradient(
-                    x1:1, y1:1, x2:0, y2:0,
-                    stop:0 #3f51b5,
-                    stop:1 #ffffff
-                );
-                border: 2px solid #e0e0e0;
-            }
-
-            QPushButton:menu-indicator { 
-                image: none; 
-            }
-        """)
-        # ===== VEDANT CHANGE user_profile_and_assets_toolbar END | 06-10-2026 =====
-
-        # Create Menu
-        self.user_menu = QMenu(self)
-        self.user_menu.setStyleSheet("""
-            QMenu {
-                background-color: white;
-                border: 1px solid #dcdcdc;
+                border: 1px solid #ffffff;
                 border-radius: 4px;
-                padding: 5px;
+                padding: 2px 10px;
             }
-            QMenu::item {
-                padding: 8px 25px;
-                font-size: 14px;
-                color: #333;
+            QPushButton#PipelineUndoButton:hover {
+                background: #f5b041;
             }
-            QMenu::item:selected {
-                background-color: #f5f5f5;
-                color: #3f51b5;
-            }
-            QMenu::separator {
-                height: 1px;
-                background: #e0e0e0;
-                margin: 5px 0;
+            QPushButton#PipelineUndoButton:pressed {
+                background: #b9770e;
             }
         """)
-        
-        # Add Actions
-        # My Profile Action
-        self.profile_action = QAction("My Profile", self)
-        # self.profile_action.triggered.connect(self.open_profile) # Placeholder
-        self.user_menu.addAction(self.profile_action)
-        
-        self.user_menu.addSeparator()
-        
-        # Logout Action
-        self.logout_action = QAction("Logout", self)
-        self.logout_action.triggered.connect(self.close) # Close app for now
-        self.user_menu.addAction(self.logout_action)
+        self.pipeline_undo_btn.setVisible(False)
+        top_layout.addWidget(self.pipeline_undo_btn)
 
-        self.user_menu.addSeparator()
+        self.pipeline_stop_btn = QPushButton("⏹ Stop Pipeline")
+        self.pipeline_stop_btn.setObjectName("PipelineStopButton")
+        self.pipeline_stop_btn.setFixedHeight(26)
+        self.pipeline_stop_btn.setCursor(Qt.PointingHandCursor)
+        self.pipeline_stop_btn.setStyleSheet("""
+            QPushButton#PipelineStopButton {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0ea5e9, stop:1 #0369a1);
+                color: white;
+                font-size: 12px;
+                font-weight: bold;
+                border: 1px solid #ffffff;
+                border-radius: 4px;
+                padding: 2px 10px;
+            }
+            QPushButton#PipelineStopButton:hover {
+                background: #38bdf8;
+            }
+            QPushButton#PipelineStopButton:pressed {
+                background: #075985;
+            }
+        """)
+        self.pipeline_stop_btn.setVisible(False)
+        top_layout.addWidget(self.pipeline_stop_btn)
 
-        self.my_earnings_action = QAction("My Earnings", self)
-        # self.my_earnings_action.triggered.connect(self.show_earnings) 
-        self.user_menu.addAction(self.my_earnings_action)
-        
-        # Attach menu
-        self.user_menu_btn.setMenu(self.user_menu)
-        
-        top_layout.addWidget(self.user_menu_btn)
+        self.pipeline_cancel_btn = QPushButton("✖")
+        self.pipeline_cancel_btn.setObjectName("PipelineCancelButton")
+        self.pipeline_cancel_btn.setFixedSize(26, 26)
+        self.pipeline_cancel_btn.setToolTip("Cancel Pipeline")
+        self.pipeline_cancel_btn.setCursor(Qt.PointingHandCursor)
+        self.pipeline_cancel_btn.setStyleSheet("""
+            QPushButton#PipelineCancelButton {
+                background-color: #64748b;
+                color: white;
+                font-size: 13px;
+                font-weight: bold;
+                border: 1px solid #ffffff;
+                border-radius: 4px;
+                padding: 0px;
+            }
+            QPushButton#PipelineCancelButton:hover {
+                background-color: #dc2626;
+            }
+            QPushButton#PipelineCancelButton:pressed {
+                background-color: #991b1b;
+            }
+        """)
+        self.pipeline_cancel_btn.setVisible(False)
+        top_layout.addWidget(self.pipeline_cancel_btn)
+        # // VEDANT CHANGE pipeline_line_draw_buttons END | 30-11-2026 10:20
 
-        #------------------- Menu Button ========
+        top_layout.addStretch()
+
         self.menu_button = QToolButton(top_section)
-        self.menu_button.setFixedSize(55, 35)
-        self.menu_button.setText("🡸")  
+        self.menu_button.setFixedSize(36, 24)
+        self.menu_button.setText("🡸")
+        self.menu_button.setCursor(Qt.PointingHandCursor)
         self.menu_button.setStyleSheet("""
         QToolButton {
             background-color: #28a745;
@@ -1374,27 +1621,27 @@ class ApplicationUI(QMainWindow):
             border-radius: 3px;
             color: white;
             font-weight: bold;
-            font-size: 18px;
+            font-size: 14px;
         }
-        QToolButton:hover {
-            background-color: #218838;
-        }
-        QToolButton:pressed {
-            background-color: #1e7e34;
-        }
+        QToolButton:hover { background-color: #218838; }
+        QToolButton:pressed { background-color: #1e7e34; }
         QToolTip {
-            background-color: #fffacd;   /* soft yellow */
+            background-color: #fffacd;
             color: black;
             border: 1px solid gray;
             padding: 4px;
             border-radius: 3px;
             font-weight: bold;
-            font-size: 14px;
+            font-size: 12px;
         }
         """)
         self.menu_button.setToolTip("Open Assets Menu")
-
         top_layout.addWidget(self.menu_button)
+
+        main_layout.addWidget(top_section)
+        self.top_section = top_section
+        QApplication.processEvents()
+        # ===== VEDANT CHANGE bridge_ui_ribbon_end_controls END | 25-11-2026 10:42 =====
         
         # -----------------------------------------------------------------
         # BODY AREA: body_widget is the independent parent of BOTH
@@ -1418,31 +1665,45 @@ class ApplicationUI(QMainWindow):
         # --------------------------------
         # LEFT SECTION – Settings
         # ------------------------------------------------------------------
+        # ===== VEDANT CHANGE bridge_ui_left_overlay_panel START | 25-11-2026 10:44 style left panel with Bridge green theme =====
         left_section = QFrame()
-        left_section.setFrameStyle(QFrame.NoFrame)
+        self.left_section = left_section
+        left_section.setObjectName("LeftSection")
+        left_section.setFrameStyle(QFrame.Box | QFrame.Raised)
         left_section.setStyleSheet("""
-            QFrame {
+            #LeftSection {
                 border: none;
-                border-right: 1px solid rgba(0,0,0,0.10);
-                background-color: #FAFAFA;
+                background-color: #E8F5E9;
                 margin: 0px;
             }
-            QFrame QFrame {
-                border: inherit;
-                background-color: transparent;
-            }
         """)
+        left_section.setMinimumWidth(0)
+        left_section.setMaximumWidth(420)
         self.left_layout = QVBoxLayout(left_section)
         self.left_layout.setContentsMargins(8, 8, 8, 8)
-        self.left_layout.setSpacing(6)
+        self.left_layout.setSpacing(8)
+        # ===== VEDANT CHANGE bridge_ui_left_overlay_panel END | 25-11-2026 10:44 =====
 
         # ------------------------------------------------------------------
         # NEW: Mode Banner (Measurement / Design) - TOP MOST in left panel
         # ------------------------------------------------------------------
+        # ===== VEDANT CHANGE bridge_ui_mode_banner_pill START | 25-11-2026 11:36 style mode_banner as Bridge green pill =====
         self.mode_banner = QLabel("No Mode Active")
         self.mode_banner.setAlignment(Qt.AlignCenter)
+        self.mode_banner.setStyleSheet("""
+            QLabel {
+                border: 1.5px solid #4CAF50;
+                border-radius: 8px;
+                background-color: #F1F8E9;
+                color: #000000;
+                font-weight: bold;
+                font-size: 11px;
+                padding: 4px;
+            }
+        """)
         self.mode_banner.setVisible(False)  # Hidden until worksheet is loaded
         self.left_layout.addWidget(self.mode_banner)
+        # ===== VEDANT CHANGE bridge_ui_mode_banner_pill END | 25-11-2026 11:36 =====
 
         # ---------------------------------------------------------------------------
         # Merger Layers Section
@@ -1512,23 +1773,35 @@ class ApplicationUI(QMainWindow):
         three_D_scroll.setMinimumHeight(0)
         three_D_scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         # // VEDANT CHANGE stable_ui_preserve_panels END | 18-11-2026 10:53
+        # ===== VEDANT CHANGE bridge_ui_3d_scroll_style START | 25-11-2026 11:36 match Bridge 3D Layers white bordered scroll box =====
         three_D_scroll.setStyleSheet("""
-            QScrollArea { background-color: white; border: none; }
+            QScrollArea {
+                background-color: white;
+                border: 1px solid #BBDEFB;
+                border-radius: 6px;
+            }
             QScrollBar:vertical {
-                background: #BBDEFB;
+                border: none;
+                background: #F1F5F9;
                 width: 10px;
                 margin: 0px;
                 border-radius: 5px;
             }
             QScrollBar::handle:vertical {
-                background: #42A5F5;
-                min-height: 24px;
+                background: #90CAF9;
+                min-height: 25px;
                 border-radius: 5px;
             }
+            QScrollBar::handle:vertical:hover {
+                background: #42A5F5;
+            }
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+                border: none;
+                background: none;
                 height: 0px;
             }
         """)
+        # ===== VEDANT CHANGE bridge_ui_3d_scroll_style END | 25-11-2026 11:36 =====
         
         three_D_content = QWidget()
         three_D_content.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
@@ -1642,14 +1915,16 @@ class ApplicationUI(QMainWindow):
         # --------------------------------------------------------------------------- 
         # 2D Layers Section
         # ---------------------------------------------------------------------------
+        # ===== VEDANT CHANGE bridge_ui_2d_layers_card_style START | 25-11-2026 11:36 match Bridge 2D Layers green card with transparent scroll area =====
         self.two_D_frame = QFrame()
+        self.two_D_frame.setObjectName("Layers2DGroup")
         self.two_D_frame.setFrameStyle(QFrame.Box | QFrame.Raised)
         self.two_D_frame.setStyleSheet("""
-            QFrame { 
-                border: 2px solid #66BB6A; 
-                border-radius: 10px; 
+            #Layers2DGroup { 
+                border: 1px solid #4CAF50; 
+                border-radius: 6px; 
                 background-color: #E8F5E9; 
-                margin: 5px;
+                margin: 2px;
             }
         """)
         self.two_D_frame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
@@ -1658,17 +1933,23 @@ class ApplicationUI(QMainWindow):
         self.two_D_frame.setMinimumWidth(330)
         # ===== VEDANT CHANGE two_d_panel_worksheet_width END | 27-09-2026 =====
         two_D_layout = QVBoxLayout(self.two_D_frame)
+        two_D_layout.setContentsMargins(12, 12, 12, 12)
+        two_D_layout.setSpacing(8)
         self.two_D_frame.setVisible(False)
 
         two_D_title = QLabel("2D Layers")
         two_D_title.setAlignment(Qt.AlignCenter)
+        two_D_title.setFixedHeight(36)
         two_D_title.setStyleSheet("""
-            font-weight: bold; 
-            font-size: 14px; 
-            padding: 8px; 
-            background-color: #C8E6C9; 
-            border-radius: 6px;
-            color: #2E7D32;
+            QLabel {
+                font-weight: bold; 
+                font-size: 13px; 
+                padding: 0px; 
+                background-color: #C8E6C9; 
+                border: 1px solid #81C784;
+                border-radius: 4px;
+                color: #2E7D32;
+            }
         """)
         two_D_layout.addWidget(two_D_title)
 
@@ -1680,7 +1961,8 @@ class ApplicationUI(QMainWindow):
         two_D_scroll.setMinimumHeight(0)
         two_D_scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         two_D_scroll.setStyleSheet("""
-            QScrollArea { background-color: white; border: none; }
+            QScrollArea { background-color: transparent; border: none; }
+            QScrollArea > QWidget > QWidget { background-color: transparent; }
             QScrollBar:vertical {
                 background: #C8E6C9;
                 width: 10px;
@@ -1698,7 +1980,9 @@ class ApplicationUI(QMainWindow):
         """)
         
         two_D_content = QWidget()
+        two_D_content.setStyleSheet("QWidget { background-color: transparent; border: none; }")
         two_D_content.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        # ===== VEDANT CHANGE bridge_ui_2d_layers_card_style END | 25-11-2026 11:36 =====
         self.two_D_layers_layout = QVBoxLayout(two_D_content)
         self.two_D_layers_layout.setAlignment(Qt.AlignTop)
         self.two_D_layers_layout.setSpacing(6)
@@ -1946,24 +2230,85 @@ class ApplicationUI(QMainWindow):
         msg_layout.addWidget(self.message_text)
         self.left_layout.addWidget(self.message_section)
 
+        # ===== VEDANT CHANGE bridge_ui_reset_buttons_style START | 25-11-2026 11:36 style Reset and Reset_All buttons to match Bridge left panel =====
         # Reset buttons container
         self.reset_buttons_container = QWidget()
+        self.reset_buttons_container.setStyleSheet("background: transparent; border: none;")
         self.reset_buttons_layout = QHBoxLayout(self.reset_buttons_container)
+        self.reset_buttons_layout.setContentsMargins(5, 2, 5, 2)
         self.reset_buttons_layout.setSpacing(10)
-        
+
+        _reset_btn_style = """
+            QPushButton {
+                background-color: #ffffff;
+                border: 1px solid #ced4da;
+                border-radius: 4px;
+                padding: 5px 12px;
+                font-size: 12px;
+                font-weight: 500;
+                color: #212529;
+            }
+            QPushButton:hover {
+                background-color: #f1f3f5;
+                border-color: #adb5bd;
+            }
+            QPushButton:pressed {
+                background-color: #e9ecef;
+            }
+        """
         self.reset_action_button = QPushButton("Reset")
+        self.reset_action_button.setStyleSheet(_reset_btn_style)
+        self.reset_action_button.setCursor(Qt.PointingHandCursor)
         self.reset_all_button = QPushButton("Reset_All")
-        
+        self.reset_all_button.setStyleSheet(_reset_btn_style)
+        self.reset_all_button.setCursor(Qt.PointingHandCursor)
+
         self.reset_buttons_layout.addWidget(self.reset_action_button)
         self.reset_buttons_layout.addWidget(self.reset_all_button)
-        
+
         self.left_layout.addWidget(self.reset_buttons_container)
+        # ===== VEDANT CHANGE bridge_ui_reset_buttons_style END | 25-11-2026 11:36 =====
 
         # Store left_section reference
         self.left_section = left_section
-        self.left_section.setFixedWidth(350)
-        # Add left section to content layout
-        content_layout.addWidget(left_section)
+        left_scroll_area = QScrollArea()
+        left_scroll_area.setWidget(left_section)
+        left_scroll_area.setWidgetResizable(True)
+        left_scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        left_scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        left_scroll_area.setStyleSheet("""
+            QScrollArea {
+                border: 2px solid #4CAF50;
+                border-radius: 8px;
+                background-color: #E8F5E9;
+                margin: 0px;
+                padding: 0px;
+            }
+            QScrollBar:vertical {
+                border: none;
+                background: #f0f0f0;
+                width: 10px;
+                margin: 0px;
+                border-radius: 5px;
+            }
+            QScrollBar::handle:vertical {
+                background: #c0c0c0;
+                min-height: 30px;
+                border-radius: 5px;
+            }
+            QScrollBar::handle:vertical:hover {
+                background: #a0a0a0;
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+                border: none;
+                background: none;
+                height: 0px;
+            }
+        """)
+        self.left_scroll_area = left_scroll_area
+        left_scroll_area.setMinimumWidth(0)
+        left_scroll_area.setFixedWidth(410)
+        # ===== VEDANT CHANGE bridge_ui_left_scroll_overlay END | 25-11-2026 10:44 =====
 
         # ------------------------------------------------------------------
         # RIGHT SECTION (Visualization + Controls) - NOW SCROLLABLE
@@ -3550,8 +3895,11 @@ class ApplicationUI(QMainWindow):
                 _overlay_widget.setParent(central_widget)
                 _overlay_widget.raise_()
 
-        # ── Left section is now part of content_layout directly ──────
-        self.left_section.setVisible(True)  # Open initially as requested by user
+        # ===== VEDANT CHANGE bridge_ui_left_overlay_parent START | 25-11-2026 10:44 parent left_scroll_area as hidden slide-over overlay =====
+        self.left_scroll_area.setParent(central_widget)
+        self.left_scroll_area.hide()
+        self.left_scroll_area.raise_()
+        # ===== VEDANT CHANGE bridge_ui_left_overlay_parent END | 25-11-2026 10:44 =====
 
         # Keep floating VTK controls attached to the visible scroll viewport
         # so they remain on screen while the right panel scrolls.
@@ -3631,29 +3979,113 @@ class ApplicationUI(QMainWindow):
         dialog.exec_()
 
 # ==============================================================================================
+    # ===== VEDANT CHANGE bridge_ui_titlebar_and_left_panel_helpers START | 25-11-2026 10:44 add titlebar drag, UserProfileCard info update, and slide-over toggle_left_panel =====
+    def _tb_mouse_press(self, event):
+        if event.button() == Qt.LeftButton:
+            self._drag_pos = event.globalPos() - self.frameGeometry().topLeft()
+
+    def _tb_mouse_move(self, event):
+        if event.buttons() == Qt.LeftButton and getattr(self, '_drag_pos', None):
+            self.move(event.globalPos() - self._drag_pos)
+
+    def toggle_left_panel(self):
+        """Smoothly slide overlay left panel in or out over the middle section."""
+        if not hasattr(self, 'left_scroll_area') or self.left_scroll_area is None:
+            return
+
+        anchor = getattr(self, 'body_widget', None) or getattr(self, 'content_widget', None)
+        if anchor is None:
+            return
+        content_rect = anchor.geometry()
+        panel_width = self.left_scroll_area.width() if self.left_scroll_area.width() > 0 else 410
+        is_open = self.left_scroll_area.isVisible() and self.left_scroll_area.x() >= content_rect.left()
+
+        if hasattr(self, '_left_panel_anim') and self._left_panel_anim is not None:
+            try:
+                self._left_panel_anim.stop()
+            except Exception:
+                pass
+
+        self._left_panel_anim = QPropertyAnimation(self.left_scroll_area, b"geometry")
+        self._left_panel_anim.setDuration(260)
+        self._left_panel_anim.setEasingCurve(QEasingCurve.OutCubic)
+
+        if is_open:
+            start_rect = self.left_scroll_area.geometry()
+            end_rect = QRect(content_rect.left() - panel_width, content_rect.top(), panel_width, content_rect.height())
+            self._left_panel_anim.setStartValue(start_rect)
+            self._left_panel_anim.setEndValue(end_rect)
+
+            def on_collapse_done():
+                self.left_scroll_area.hide()
+                if hasattr(self, 'left_panel_toggle_btn'):
+                    self.left_panel_toggle_btn.setText("▶")
+                    self.left_panel_toggle_btn.setToolTip("Open Left Panel")
+
+            self._left_panel_anim.finished.connect(on_collapse_done)
+            self._left_panel_anim.start()
+            if hasattr(self, 'left_panel_toggle_btn'):
+                self.left_panel_toggle_btn.setText("▶")
+                self.left_panel_toggle_btn.setToolTip("Open Left Panel")
+        else:
+            self.left_scroll_area.show()
+            self.left_scroll_area.raise_()
+            if hasattr(self, 'left_section') and self.left_section:
+                self.left_section.setVisible(True)
+
+            start_rect = QRect(content_rect.left() - panel_width, content_rect.top(), panel_width, content_rect.height())
+            end_rect = QRect(content_rect.left(), content_rect.top(), panel_width, content_rect.height())
+
+            self.left_scroll_area.setGeometry(start_rect)
+            self._left_panel_anim.setStartValue(start_rect)
+            self._left_panel_anim.setEndValue(end_rect)
+
+            def on_expand_done():
+                self.left_scroll_area.setGeometry(end_rect)
+                self.left_scroll_area.raise_()
+                if hasattr(self, 'left_panel_toggle_btn'):
+                    self.left_panel_toggle_btn.setText("◀")
+                    self.left_panel_toggle_btn.setToolTip("Collapse Left Panel")
+
+            self._left_panel_anim.finished.connect(on_expand_done)
+            self._left_panel_anim.start()
+            if hasattr(self, 'left_panel_toggle_btn'):
+                self.left_panel_toggle_btn.setText("◀")
+                self.left_panel_toggle_btn.setToolTip("Collapse Left Panel")
+
     def update_user_info(self, full_name):
-        """
-        Updates the user menu button with initials and tooltip based on full name.
-        Example: "Aniket Pund" -> "AP"
-        """
+        """Updates avatar button and profile card with user data."""
         if not full_name:
             full_name = "Guest"
-            
-        initials = "G"
-        if full_name and full_name.lower() != "guest":
-            parts = full_name.strip().split()
-            if len(parts) >= 2:
-                initials = f"{parts[0][0]}{parts[1][0]}".upper()
-            elif len(parts) == 1:
-                initials = parts[0][0:2].upper()
-                
-                
-        # ===== VEDANT CHANGE user_profile_and_assets_toolbar START | 06-10-2026 =====
-        # Update user profile button with icon and initials as configured
+
+        parts = full_name.strip().split()
+        initials = (parts[0][0] + (parts[1][0] if len(parts) > 1 else "")).upper() if parts else "G"
+
         if hasattr(self, 'user_menu_btn'):
-            self.user_menu_btn.setText(f" 👤 {initials} ")
+            self.user_menu_btn.setText(initials)
             self.user_menu_btn.setToolTip(f"Logged in as: {full_name}")
-        # ===== VEDANT CHANGE user_profile_and_assets_toolbar END | 06-10-2026 =====
+
+        email, expiry_str = "N/A", "N/A"
+        try:
+            if hasattr(self, 'current_user_id') and self.current_user_id:
+                config_path = os.path.join(r"C:\D_Tool\user", str(self.current_user_id), "user_config.txt")
+                if os.path.exists(config_path):
+                    import json as _json
+                    with open(config_path, 'r', encoding='utf-8') as f:
+                        cfg = _json.load(f)
+                    email = cfg.get("email", "N/A")
+                    last_login = cfg.get("last_login", "")
+                    remaining = int(cfg.get("remaining_days", 0))
+                    if last_login:
+                        login_dt = datetime.fromisoformat(last_login)
+                        expiry_dt = login_dt + timedelta(days=remaining)
+                        expiry_str = expiry_dt.strftime("%d %b %Y")
+        except Exception as e:
+            print(f"[UserCard] Could not load user config: {e}")
+
+        if hasattr(self, 'user_profile_card'):
+            self.user_profile_card.update_info(full_name, email, expiry_str)
+    # ===== VEDANT CHANGE bridge_ui_titlebar_and_left_panel_helpers END | 25-11-2026 10:44 =====
 
     def set_mode(self, mode_name):
         self.app_mode = mode_name
@@ -4700,6 +5132,15 @@ class ApplicationUI(QMainWindow):
         # Update left overlay panel position when window resizes
         if hasattr(self, 'left_toggle_btn'):
             self.update_left_panel_position()
+        # ===== VEDANT CHANGE bridge_ui_left_overlay_resize START | 25-11-2026 10:45 keep left_scroll_area aligned with body_widget on resize =====
+        if hasattr(self, 'left_scroll_area') and self.left_scroll_area.isVisible():
+            anchor = getattr(self, 'body_widget', None) or getattr(self, 'content_widget', None)
+            if anchor is not None:
+                cr = anchor.geometry()
+                pw = self.left_scroll_area.width() if self.left_scroll_area.width() > 0 else 410
+                self.left_scroll_area.setGeometry(cr.left(), cr.top(), pw, cr.height())
+                self.left_scroll_area.raise_()
+        # ===== VEDANT CHANGE bridge_ui_left_overlay_resize END | 25-11-2026 10:45 =====
 
     # =========================================================================
     # Left Overlay Panel Helpers
@@ -5661,7 +6102,9 @@ class ApplicationUI(QMainWindow):
                             "footpath": "open_footpath_dialog",
                             "footpaths": "open_footpath_dialog",
                             "divider": "open_divider_dialog",
-                            "dividers": "open_divider_dialog"
+                            "dividers": "open_divider_dialog",
+                            "road marker": "open_road_marking_dialog",
+                            "road markers": "open_road_marking_dialog"
                         }
 
                         # Filter and add asset buttons
