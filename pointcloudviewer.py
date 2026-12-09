@@ -79224,6 +79224,15 @@ def pipelineindesign(cls):
 
         # Calculate exact distances, shape, and position coordinates along drawn polyline
         raw_pts = [np.array(p, dtype=float) for p in self.pipeline_line_points]
+        tp_info = values.get('target_pipelayer') if isinstance(values.get('target_pipelayer'), dict) else {}
+        tp_name = tp_info.get('layer_name') or ''
+        tp_path = tp_info.get('layer_path') or ''
+
+        # VEDANT CHANGE branch_auto_connect_under_1m START | 09-12-2026 10:43 auto-connect branch pipe to main pipe when distance <= 1.0 m
+        _auto_snap_info = None
+        if values.get('is_branch') and hasattr(self, '_auto_snap_branch_to_main_pipe'):
+            raw_pts, _auto_snap_info = self._auto_snap_branch_to_main_pipe(raw_pts, values, tp_path)
+        # // VEDANT CHANGE branch_auto_connect_under_1m END | 09-12-2026 10:43
         total_distance_m = 0.0
         total_segments = 0
 
@@ -79250,9 +79259,6 @@ def pipelineindesign(cls):
         pipe_id = f"drawn_pipe_{int(time.time() * 1000)}"
         # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:10 store pipeline_name and target_pipelayer in conn_rec and save into selected pipelayer JSON
         pipeline_name = str(values.get('pipeline_name') or asset_name).strip() or asset_name
-        tp_info = values.get('target_pipelayer') if isinstance(values.get('target_pipelayer'), dict) else {}
-        tp_name = tp_info.get('layer_name') or ''
-        tp_path = tp_info.get('layer_path') or ''
         # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:10
         vertex_coords = [[float(p[0]), float(p[1]), float(p[2])] for p in raw_pts]
         conn_rec = {
@@ -79260,6 +79266,11 @@ def pipelineindesign(cls):
             'pipeline_name': pipeline_name,
             'target_pipelayer': tp_name,
             'target_pipelayer_path': tp_path,
+            # VEDANT CHANGE single_dialog_is_branch_and_no_material START | 09-12-2026 10:28 store main/branch pipeline relation
+            'is_branch': bool(values.get('is_branch', False)),
+            'parent_pipeline_name': (values.get('parent_pipeline_data') or {}).get('name', values.get('parent_pipeline', '')) if values.get('is_branch') else '',
+            'parent_pipeline_id': (values.get('parent_pipeline_data') or {}).get('id', '') if values.get('is_branch') else '',
+            # // VEDANT CHANGE single_dialog_is_branch_and_no_material END | 09-12-2026 10:28
             'mode': 'drawn_pipeline',
             'asset_id': asset_id,
             'asset_name': asset_name,
@@ -79293,6 +79304,46 @@ def pipelineindesign(cls):
                 conns = tp_data.setdefault('pipe_connections', [])
                 conns[:] = [c for c in conns if isinstance(c, dict) and c.get('id') != pipe_id]
                 conns.append(conn_rec)
+                # VEDANT CHANGE branch_auto_connect_under_1m START | 09-12-2026 10:58 render & save junction fitting when branch auto-connected to main
+                if _auto_snap_info and hasattr(self, '_compute_irc_pipe_connection_route'):
+                    try:
+                        _p_orig_end = np.array(_auto_snap_info.get('orig_pt') or _auto_snap_info['snap_pt'], dtype=float)
+                        _p_snap = np.array(_auto_snap_info['snap_pt'], dtype=float)
+                        _br_neighbor = np.array(vertex_coords[1] if _auto_snap_info.get('end_idx', 0) == 0 else vertex_coords[-2], dtype=float)
+                        _u_br = _p_snap[:2] - _br_neighbor[:2]
+                        _n_br = float(np.linalg.norm(_u_br))
+                        _u_br3 = np.array([_u_br[0] / _n_br, _u_br[1] / _n_br, 0.0], dtype=float) if _n_br > 1e-6 else np.array([1.0, 0.0, 0.0])
+                        _p_mouth = _p_snap - _u_br3 * max(0.35, min(0.85, r_out_m * 1.2))
+                        _rt = self._compute_irc_pipe_connection_route(
+                            {'centerline': [_p_mouth.tolist(), _p_snap.tolist()]},
+                            {'centerline': _auto_snap_info['main_pts']},
+                        )
+                        _junc_rec = {
+                            'id': f"pconn_auto_{int(time.time() * 1000)}",
+                            'from_pipe': pipeline_name,
+                            'to_pipe': _auto_snap_info.get('main_name', ''),
+                            'fitting_type': _rt.get('fitting_type', '90° Tee Junction (IRC:SP:42)'),
+                            'angle_deg': _rt.get('angle_deg', 90.0),
+                            'material': material,
+                            'diameter_mm': id_mm,
+                            'r_out_m': round(r_out_m, 4),
+                            'r_in_m': round(r_in_m, 4),
+                            'from_dir': [_u_br3[0], _u_br3[1], 0.0],
+                            'route_points': [_p_mouth.tolist(), _p_snap.tolist()],
+                            'junction_point': _p_snap.tolist(),
+                            'target_pipelayer_path': tp_path,
+                        }
+                        if hasattr(self, 'render_pipe_connection_actor'):
+                            self.render_pipe_connection_actor(_junc_rec)
+                        conns[:] = [c for c in conns if isinstance(c, dict) and c.get('id') != _junc_rec['id']]
+                        conns.append(_junc_rec)
+                        if hasattr(self, 'message_text') and self.message_text:
+                            self.message_text.append(
+                                f"🔗 Auto-connected branch '{pipeline_name}' → main '{_auto_snap_info.get('main_name', '')}' (gap={_auto_snap_info.get('dist_m', 0):.2f} m)"
+                            )
+                    except Exception as _jc_err:
+                        print(f"Error creating auto-connect junction fitting: {_jc_err}")
+                # // VEDANT CHANGE branch_auto_connect_under_1m END | 09-12-2026 10:58
                 with open(tp_json, 'w', encoding='utf-8') as pf:
                     json.dump(tp_data, pf, indent=2)
             except Exception as tp_save_err:
@@ -79459,6 +79510,113 @@ def pipelineindesign(cls):
         if hasattr(self, 'vtk_widget') and self.vtk_widget:
             self.vtk_widget.GetRenderWindow().Render()
         return created_actors
+
+    # VEDANT CHANGE branch_auto_connect_under_1m START | 09-12-2026 10:58 snap branch endpoint to main pipe centerline when surface gap <= 1.0 m
+    def _auto_snap_branch_to_main_pipe(self, raw_pts, values, tp_path):
+        """If branch pipe start/end is within 1.0 m (surface-to-surface) of selected Main Pipe, snap it onto the main pipe centerline."""
+        import json, os
+        if not raw_pts or len(raw_pts) < 2 or not tp_path:
+            return raw_pts, None
+        p_data = values.get('parent_pipeline_data') if isinstance(values.get('parent_pipeline_data'), dict) else {}
+        parent_id = str(p_data.get('id') or '').strip()
+        parent_name = str(p_data.get('name') or values.get('parent_pipeline') or '').strip()
+        if not parent_id and not parent_name:
+            return raw_pts, None
+
+        r_out_branch = (float(values.get('internal_diameter_mm', 0.0)) / 2000.0) + (float(values.get('wall_thickness_mm', 0.0)) / 1000.0)
+        main_pts = []
+        r_out_main = 0.0
+        tp_json = os.path.join(tp_path, 'pipeline_material_config.json')
+        if os.path.exists(tp_json) and os.path.getsize(tp_json) > 0:
+            try:
+                with open(tp_json, 'r', encoding='utf-8') as pf:
+                    _d = json.load(pf)
+                if isinstance(_d, dict):
+                    for _c in (_d.get('pipe_connections') or []):
+                        if not isinstance(_c, dict):
+                            continue
+                        _cid = str(_c.get('id') or '')
+                        _cname = str(_c.get('pipeline_name') or _c.get('asset_name') or '').strip()
+                        if (parent_id and _cid == parent_id) or (parent_name and _cname.lower() == parent_name.lower()):
+                            # Prefer lowered/raised leg_centerlines if present, else vertex_coordinates/route_points
+                            lc = _c.get('leg_centerlines')
+                            if isinstance(lc, dict) and lc:
+                                collected = []
+                                for lk in sorted(lc.keys(), key=lambda x: int(x) if str(x).isdigit() else 0):
+                                    sub = lc.get(lk)
+                                    if isinstance(sub, list):
+                                        for pt in sub:
+                                            if not collected or collected[-1] != pt:
+                                                collected.append(pt)
+                                pts_raw = collected
+                            else:
+                                pts_raw = _c.get('vertex_coordinates') or _c.get('route_points') or []
+                            if len(pts_raw) >= 2:
+                                main_pts = [np.array(p, dtype=float) for p in pts_raw]
+                                r_out_main = float(_c.get('r_out_m') or 0.0)
+                                if r_out_main <= 0.0:
+                                    r_out_main = (float(_c.get('internal_diameter_mm', 0.0)) / 2000.0) + (float(_c.get('wall_thickness_mm', 0.0)) / 1000.0)
+                                break
+            except Exception:
+                pass
+
+        # Fallback: check active 3D actors in the same pipelayer if not found in pipe_connections
+        if len(main_pts) < 2 and hasattr(self, '_segment_endpoints_from_actor'):
+            cand_pts = []
+            for act in (getattr(self, 'pipe_connection_actors', []) or []) + (getattr(self, 'drainage_culvert_actors', []) or []):
+                if act is None or getattr(act, '_is_pipeline_saddle_actor', False):
+                    continue
+                dd = getattr(act, '_drainage_data', None) or {}
+                a_pid = str(getattr(act, '_pipe_connection_id', None) or dd.get('id') or '')
+                a_pname = str(dd.get('pipeline_name') or getattr(act, '_drainage_component_name', '') or '').strip()
+                if (parent_id and a_pid == parent_id) or (parent_name and a_pname.lower() == parent_name.lower()):
+                    try:
+                        p0, p1 = self._segment_endpoints_from_actor(act)
+                        cand_pts.extend([p0, p1])
+                        if r_out_main <= 0.0:
+                            r_out_main = (float(dd.get('internal_diameter_mm', 0.0)) / 2000.0) + (float(dd.get('wall_thickness_mm', 0.0)) / 1000.0)
+                    except Exception:
+                        pass
+            if len(cand_pts) >= 2:
+                main_pts = cand_pts
+
+        if len(main_pts) < 2:
+            return raw_pts, None
+
+        best_end_idx = None
+        best_snap_pt = None
+        best_dist_xy = float('inf')
+
+        for end_idx in (0, len(raw_pts) - 1):
+            pt = raw_pts[end_idx]
+            for j in range(len(main_pts) - 1):
+                a, b = main_pts[j], main_pts[j + 1]
+                ab = b - a
+                l2 = float(np.dot(ab[:2], ab[:2]))
+                t = 0.0 if l2 < 1e-12 else float(np.clip(np.dot(pt[:2] - a[:2], ab[:2]) / l2, 0.0, 1.0))
+                cand = a + t * ab
+                d_xy = float(np.linalg.norm(pt[:2] - cand[:2]))
+                if d_xy < best_dist_xy:
+                    best_dist_xy = d_xy
+                    best_snap_pt = cand
+                    best_end_idx = end_idx
+
+        max_center_dist = 1.0 + r_out_main + r_out_branch
+        if best_snap_pt is not None and best_dist_xy <= max_center_dist:
+            orig_pt = raw_pts[best_end_idx].copy()
+            snapped = [np.array(p, dtype=float) for p in raw_pts]
+            snapped[best_end_idx] = np.array([best_snap_pt[0], best_snap_pt[1], best_snap_pt[2]], dtype=float)
+            return snapped, {
+                'main_name': parent_name,
+                'main_id': parent_id,
+                'main_pts': [[float(c) for c in mp] for mp in main_pts],
+                'snap_pt': [float(best_snap_pt[0]), float(best_snap_pt[1]), float(best_snap_pt[2])],
+                'orig_pt': [float(orig_pt[0]), float(orig_pt[1]), float(orig_pt[2])],
+                'end_idx': best_end_idx,
+                'dist_m': round(max(0.0, best_dist_xy - r_out_main), 3),
+            }
+        return raw_pts, None
+    # // VEDANT CHANGE branch_auto_connect_under_1m END | 09-12-2026 10:58
 
     # VEDANT CHANGE multi_pipeline_red_line_blue_dot START | 08-12-2026 11:56 shared helper to render red line + blue digging/saddle dot for each pipeline
     def _render_pipeline_side_line_and_blue_dot(self, pts, pipe_id, pipeline_name, tp_layer_name, tp_layer_path, r_out_side=0.5):
@@ -80257,6 +80415,113 @@ def pipelineindesign(cls):
         if saddle_id:
             self.pipeline_saddle_actors_by_id[saddle_id] = created_actors
         return created_actors
+
+    # VEDANT CHANGE branch_auto_connect_under_1m START | 09-12-2026 10:58 snap branch endpoint to main pipe centerline when surface gap <= 1.0 m
+    def _auto_snap_branch_to_main_pipe(self, raw_pts, values, tp_path):
+        """If branch pipe start/end is within 1.0 m (surface-to-surface) of selected Main Pipe, snap it onto the main pipe centerline."""
+        import json, os
+        if not raw_pts or len(raw_pts) < 2 or not tp_path:
+            return raw_pts, None
+        p_data = values.get('parent_pipeline_data') if isinstance(values.get('parent_pipeline_data'), dict) else {}
+        parent_id = str(p_data.get('id') or '').strip()
+        parent_name = str(p_data.get('name') or values.get('parent_pipeline') or '').strip()
+        if not parent_id and not parent_name:
+            return raw_pts, None
+
+        r_out_branch = (float(values.get('internal_diameter_mm', 0.0)) / 2000.0) + (float(values.get('wall_thickness_mm', 0.0)) / 1000.0)
+        main_pts = []
+        r_out_main = 0.0
+        tp_json = os.path.join(tp_path, 'pipeline_material_config.json')
+        if os.path.exists(tp_json) and os.path.getsize(tp_json) > 0:
+            try:
+                with open(tp_json, 'r', encoding='utf-8') as pf:
+                    _d = json.load(pf)
+                if isinstance(_d, dict):
+                    for _c in (_d.get('pipe_connections') or []):
+                        if not isinstance(_c, dict):
+                            continue
+                        _cid = str(_c.get('id') or '')
+                        _cname = str(_c.get('pipeline_name') or _c.get('asset_name') or '').strip()
+                        if (parent_id and _cid == parent_id) or (parent_name and _cname.lower() == parent_name.lower()):
+                            # Prefer lowered/raised leg_centerlines if present, else vertex_coordinates/route_points
+                            lc = _c.get('leg_centerlines')
+                            if isinstance(lc, dict) and lc:
+                                collected = []
+                                for lk in sorted(lc.keys(), key=lambda x: int(x) if str(x).isdigit() else 0):
+                                    sub = lc.get(lk)
+                                    if isinstance(sub, list):
+                                        for pt in sub:
+                                            if not collected or collected[-1] != pt:
+                                                collected.append(pt)
+                                pts_raw = collected
+                            else:
+                                pts_raw = _c.get('vertex_coordinates') or _c.get('route_points') or []
+                            if len(pts_raw) >= 2:
+                                main_pts = [np.array(p, dtype=float) for p in pts_raw]
+                                r_out_main = float(_c.get('r_out_m') or 0.0)
+                                if r_out_main <= 0.0:
+                                    r_out_main = (float(_c.get('internal_diameter_mm', 0.0)) / 2000.0) + (float(_c.get('wall_thickness_mm', 0.0)) / 1000.0)
+                                break
+            except Exception:
+                pass
+
+        # Fallback: check active 3D actors in the same pipelayer if not found in pipe_connections
+        if len(main_pts) < 2 and hasattr(self, '_segment_endpoints_from_actor'):
+            cand_pts = []
+            for act in (getattr(self, 'pipe_connection_actors', []) or []) + (getattr(self, 'drainage_culvert_actors', []) or []):
+                if act is None or getattr(act, '_is_pipeline_saddle_actor', False):
+                    continue
+                dd = getattr(act, '_drainage_data', None) or {}
+                a_pid = str(getattr(act, '_pipe_connection_id', None) or dd.get('id') or '')
+                a_pname = str(dd.get('pipeline_name') or getattr(act, '_drainage_component_name', '') or '').strip()
+                if (parent_id and a_pid == parent_id) or (parent_name and a_pname.lower() == parent_name.lower()):
+                    try:
+                        p0, p1 = self._segment_endpoints_from_actor(act)
+                        cand_pts.extend([p0, p1])
+                        if r_out_main <= 0.0:
+                            r_out_main = (float(dd.get('internal_diameter_mm', 0.0)) / 2000.0) + (float(dd.get('wall_thickness_mm', 0.0)) / 1000.0)
+                    except Exception:
+                        pass
+            if len(cand_pts) >= 2:
+                main_pts = cand_pts
+
+        if len(main_pts) < 2:
+            return raw_pts, None
+
+        best_end_idx = None
+        best_snap_pt = None
+        best_dist_xy = float('inf')
+
+        for end_idx in (0, len(raw_pts) - 1):
+            pt = raw_pts[end_idx]
+            for j in range(len(main_pts) - 1):
+                a, b = main_pts[j], main_pts[j + 1]
+                ab = b - a
+                l2 = float(np.dot(ab[:2], ab[:2]))
+                t = 0.0 if l2 < 1e-12 else float(np.clip(np.dot(pt[:2] - a[:2], ab[:2]) / l2, 0.0, 1.0))
+                cand = a + t * ab
+                d_xy = float(np.linalg.norm(pt[:2] - cand[:2]))
+                if d_xy < best_dist_xy:
+                    best_dist_xy = d_xy
+                    best_snap_pt = cand
+                    best_end_idx = end_idx
+
+        max_center_dist = 1.0 + r_out_main + r_out_branch
+        if best_snap_pt is not None and best_dist_xy <= max_center_dist:
+            orig_pt = raw_pts[best_end_idx].copy()
+            snapped = [np.array(p, dtype=float) for p in raw_pts]
+            snapped[best_end_idx] = np.array([best_snap_pt[0], best_snap_pt[1], best_snap_pt[2]], dtype=float)
+            return snapped, {
+                'main_name': parent_name,
+                'main_id': parent_id,
+                'main_pts': [[float(c) for c in mp] for mp in main_pts],
+                'snap_pt': [float(best_snap_pt[0]), float(best_snap_pt[1]), float(best_snap_pt[2])],
+                'orig_pt': [float(orig_pt[0]), float(orig_pt[1]), float(orig_pt[2])],
+                'end_idx': best_end_idx,
+                'dist_m': round(max(0.0, best_dist_xy - r_out_main), 3),
+            }
+        return raw_pts, None
+    # // VEDANT CHANGE branch_auto_connect_under_1m END | 09-12-2026 10:58
     # // VEDANT CHANGE pipeline_saddle_3d_actor_load END | 01-12-2026 14:12
 
     # VEDANT CHANGE saddle_actor_edit_and_json_save START | 08-12-2026 12:48 edit single or series saddle actor and save to JSON
@@ -80351,6 +80616,7 @@ def pipelineindesign(cls):
     cls.cancel_pipeline_line_mode = cancel_pipeline_line_mode
     cls.stop_pipeline_line_mode = stop_pipeline_line_mode
     cls.render_drawn_pipeline_actors = render_drawn_pipeline_actors
+    cls._auto_snap_branch_to_main_pipe = _auto_snap_branch_to_main_pipe
     cls._render_pipeline_side_line_and_blue_dot = _render_pipeline_side_line_and_blue_dot
     cls._update_drawn_pipeline_from_edit = _update_drawn_pipeline_from_edit
     cls._open_pipeline_segment_digging_dialog = _open_pipeline_segment_digging_dialog

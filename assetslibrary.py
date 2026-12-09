@@ -8,7 +8,7 @@ import json
 from PyQt5.QtWidgets import (
     QApplication, QDialog, QWidget, QFrame, QPushButton, QLabel, QLineEdit,
     QVBoxLayout, QHBoxLayout, QGridLayout, QScrollArea, QSizePolicy,
-    QMessageBox, QDoubleSpinBox, QSpinBox, QComboBox, QFormLayout, QGroupBox
+    QMessageBox, QDoubleSpinBox, QSpinBox, QComboBox, QFormLayout, QGroupBox, QCheckBox
 )
 # ===== VEDANT CHANGE asset_quick_config_dialog_and_series_shift END | 04-11-2026 10:48 =====
 from PyQt5.QtCore import Qt, QRectF, QPointF
@@ -338,6 +338,147 @@ class DrainageAssetIconWidget(QWidget):
                 painter.drawLine(QPointF(w * 0.68, h * 0.50), QPointF(w * 0.87, sy))
                 painter.setBrush(QBrush(sc))
                 painter.drawEllipse(QPointF(w * 0.88, sy), 2.2, 2.2)
+
+        # VEDANT CHANGE unique_pipe_feature_icons START | 09-12-2026 10:02 distinct icons per pipe material, joint, and feature
+        elif itype == 'pipe_water_hdpe':
+            # Black PE100 pipe with bright blue longitudinal water stripes & electrofusion coupler
+            pr = QRectF(w * 0.14, h * 0.31, w * 0.72, h * 0.38)
+            painter.setPen(QPen(QColor(15, 23, 42), 1.6))
+            painter.setBrush(QBrush(QColor(30, 41, 59)))
+            painter.drawRoundedRect(pr, 4.0, 4.0)
+            painter.setPen(QPen(QColor(56, 189, 248), 2.6))
+            painter.drawLine(QPointF(w * 0.16, h * 0.41), QPointF(w * 0.84, h * 0.41))
+            painter.drawLine(QPointF(w * 0.16, h * 0.59), QPointF(w * 0.84, h * 0.59))
+            painter.setPen(QPen(QColor(15, 23, 42), 1.4))
+            painter.setBrush(QBrush(QColor(51, 65, 85)))
+            painter.drawRoundedRect(QRectF(w * 0.45, h * 0.27, w * 0.10, h * 0.46), 2.0, 2.0)
+
+        elif itype == 'pipe_water_upvc':
+            # Light sky-blue rigid uPVC pressure pipe with rubber-ring socket & flow arrow
+            pr = QRectF(w * 0.20, h * 0.32, w * 0.64, h * 0.36)
+            pg = QLinearGradient(pr.topLeft(), pr.bottomLeft())
+            pg.setColorAt(0.0, QColor(186, 230, 253))
+            pg.setColorAt(0.45, QColor(56, 189, 248))
+            pg.setColorAt(1.0, QColor(2, 132, 199))
+            painter.setPen(QPen(QColor(3, 105, 161), 1.5))
+            painter.setBrush(QBrush(pg))
+            painter.drawRoundedRect(pr, 3.5, 3.5)
+            painter.setBrush(QBrush(QColor(14, 165, 233)))
+            painter.drawRoundedRect(QRectF(w * 0.14, h * 0.27, w * 0.08, h * 0.46), 2.5, 2.5)
+            painter.setPen(QPen(QColor(255, 255, 255), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawLine(QPointF(w * 0.33, h * 0.50), QPointF(w * 0.69, h * 0.50))
+            painter.drawLine(QPointF(w * 0.62, h * 0.43), QPointF(w * 0.69, h * 0.50))
+            painter.drawLine(QPointF(w * 0.62, h * 0.57), QPointF(w * 0.69, h * 0.50))
+
+        elif itype == 'pipe_water_ms':
+            # Brushed Mild Steel water main with 3 bolted steel flange rings & blue water band
+            pr = QRectF(w * 0.14, h * 0.30, w * 0.72, h * 0.40)
+            pg = QLinearGradient(pr.topLeft(), pr.bottomLeft())
+            pg.setColorAt(0.0, QColor(100, 116, 139))
+            pg.setColorAt(0.4, QColor(226, 232, 240))
+            pg.setColorAt(1.0, QColor(51, 65, 85))
+            painter.setPen(QPen(QColor(30, 41, 59), 1.6))
+            painter.setBrush(QBrush(pg))
+            painter.drawRoundedRect(pr, 3.0, 3.0)
+            painter.setPen(QPen(QColor(14, 165, 233), 3.0))
+            painter.drawLine(QPointF(w * 0.16, h * 0.50), QPointF(w * 0.84, h * 0.50))
+            painter.setPen(QPen(QColor(30, 41, 59), 1.4))
+            painter.setBrush(QBrush(QColor(71, 85, 105)))
+            for fx in (w * 0.14, w * 0.48, w * 0.82):
+                painter.drawRoundedRect(QRectF(fx, h * 0.24, w * 0.045, h * 0.52), 1.5, 1.5)
+
+        elif itype == 'pipe_gas_pe100':
+            # Black PE100 high-pressure gas pipe with twin yellow warning stripes & thick SDR11 wall
+            pr = QRectF(w * 0.14, h * 0.30, w * 0.72, h * 0.40)
+            painter.setPen(QPen(QColor(15, 23, 42), 1.6))
+            painter.setBrush(QBrush(QColor(30, 41, 59)))
+            painter.drawRoundedRect(pr, 4.0, 4.0)
+            painter.setPen(QPen(QColor(250, 204, 21), 2.8))
+            painter.drawLine(QPointF(w * 0.16, h * 0.40), QPointF(w * 0.84, h * 0.40))
+            painter.drawLine(QPointF(w * 0.16, h * 0.60), QPointF(w * 0.84, h * 0.60))
+            painter.setPen(QPen(QColor(250, 204, 21), 1.5))
+            painter.setBrush(QBrush(QColor(15, 23, 42)))
+            painter.drawEllipse(QPointF(w * 0.84, h * 0.50), w * 0.05, h * 0.19)
+
+        elif itype == 'pipe_gas_steel':
+            # 3LPE coated Carbon Steel trunk gas line with welded steel flanges & yellow hazard band
+            pr = QRectF(w * 0.14, h * 0.30, w * 0.72, h * 0.40)
+            pg = QLinearGradient(pr.topLeft(), pr.bottomLeft())
+            pg.setColorAt(0.0, QColor(148, 163, 184))
+            pg.setColorAt(0.4, QColor(241, 245, 249))
+            pg.setColorAt(1.0, QColor(71, 85, 105))
+            painter.setPen(QPen(QColor(30, 41, 59), 1.6))
+            painter.setBrush(QBrush(pg))
+            painter.drawRoundedRect(pr, 3.0, 3.0)
+            painter.setBrush(QBrush(QColor(250, 204, 21)))
+            painter.drawRect(QRectF(w * 0.28, h * 0.31, w * 0.16, h * 0.38))
+            painter.setBrush(QBrush(QColor(51, 65, 85)))
+            for fx in (w * 0.14, w * 0.62, w * 0.82):
+                painter.drawRoundedRect(QRectF(fx, h * 0.24, w * 0.045, h * 0.52), 1.5, 1.5)
+
+        elif itype == 'pipe_ofc_dwc':
+            # Corrugated orange/black DWC telecom protection duct with cable line
+            pr = QRectF(w * 0.16, h * 0.31, w * 0.68, h * 0.38)
+            painter.setPen(QPen(QColor(124, 45, 18), 1.5))
+            painter.setBrush(QBrush(QColor(234, 88, 12)))
+            painter.drawRoundedRect(pr, 3.0, 3.0)
+            painter.setBrush(QBrush(QColor(15, 23, 42)))
+            cx = w * 0.19
+            while cx < w * 0.79:
+                painter.drawRoundedRect(QRectF(cx, h * 0.26, w * 0.045, h * 0.48), 1.5, 1.5)
+                cx += w * 0.075
+
+        elif itype == 'pipe_ofc_microduct':
+            # 7-way Multi-Duct Microduct Bundle showing honeycomb cluster of colored tubes
+            pr = QRectF(w * 0.14, h * 0.29, w * 0.46, h * 0.42)
+            painter.setPen(QPen(QColor(30, 41, 59), 1.6))
+            painter.setBrush(QBrush(QColor(51, 65, 85)))
+            painter.drawRoundedRect(pr, 4.0, 4.0)
+            # Bundle end face circle with 7 colored microducts
+            ex, ey = w * 0.68, h * 0.50
+            painter.setBrush(QBrush(QColor(15, 23, 42)))
+            painter.drawEllipse(QPointF(ex, ey), w * 0.16, h * 0.24)
+            mc = [QColor(249, 115, 22), QColor(56, 189, 248), QColor(74, 222, 128), QColor(250, 204, 21), QColor(248, 113, 113), QColor(192, 132, 252), QColor(255, 255, 255)]
+            offsets = [(0, 0), (0, -0.12), (0, 0.12), (-0.08, -0.06), (0.08, -0.06), (-0.08, 0.06), (0.08, 0.06)]
+            for c_m, (ox, oy) in zip(mc, offsets):
+                painter.setPen(QPen(c_m, 1.0))
+                painter.setBrush(QBrush(c_m))
+                painter.drawEllipse(QPointF(ex + w * ox, ey + h * oy), 3.2, 3.2)
+
+        elif itype == 'pipe_ofc_conduit':
+            # Rigid grey uPVC telecom/streetlight electrical conduit with coupling & wires
+            pr = QRectF(w * 0.14, h * 0.34, w * 0.58, h * 0.32)
+            pg = QLinearGradient(pr.topLeft(), pr.bottomLeft())
+            pg.setColorAt(0.0, QColor(203, 213, 225))
+            pg.setColorAt(0.5, QColor(148, 163, 184))
+            pg.setColorAt(1.0, QColor(71, 85, 105))
+            painter.setPen(QPen(QColor(51, 65, 85), 1.5))
+            painter.setBrush(QBrush(pg))
+            painter.drawRoundedRect(pr, 3.0, 3.0)
+            painter.setBrush(QBrush(QColor(71, 85, 105)))
+            painter.drawRoundedRect(QRectF(w * 0.38, h * 0.30, w * 0.08, h * 0.40), 2.0, 2.0)
+            for wy, wc in ((h * 0.43, QColor(239, 68, 68)), (h * 0.50, QColor(250, 204, 21)), (h * 0.57, QColor(59, 130, 246))):
+                painter.setPen(QPen(wc, 2.2, Qt.SolidLine, Qt.RoundCap))
+                painter.drawLine(QPointF(w * 0.72, wy), QPointF(w * 0.87, wy))
+
+        elif itype == 'pipe_perforated_drain':
+            # Slotted perforated sub-soil drain pipe with drainage holes & gravel filter dots
+            pr = QRectF(w * 0.14, h * 0.32, w * 0.72, h * 0.36)
+            painter.setPen(QPen(QColor(30, 41, 59), 1.6))
+            painter.setBrush(QBrush(QColor(71, 85, 105)))
+            painter.drawRoundedRect(pr, 4.0, 4.0)
+            painter.setBrush(QBrush(QColor(14, 165, 233)))
+            sx = w * 0.20
+            while sx < w * 0.80:
+                painter.drawRoundedRect(QRectF(sx, h * 0.39, w * 0.04, h * 0.07), 1.0, 1.0)
+                painter.drawRoundedRect(QRectF(sx, h * 0.54, w * 0.04, h * 0.07), 1.0, 1.0)
+                sx += w * 0.10
+            # Gravel filter stones below pipe
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(QColor(148, 163, 184)))
+            for gx in (w * 0.20, w * 0.32, w * 0.44, w * 0.56, w * 0.68, w * 0.80):
+                painter.drawEllipse(QPointF(gx, h * 0.75), 3.0, 2.5)
+        # // VEDANT CHANGE unique_pipe_feature_icons END | 09-12-2026 10:02
 
         elif itype == 'pipe_sewer_brown':
             # Realistic glazed terracotta stoneware sewer pipe with bell socket & rubber gasket
@@ -2158,21 +2299,21 @@ DRAINAGE_ASSETS_DATA = [
     # ===== VEDANT CHANGE add_outflow_pipe_asset START | 28-10-2026 =====
     # Add Outflow Culvert Discharge Pipe to Sewer & Waste Pipes under Utility group
     # VEDANT CHANGE move_pipes_to_utility START | 09-12-2026 10:00 move drainage pipes from Pipes & Conduits to Sewer & Waste Pipes under Utility group
-    {
-        "id": "DR-PIP-006",
-        "name": "Outflow Discharge Culvert Pipe",
-        "category": "Sewer & Waste Pipes",
-        "group": "Utility",
-        "domain": "Road",
-        "icon_type": "pipe_outflow",
-        "standard": "IRC:SP:13-2004 / IRC:SP:42-2014 / MoRTH Section 2900",
-        "dimensions": "Dia 900-1600mm • Length 4.0-6.0m • Wall 100-140mm • End Bevel 1:2",
-        "material": "High-Grade Precast RCC M40 with End Flared Collar & Scour-Resistant Lining",
-        "hydraulic": "Terminal energy-dissipating discharge • Full bore & free-surface supercritical flow",
-        "application": "Terminal discharge culvert conveying storm runoff safely out of embankment into outfall channel",
-        "earth_cover": "Daylighted outlet at embankment toe or road margin ditch terminus",
-        "bedding": "Type 'A' Reinforced Concrete Cradle Bedding with Anti-Scour Cut-off Wall"
-    },
+    # {
+    #     "id": "DR-PIP-006",
+    #     "name": "Outflow Discharge Culvert Pipe",
+    #     "category": "Sewer & Waste Pipes",
+    #     "group": "Utility",
+    #     "domain": "Road",
+    #     "icon_type": "pipe_outflow",
+    #     "standard": "IRC:SP:13-2004 / IRC:SP:42-2014 / MoRTH Section 2900",
+    #     "dimensions": "Dia 900-1600mm • Length 4.0-6.0m • Wall 100-140mm • End Bevel 1:2",
+    #     "material": "High-Grade Precast RCC M40 with End Flared Collar & Scour-Resistant Lining",
+    #     "hydraulic": "Terminal energy-dissipating discharge • Full bore & free-surface supercritical flow",
+    #     "application": "Terminal discharge culvert conveying storm runoff safely out of embankment into outfall channel",
+    #     "earth_cover": "Daylighted outlet at embankment toe or road margin ditch terminus",
+    #     "bedding": "Type 'A' Reinforced Concrete Cradle Bedding with Anti-Scour Cut-off Wall"
+    # },
     # VEDANT CHANGE move_pipes_to_utility END | 09-12-2026 10:00
     # ===== VEDANT CHANGE add_outflow_pipe_asset END | 28-10-2026 =====
     # VEDANT CHANGE utility_pipes_assets_and_simple_nav START | 08-12-2026 16:00 add Water, Gas, Optical Fiber & Sewer pipes with simple names
@@ -2197,7 +2338,7 @@ DRAINAGE_ASSETS_DATA = [
         "category": "Water Pipes",
         "group": "Utility",
         "domain": "Road",
-        "icon_type": "pipe_water_blue",
+        "icon_type": "pipe_water_hdpe",
         "standard": "IS 4984:2016 (PE100 PN10 / PN16)",
         "dimensions": "Dia 63-630mm • Length 6.0-12.0m • Butt/Electrofusion Joint",
         "material": "High-Density Polyethylene PE100 (Black with Blue Stripes)",
@@ -2212,7 +2353,7 @@ DRAINAGE_ASSETS_DATA = [
         "category": "Water Pipes",
         "group": "Utility",
         "domain": "Road",
-        "icon_type": "pipe_water_blue",
+        "icon_type": "pipe_water_upvc",
         "standard": "IS 4985:2021 (Class 3 / Class 4)",
         "dimensions": "Dia 90-400mm • Length 6.0m • Solvent / Rubber Ring Joint",
         "material": "Unplasticized PVC (Rust-Free Rigid Drinking Water Grade)",
@@ -2227,7 +2368,7 @@ DRAINAGE_ASSETS_DATA = [
         "category": "Water Pipes",
         "group": "Utility",
         "domain": "Road",
-        "icon_type": "pipe_steel",
+        "icon_type": "pipe_water_ms",
         "standard": "IS 3589:2001 / AWWA C200",
         "dimensions": "Dia 500-2000mm • Length 6.0-12.0m • Welded Joints",
         "material": "Epoxy / Cement-Mortar Lined Welded Mild Steel",
@@ -2257,7 +2398,7 @@ DRAINAGE_ASSETS_DATA = [
         "category": "Gas Pipes",
         "group": "Utility",
         "domain": "Road",
-        "icon_type": "pipe_gas_yellow",
+        "icon_type": "pipe_gas_pe100",
         "standard": "IS 14885 (PE100 SDR 11) / ISO 4437",
         "dimensions": "Dia 110-400mm • Length 6.0-12.0m • Thick Wall SDR 11",
         "material": "PE100 Gas-Grade Polyethylene (Black with Yellow Stripes)",
@@ -2272,7 +2413,7 @@ DRAINAGE_ASSETS_DATA = [
         "category": "Gas Pipes",
         "group": "Utility",
         "domain": "Road",
-        "icon_type": "pipe_gas_yellow",
+        "icon_type": "pipe_gas_steel",
         "standard": "API 5L Grade B / X52 • ASME B31.8",
         "dimensions": "Dia 200-900mm • Length 6.0-12.0m • Butt-Welded",
         "material": "3-Layer Polyethylene (3LPE) Coated Carbon Steel",
@@ -2302,7 +2443,7 @@ DRAINAGE_ASSETS_DATA = [
         "category": "Optical Fiber & Telecom Pipes",
         "group": "Utility",
         "domain": "Road",
-        "icon_type": "pipe_hdpe",
+        "icon_type": "pipe_ofc_dwc",
         "standard": "IS 16098 (Part 2) / TEC Telecom",
         "dimensions": "Dia 75-160mm • Length 6.0m • Push-Fit Coupler",
         "material": "Double-Wall Corrugated (DWC) HDPE Outer / Smooth Inner",
@@ -2317,7 +2458,7 @@ DRAINAGE_ASSETS_DATA = [
         "category": "Optical Fiber & Telecom Pipes",
         "group": "Utility",
         "domain": "Road",
-        "icon_type": "pipe_ofc_orange",
+        "icon_type": "pipe_ofc_microduct",
         "standard": "TEC / ITU-T L.109 Microduct",
         "dimensions": "7-Way / 4-Way Bundle (14/10mm Microducts) • Outer Sheath",
         "material": "Color-Coded HDPE Microducts in Outer Protective Jacket",
@@ -2332,7 +2473,7 @@ DRAINAGE_ASSETS_DATA = [
         "category": "Optical Fiber & Telecom Pipes",
         "group": "Utility",
         "domain": "Road",
-        "icon_type": "pipe_upvc",
+        "icon_type": "pipe_ofc_conduit",
         "standard": "IS 9537 (Part 3) / IS 4985",
         "dimensions": "Dia 50-110mm • Length 3.0-6.0m • Rigid Conduit",
         "material": "Flame-Retardant Rigid uPVC Conduit",
@@ -2362,7 +2503,7 @@ DRAINAGE_ASSETS_DATA = [
         "category": "Sewer & Waste Pipes",
         "group": "Utility",
         "domain": "Road",
-        "icon_type": "pipe_hdpe",
+        "icon_type": "pipe_perforated_drain",
         "standard": "IRC:SP:42 Clause 6.8 / MoRTH Cl. 309",
         "dimensions": "Dia 150-300mm • Length 6.0m • Slotted Permeable Wall",
         "material": "Perforated HDPE / uPVC Wrapped in Geotextile Filter",
@@ -2371,6 +2512,98 @@ DRAINAGE_ASSETS_DATA = [
         "earth_cover": "0.6m - 2.0m Gravel-Filled Filter Trench",
         "bedding": "Crushed Aggregate Filter Bed with Geotextile Wrap"
     },
+    # VEDANT CHANGE stormwater_drainage_pipes_utility START | 09-12-2026 12:00 add Stormwater / Drainage Pipes category under Utility for pipeline_type Stormwater / Drainage
+    {
+        "id": "SW-PIP-001",
+        "name": "RCC Stormwater Spun Pipe (NP3/NP4)",
+        "category": "Stormwater / Drainage Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_np3",
+        "standard": "IS 458:2021 / IRC:SP:42-2014 (Class NP3 / NP4)",
+        "dimensions": "Dia 300-2000mm • Length 2.5m • Wall 50-150mm",
+        "material": "Precast RCC M30-M40 with Fe500 Cage, Spigot & Socket Joint",
+        "hydraulic": "Manning's n = 0.013 • High Flow Capacity for Storm Runoff",
+        "application": "Main highway stormwater carrier, cross-drainage culverts, median collector",
+        "earth_cover": "0.6m to 6.0m under Carriageway / Shoulder",
+        "bedding": "Type 'A' Concrete Cradle or Type 'B' Granular Bedding"
+    },
+    {
+        "id": "SW-PIP-002",
+        "name": "HDPE Double-Wall Corrugated Storm Pipe (DWC)",
+        "category": "Stormwater / Drainage Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_hdpe",
+        "standard": "IS 16098 Part 2 / IRC:SP:42 (SN8 / SN10 / SN16)",
+        "dimensions": "Dia 200-1200mm • Length 6.0m • Ring Stiffness SN8-SN16",
+        "material": "PE100 HDPE Double-Wall Corrugated (Outer Black, Inner Smooth Blue)",
+        "hydraulic": "Manning's n = 0.009 • Ultra-Smooth Bore for High Velocity Flow",
+        "application": "Roadside longitudinal storm drain, median drainage, culvert replacement",
+        "earth_cover": "0.5m to 4.0m Trench with Geotextile Wrap",
+        "bedding": "100-150mm Well-Graded Granular Cushion Bedding"
+    },
+    {
+        "id": "SW-PIP-003",
+        "name": "uPVC Smooth Bore Stormwater Pipe",
+        "category": "Stormwater / Drainage Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_upvc",
+        "standard": "IS 15328:2016 / IS 4985:2021 (SN4 / SN8)",
+        "dimensions": "Dia 160-630mm • Length 6.0m • Rubber Ring Joint (Elasto-Seal)",
+        "material": "Unplasticized PVC Rigid Pipe (Grey/Orange for Stormwater)",
+        "hydraulic": "Manning's n = 0.010 • Chemical Resistant • Slime-Free Bore",
+        "application": "Urban road stormwater network, footpath collector, curb outlet connection",
+        "earth_cover": "0.6m to 3.5m Standard Trench Depth",
+        "bedding": "100mm Uniform Sand Bedding with Compacted Side Haunching"
+    },
+    {
+        "id": "SW-PIP-004",
+        "name": "Corrugated Metal Pipe (CMP) for Stormwater",
+        "category": "Stormwater / Drainage Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_cmp",
+        "standard": "IRC:SP:13 / IS 9039 / AASHTO M36 (Galvanized / Aluminized Type 2)",
+        "dimensions": "Dia 600-3000mm • Pitch 68×13mm / 125×25mm • Wall 2.5-6.0mm",
+        "material": "Hot-Dip Galvanized Steel / Aluminized Type 2 Corrugated Sheets",
+        "hydraulic": "Manning's n = 0.024 • Energy Dissipating Corrugated Interior",
+        "application": "Hill road cross-drainage, rapid install culverts, flexible embankment conduits",
+        "earth_cover": "0.6m to 9.0m Flexible Ring Compression Fill",
+        "bedding": "Shaped Granular Soil Cradle 95% Modified Proctor Compaction"
+    },
+    {
+        "id": "SW-PIP-005",
+        "name": "PP Twin-Wall Structured Wall Storm Pipe",
+        "category": "Stormwater / Drainage Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_hdpe",
+        "standard": "DIN 16961 / EN 13476 (SN8 / SN16) • Polypropylene Twin-Wall",
+        "dimensions": "Dia 300-1200mm • Length 6.0m • High Ring Stiffness SN16",
+        "material": "Polypropylene (PP) Structured Wall with Smooth Inner Surface",
+        "hydraulic": "Manning's n = 0.008 • High Temperature & Chemical Resistance",
+        "application": "High-performance highway storm drainage, aggressive soil conditions",
+        "earth_cover": "0.5m to 5.0m with Select Granular Surround",
+        "bedding": "150mm Angular Granular Bedding with Geotextile Separation"
+    },
+    {
+        "id": "SW-PIP-006",
+        "name": "GRP / FRP Jacking Stormwater Pipe",
+        "category": "Stormwater / Drainage Pipes",
+        "group": "Utility",
+        "domain": "Road",
+        "icon_type": "pipe_steel",
+        "standard": "AWWA C950 / ISO 10467 • Glass/Fiber Reinforced Polymer",
+        "dimensions": "Dia 600-3000mm • Length 3-12m • Filament Wound / Centrifugal Cast",
+        "material": "Glass Fiber Reinforced Polyester / Vinyl Ester Resin Matrix",
+        "hydraulic": "Manning's n = 0.009 • Zero Corrosion • High Jacking Load Capacity",
+        "application": "Trenchless road/rail crossing storm culverts, deep embankment carriers",
+        "earth_cover": "2.0m to 20.0m Deep Cover with Jacking Frame Support",
+        "bedding": "Lean Concrete Encasement or Cellular Concrete Fill"
+    },
+    # VEDANT CHANGE stormwater_drainage_pipes_utility END | 09-12-2026 12:00
     # // VEDANT CHANGE utility_pipes_assets_and_simple_nav END | 08-12-2026 16:00
     # ===== VEDANT CHANGE five_pipe_types_in_assets_library END | 06-10-2026 =====
     {
@@ -4806,34 +5039,19 @@ class AssetQuickConfigDialog(QDialog):
             self.inputs["segment_length_m"].setValue(float(self.current_config.get("segment_length_m", default_l)))
             form_layout.addRow("Segment Length:", self.inputs["segment_length_m"])
 
-            self.inputs["material"] = QComboBox()
-            mat_opts = [
-                "Reinforced Concrete (RCC - IS 458)",
-                "Carbon Steel Heavy-Duty",
-                "HDPE Corrugated DWC",
-                "uPVC Smooth Bore",
-                "Corrugated Metal Pipe (CMP)"
-            ]
-            self.inputs["material"].addItems(mat_opts)
-            for i, opt in enumerate(mat_opts):
-                if any(w in asset_name.lower() for w in ["steel", "hdpe", "upvc", "cmp"]) and opt.lower()[:4] in asset_name.lower():
-                    self.inputs["material"].setCurrentIndex(i)
-                    break
-            form_layout.addRow("Material:", self.inputs["material"])
-
+            # VEDANT CHANGE single_dialog_is_branch_and_no_material START | 09-12-2026 10:28 remove Material field, remove Dialog 2/3, and add Is Branch + Main Pipe dropdown
             # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:10 add Pipeline Name and Target Pipelayer (design without digging) when placing new pipe
-            # VEDANT CHANGE pipeline_type_filter_target_pipelayer START | 08-12-2026 18:00 filter target pipelayer by pipeline_type matching asset category
             if self.target_slot is None or isinstance(self.target_slot, bool):
+                required_pipeline_type = self._get_pipeline_type_for_category(category)
+
                 self.inputs["pipeline_name"] = QLineEdit()
                 self.inputs["pipeline_name"].setPlaceholderText("Enter pipeline name (e.g., Main Storm Line)")
                 self.inputs["pipeline_name"].setText(str(self.current_config.get("pipeline_name", "Pipeline 1")))
                 form_layout.addRow("Pipeline Name:", self.inputs["pipeline_name"])
 
                 self.inputs["target_pipelayer"] = QComboBox()
-                required_pipeline_type = self._get_pipeline_type_for_category(category)
                 matching_layers = self._populate_design_draw_pipelayers(self.inputs["target_pipelayer"], required_pipeline_type)
                 if not matching_layers and required_pipeline_type:
-                    # Show warning dialog guiding user to create pipelayer first
                     from PyQt5.QtWidgets import QMessageBox
                     msg = QMessageBox(self)
                     msg.setIcon(QMessageBox.Warning)
@@ -4853,7 +5071,63 @@ class AssetQuickConfigDialog(QDialog):
                     msg.setStandardButtons(QMessageBox.Ok)
                     msg.exec_()
                 form_layout.addRow("Target Pipelayer:", self.inputs["target_pipelayer"])
-            # VEDANT CHANGE pipeline_type_filter_target_pipelayer END | 08-12-2026 18:00
+
+                # Is Branch checkbox + Main Pipe dropdown (shows all pipelines inside selected Target Pipelayer)
+                self.inputs["is_branch"] = QCheckBox("Is Branch Pipe")
+                self.inputs["is_branch"].setChecked(bool(self.current_config.get("is_branch", False)))
+                form_layout.addRow("Branch Option:", self.inputs["is_branch"])
+
+                self._parent_pipe_label = QLabel("Main Pipe:")
+                self.inputs["parent_pipeline"] = QComboBox()
+                form_layout.addRow(self._parent_pipe_label, self.inputs["parent_pipeline"])
+
+                def _refresh_parent_pipelines():
+                    cb = self.inputs["parent_pipeline"]
+                    cb.clear()
+                    tp_data = self.inputs["target_pipelayer"].currentData()
+                    tp_path = tp_data.get("layer_path") if isinstance(tp_data, dict) else ""
+                    found_pipes = []
+                    if tp_path and os.path.exists(tp_path):
+                        tp_json = os.path.join(tp_path, "pipeline_material_config.json")
+                        if os.path.exists(tp_json) and os.path.getsize(tp_json) > 0:
+                            try:
+                                import json as _jp
+                                with open(tp_json, "r", encoding="utf-8") as _pf:
+                                    _d = _jp.load(_pf)
+                                if isinstance(_d, dict):
+                                    for _c in (_d.get("pipe_connections") or []):
+                                        if isinstance(_c, dict) and (_c.get("pipeline_name") or _c.get("asset_name")):
+                                            _pn = str(_c.get("pipeline_name") or _c.get("asset_name")).strip()
+                                            if _pn and not any(x[0] == _pn for x in found_pipes):
+                                                found_pipes.append((_pn, _c.get("id", "")))
+                                    _dc_l = _d.get("drainage_culvert")
+                                    if isinstance(_dc_l, dict):
+                                        _dc_l = [_dc_l]
+                                    if isinstance(_dc_l, list):
+                                        for _dc in _dc_l:
+                                            if isinstance(_dc, dict):
+                                                _dn = str(_dc.get("pipeline_name") or _dc.get("asset_name") or "").strip()
+                                                if _dn and not any(x[0] == _dn for x in found_pipes):
+                                                    found_pipes.append((_dn, _dc.get("asset_id") or _dc.get("id") or ""))
+                            except Exception:
+                                pass
+                    if found_pipes:
+                        for _pn, _pid in found_pipes:
+                            cb.addItem(_pn, {"id": _pid, "name": _pn})
+                    else:
+                        cb.addItem("No Pipeline in Selected Pipelayer", None)
+
+                def _on_is_branch_toggled(checked):
+                    self._parent_pipe_label.setVisible(bool(checked))
+                    self.inputs["parent_pipeline"].setVisible(bool(checked))
+                    if checked:
+                        _refresh_parent_pipelines()
+
+                self.inputs["is_branch"].toggled.connect(_on_is_branch_toggled)
+                self.inputs["target_pipelayer"].currentIndexChanged.connect(lambda _idx: _refresh_parent_pipelines())
+                _refresh_parent_pipelines()
+                _on_is_branch_toggled(self.inputs["is_branch"].isChecked())
+            # // VEDANT CHANGE single_dialog_is_branch_and_no_material END | 09-12-2026 10:28
             # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:10
 
         elif "manhole" in cat_lower or "chamber" in cat_lower:
@@ -5048,6 +5322,9 @@ class AssetQuickConfigDialog(QDialog):
             "Gas Pipes": "Gas Distribution",
             "Optical Fiber & Telecom Pipes": "Optical Fiber / Telecom",
             "Sewer & Waste Pipes": "Sewer / Wastewater",
+            # VEDANT CHANGE stormwater_drainage_pipes_utility START | 09-12-2026 12:20 map Stormwater / Drainage Pipes category to pipeline_type
+            "Stormwater / Drainage Pipes": "Stormwater / Drainage",
+            # VEDANT CHANGE stormwater_drainage_pipes_utility END | 09-12-2026 12:20
         }
         return mapping.get(category, "")
 
@@ -5117,13 +5394,27 @@ class AssetQuickConfigDialog(QDialog):
         for k, w in self.inputs.items():
             if isinstance(w, (QDoubleSpinBox, QSpinBox)):
                 vals[k] = w.value()
+            elif isinstance(w, QCheckBox):
+                vals[k] = w.isChecked()
             elif isinstance(w, QComboBox):
                 if k == "target_pipelayer":
                     vals[k] = w.currentData()
+                elif k == "parent_pipeline":
+                    vals[k] = w.currentText()
+                    vals["parent_pipeline_data"] = w.currentData()
                 else:
                     vals[k] = w.currentText()
             elif isinstance(w, QLineEdit):
                 vals[k] = w.text()
+        if "material" not in vals:
+            vals["material"] = str(
+                getattr(self.asset, "material", None)
+                or (self.asset.get("material") if isinstance(self.asset, dict) else None)
+                or self.current_config.get("material", "Reinforced Concrete (RCC - IS 458)")
+            )
+        if not vals.get("is_branch"):
+            vals.pop("parent_pipeline", None)
+            vals.pop("parent_pipeline_data", None)
         return vals
 
     # ===== VEDANT CHANGE direct_component_edit_and_open_assets_option START | 04-11-2026 16:42 =====
@@ -6117,6 +6408,9 @@ class DrainageAssetsLibraryDialog(QDialog):
             ("Gas Pipes", "🔥", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Gas Pipes'), False, True),
             ("Optical Fiber & Telecom Pipes", "📡", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Optical Fiber & Telecom Pipes'), False, True),
             ("Sewer & Waste Pipes", "🌧️", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Sewer & Waste Pipes'), False, True),
+            # VEDANT CHANGE stormwater_drainage_pipes_utility START | 09-12-2026 12:15 add Stormwater / Drainage Pipes to navigation
+            ("Stormwater / Drainage Pipes", "💧", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Stormwater / Drainage Pipes'), False, True),
+            # VEDANT CHANGE stormwater_drainage_pipes_utility END | 09-12-2026 12:15
             # // VEDANT CHANGE utility_pipes_assets_and_simple_nav END | 08-12-2026 16:00
 
             # 3. Then: Road parent category and road assets sub-categories
@@ -8970,6 +9264,243 @@ class AddAngleBranchDialog(QDialog):
         }
         self.accept()
     # ===== VEDANT CHANGE manhole_angle_and_pipe_preview_and_isolated_placement END | 05-11-2026 15:40 =====
+
+
+# ===========================================================================================================================
+# VEDANT CHANGE pipe_branch_placement_dialog START | 09-12-2026 11:00 new dialog for pipe branch placement in existing pipelayer
+# ===========================================================================================================================
+class PipeBranchPlacementDialog(QDialog):
+    """Dialog for placing a branch pipe in an existing Urban pipelayer.
+    Similar to AddAngleBranchDialog's Direct Branch Pipe mode but without Material dropdown
+    and with Is Branch option for pipeline networks."""
+    # VEDANT CHANGE pipe_branch_placement_dialog START | 09-12-2026 11:00
+    def __init__(self, asset, matching_pipelayers, current_config=None, parent=None):
+        super().__init__(parent)
+        self.asset = asset
+        self.matching_pipelayers = matching_pipelayers  # List of (layer_name, layer_path)
+        self.current_config = current_config or {}
+        self.result_data = None
+        self._init_ui()
+    # VEDANT CHANGE pipe_branch_placement_dialog END | 09-12-2026 11:00
+
+    def _init_ui(self):
+        asset_name = getattr(self.asset, 'name', str(self.asset.get('name', 'Asset') if isinstance(self.asset, dict) else 'Asset'))
+        asset_id = getattr(self.asset, 'id', str(self.asset.get('id', '—') if isinstance(self.asset, dict) else '—'))
+        category = getattr(self.asset, 'category', str(self.asset.get('category', '') if isinstance(self.asset, dict) else ''))
+
+        self.setWindowTitle(f"Place Branch Pipe: {asset_name}")
+        self.setModal(True)
+        self.resize(520, 500)
+        self.setStyleSheet("""
+            QDialog { background-color: #0b1329; color: #ffffff; font-family: 'Segoe UI', Arial, sans-serif; }
+            QLabel { color: #e0e6ed; font-size: 12px; font-weight: 500; }
+            QDoubleSpinBox, QLineEdit {
+                background-color: #16213e; color: #ffffff; border: 1px solid #1f4068;
+                border-radius: 5px; padding: 6px 8px; font-size: 13px;
+            }
+            QComboBox {
+                background-color: #16213e;
+                color: #ffffff;
+                border: 1px solid #2563eb;
+                border-radius: 5px;
+                padding: 6px 10px;
+                font-size: 13px;
+                min-height: 26px;
+            }
+            QComboBox:hover {
+                border-color: #38bdf8;
+                background-color: #1a2744;
+            }
+            QComboBox::drop-down {
+                subcontrol-origin: padding;
+                subcontrol-position: top right;
+                width: 26px;
+                border-left: 1px solid #1e3a5f;
+                border-top-right-radius: 5px;
+                border-bottom-right-radius: 5px;
+                background-color: #0f1c3f;
+            }
+            QComboBox::down-arrow {
+                image: none;
+                border-left: 5px solid transparent;
+                border-right: 5px solid transparent;
+                border-top: 6px solid #38bdf8;
+                width: 0px;
+                height: 0px;
+            }
+            QComboBox QAbstractItemView {
+                background-color: #0a1128;
+                color: #ffffff;
+                border: 1px solid #38bdf8;
+                border-radius: 4px;
+                selection-background-color: #0284c7;
+                selection-color: #ffffff;
+                padding: 4px;
+                outline: none;
+            }
+            QComboBox QAbstractItemView::item {
+                color: #ffffff;
+                background-color: #0a1128;
+                padding: 6px 10px;
+                min-height: 28px;
+                font-size: 12px;
+            }
+            QComboBox QAbstractItemView::item:hover {
+                background-color: #1e3a8a;
+                color: #38bdf8;
+            }
+            QComboBox QAbstractItemView::item:selected {
+                background-color: #0284c7;
+                color: #ffffff;
+                font-weight: bold;
+            }
+            QCheckBox {
+                color: #e0e6ed;
+                font-size: 12px;
+                spacing: 8px;
+            }
+            QCheckBox::indicator {
+                width: 18px;
+                height: 18px;
+                border: 2px solid #38bdf8;
+                border-radius: 4px;
+                background-color: #0a1128;
+            }
+            QCheckBox::indicator:checked {
+                background-color: #0284c7;
+                border: 2px solid #38bdf8;
+                image: url(data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTIiIGhlaWdodD0iOSIgdmlld0JveD0iMCAwIDEyIDkiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxwYXRoIGQ9Ik0xIDQuNUw0LjUgOEwxMSAxIiBzdHJva2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgo8L3N2Zz4=);
+            }
+            QPushButton { border-radius: 5px; font-weight: 600; font-size: 13px; padding: 8px 16px; }
+        """)
+        main_vbox = QVBoxLayout(self)
+        main_vbox.setContentsMargins(18, 18, 18, 18)
+        main_vbox.setSpacing(12)
+
+        # Header
+        header = QFrame()
+        header.setStyleSheet("background-color: #16213e; border: 1px solid #1f4068; border-radius: 6px; padding: 10px;")
+        h_layout = QVBoxLayout(header)
+        h_layout.setSpacing(4)
+
+        tag_lbl = QLabel(f"<b>{category.upper()}</b>  •  {asset_id}")
+        tag_lbl.setStyleSheet("color: #4da8da; font-size: 11px; letter-spacing: 0.5px;")
+        h_layout.addWidget(tag_lbl)
+
+        title_lbl = QLabel(asset_name)
+        title_lbl.setStyleSheet("color: #ffffff; font-size: 15px; font-weight: bold;")
+        title_lbl.setWordWrap(True)
+        h_layout.addWidget(title_lbl)
+
+        main_vbox.addWidget(header)
+
+        # Form
+        form_frame = QFrame()
+        form_frame.setStyleSheet("background-color: #121c38; border-radius: 6px; padding: 12px;")
+        form_layout = QFormLayout(form_frame)
+        form_layout.setSpacing(10)
+        form_layout.setLabelAlignment(Qt.AlignLeft)
+
+        # Pipeline Name
+        self.pipeline_name_edit = QLineEdit()
+        self.pipeline_name_edit.setPlaceholderText("Enter pipeline name (e.g., Main Water Line)")
+        self.pipeline_name_edit.setText(str(self.current_config.get("pipeline_name", "Pipeline 1")))
+        form_layout.addRow("Pipeline Name:", self.pipeline_name_edit)
+
+        # Target Pipelayer
+        self.target_pipelayer_combo = QComboBox()
+        for layer_name, layer_path in self.matching_pipelayers:
+            self.target_pipelayer_combo.addItem(layer_name, {"layer_name": layer_name, "layer_path": layer_path})
+        if self.target_pipelayer_combo.count() == 0:
+            self.target_pipelayer_combo.addItem("No Matching Pipelayer", None)
+        form_layout.addRow("Target Pipelayer:", self.target_pipelayer_combo)
+
+        # Pipe Internal Diameter
+        self.dia_spin = QDoubleSpinBox()
+        self.dia_spin.setRange(150.0, 3500.0)
+        self.dia_spin.setSingleStep(50.0)
+        self.dia_spin.setSuffix(" mm")
+        init_dia = float(self.current_config.get("internal_diameter_mm", 1200.0))
+        self.dia_spin.setValue(init_dia)
+        form_layout.addRow("Pipe Internal Diameter:", self.dia_spin)
+
+        # Wall Thickness
+        self.thick_spin = QDoubleSpinBox()
+        self.thick_spin.setRange(10.0, 400.0)
+        self.thick_spin.setSingleStep(5.0)
+        self.thick_spin.setSuffix(" mm")
+        init_thick = float(self.current_config.get("wall_thickness_mm", 100.0))
+        self.thick_spin.setValue(init_thick)
+        form_layout.addRow("Wall Thickness:", self.thick_spin)
+
+        # Segment Length
+        self.len_spin = QDoubleSpinBox()
+        self.len_spin.setRange(0.5, 12.0)
+        self.len_spin.setSingleStep(0.5)
+        self.len_spin.setSuffix(" m")
+        default_l = 2.5 if "rcc" in asset_name.lower() else (6.0 if any(k in asset_name.lower() for k in ["steel", "hdpe", "pvc", "upvc"]) else 2.5)
+        init_len = float(self.current_config.get("segment_length_m", default_l))
+        self.len_spin.setValue(init_len)
+        form_layout.addRow("Segment Length:", self.len_spin)
+
+        # Slope Gradient
+        self.slope_spin = QDoubleSpinBox()
+        self.slope_spin.setRange(0.0, 10.0)
+        self.slope_spin.setSingleStep(0.25)
+        self.slope_spin.setSuffix(" %")
+        self.slope_spin.setValue(float(self.current_config.get("slope_pct", 1.0)))
+        form_layout.addRow("Slope Gradient:", self.slope_spin)
+
+        # Is Branch checkbox
+        self.is_branch_check = QCheckBox("Is Branch Connection")
+        self.is_branch_check.setChecked(bool(self.current_config.get("is_branch", True)))
+        self.is_branch_check.setToolTip("Enable if this pipe is a branch connection from main line (tee/wye). Disable for main line continuation.")
+        form_layout.addRow("", self.is_branch_check)
+
+        main_vbox.addWidget(form_frame)
+
+        # Buttons
+        btn_box = QHBoxLayout()
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.setStyleSheet("background-color: #2b3956; color: #ffffff;")
+        cancel_btn.clicked.connect(self.reject)
+        btn_box.addWidget(cancel_btn)
+
+        self.save_btn = QPushButton("✔ Place Branch Pipe")
+        self.save_btn.setStyleSheet("background-color: #0284c7; color: #ffffff;")
+        self.save_btn.clicked.connect(self._on_place_clicked)
+        btn_box.addWidget(self.save_btn)
+        main_vbox.addLayout(btn_box)
+
+    def _on_place_clicked(self):
+        # Validate target pipelayer
+        target_data = self.target_pipelayer_combo.currentData()
+        if not target_data:
+            QMessageBox.warning(self, "No Pipelayer Selected", "Please select a valid target pipelayer.")
+            return
+
+        pipeline_name = self.pipeline_name_edit.text().strip()
+        if not pipeline_name:
+            QMessageBox.warning(self, "Pipeline Name Required", "Please enter a pipeline name.")
+            return
+
+        self.result_data = {
+            "action": "place_pipeline_branch",
+            "scope": "place_pipeline_branch",
+            "pipeline_name": pipeline_name,
+            "target_pipelayer": target_data,
+            "internal_diameter_mm": self.dia_spin.value(),
+            "wall_thickness_mm": self.thick_spin.value(),
+            "segment_length_m": self.len_spin.value(),
+            "slope_pct": self.slope_spin.value(),
+            "is_branch": self.is_branch_check.isChecked(),
+            "asset_id": getattr(self.asset, 'id', ''),
+            "asset_name": getattr(self.asset, 'name', ''),
+            "asset_category": getattr(self.asset, 'category', ''),
+        }
+        self.accept()
+# ===== VEDANT CHANGE pipe_branch_placement_dialog END | 09-12-2026 11:00 =====
+# // VEDANT CHANGE pipe_branch_placement_dialog END | 09-12-2026 11:00
 
 
 def create_library_asset_actor(asset_id, center, dir_tan, dir_perp, up, spec=None, length=None, dia_mm=1200.0, depth_m=1.8):
