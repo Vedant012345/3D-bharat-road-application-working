@@ -2314,6 +2314,33 @@ class DesignNewDialog(QDialog):
         pipe_type_row.addStretch()
         pipe_domain_layout.addLayout(pipe_type_row)
 
+        # VEDANT CHANGE urban_pipeline_type_selection START | 08-12-2026 17:30 add pipeline type dropdown for Urban domain
+        self.pipeline_type_container = QWidget()
+        pipeline_type_layout = QHBoxLayout(self.pipeline_type_container)
+        pipeline_type_layout.setContentsMargins(0, 2, 0, 2)
+        pipeline_type_layout.setSpacing(8)
+        
+        lbl_pipeline_type = QLabel("Pipeline Category:")
+        lbl_pipeline_type.setStyleSheet("font-weight: bold; color: #4A148C;")
+        pipeline_type_layout.addWidget(lbl_pipeline_type)
+        
+        self.combo_pipeline_type = QComboBox()
+        self.combo_pipeline_type.addItems([
+            "Water Supply",
+            "Gas Distribution", 
+            "Optical Fiber / Telecom",
+            "Sewer / Wastewater",
+            "Stormwater / Drainage"
+        ])
+        self.combo_pipeline_type.setCurrentIndex(0)
+        self.combo_pipeline_type.setMinimumWidth(200)
+        pipeline_type_layout.addWidget(self.combo_pipeline_type)
+        pipeline_type_layout.addStretch()
+        
+        self.pipeline_type_container.setVisible(False)
+        pipe_domain_layout.addWidget(self.pipeline_type_container)
+        # VEDANT CHANGE urban_pipeline_type_selection END | 08-12-2026 17:30
+
         self.lbl_urban_info = QLabel("• Urban Free Pipeline: No reference or design layer required. Direct 3D placement on point cloud.")
         self.lbl_urban_info.setStyleSheet("color: #0288D1; font-weight: 500; font-size: 11px;")
         self.lbl_urban_info.setVisible(False)
@@ -2551,6 +2578,10 @@ class DesignNewDialog(QDialog):
             self.design_digging_group.setVisible(is_design_dig)
         if hasattr(self, 'pipeline_ref_group'):
             self.pipeline_ref_group.setVisible(not is_urban and not is_design_dig)
+        # VEDANT CHANGE urban_pipeline_type_selection START | 08-12-2026 17:30 show/hide pipeline type dropdown for Urban
+        if hasattr(self, 'pipeline_type_container'):
+            self.pipeline_type_container.setVisible(is_urban)
+        # VEDANT CHANGE urban_pipeline_type_selection END | 08-12-2026 17:30
         if is_design_dig:
             # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:08 toggle digging selectors based on Have Digging checkbox
             self._on_have_digging_toggled()
@@ -2928,6 +2959,16 @@ class DesignNewDialog(QDialog):
                 layer_config_data["pipeline_design_layer"] = self.combo_pipeline_design.currentText().strip() if hasattr(self, 'combo_pipeline_design') else "None"
                 layer_config_data["pipeline_material_layer"] = self.combo_pipeline_material.currentText().strip() if hasattr(self, 'combo_pipeline_material') else "None"
                 layer_config_data["pipeline_pipe_layer"] = self.combo_pipeline_pipe.currentText().strip() if hasattr(self, 'combo_pipeline_pipe') else "None"
+                # VEDANT CHANGE urban_pipeline_type_selection START | 08-12-2026 17:30 save pipeline_type for Urban domain
+                pipeline_domain = "highway"
+                if hasattr(self, 'radio_design_digging') and self.radio_design_digging.isChecked():
+                    pipeline_domain = "urban"
+                elif hasattr(self, 'radio_urban') and self.radio_urban.isChecked():
+                    pipeline_domain = "urban"
+                if pipeline_domain == "urban" and hasattr(self, 'combo_pipeline_type'):
+                    layer_config_data["pipeline_type"] = self.combo_pipeline_type.currentText().strip()
+                    layer_config_data["pipeline_domain"] = "urban"
+                # VEDANT CHANGE urban_pipeline_type_selection END | 08-12-2026 17:30
             # ===== VEDANT CHANGE pipeline_layer_ui END | 28-10-2026 =====
 
             payload = {
@@ -3050,6 +3091,12 @@ class DesignNewDialog(QDialog):
                 pipe_dist = 1.0
         # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:52 =====
 
+        # VEDANT CHANGE urban_pipeline_type_selection START | 08-12-2026 17:30 include pipeline_type in configuration
+        pipeline_type = ""
+        if is_pipeline and pipeline_domain == "urban" and hasattr(self, 'combo_pipeline_type'):
+            pipeline_type = self.combo_pipeline_type.currentText().strip()
+        # VEDANT CHANGE urban_pipeline_type_selection END | 08-12-2026 17:30
+
         return {
             "layer_name": layer_name,
             "dimension": "3D" if self.radio_3d.isChecked() else "2D",
@@ -3059,6 +3106,9 @@ class DesignNewDialog(QDialog):
             "creation_mode": "design_with_material" if self.mode_design_with_material_radio.isChecked() else "design",
             "is_pipeline": is_pipeline,
             "pipeline_domain": pipeline_domain,
+            # VEDANT CHANGE urban_pipeline_type_selection START | 08-12-2026 17:30 include pipeline_type in configuration
+            "pipeline_type": pipeline_type,
+            # VEDANT CHANGE urban_pipeline_type_selection END | 08-12-2026 17:30
             # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 include design_digging fields
             "pipeline_reference_mode": pipeline_ref_mode,
             "have_digging": have_digging,
@@ -41177,6 +41227,33 @@ class DesignNewDialog(QDialog):
         pipe_type_row.addStretch()
         pipe_domain_layout.addLayout(pipe_type_row)
 
+        # VEDANT CHANGE urban_pipeline_type_selection START | 08-12-2026 17:30 add pipeline type dropdown for Urban domain
+        self.pipeline_type_container = QWidget()
+        pipeline_type_layout = QHBoxLayout(self.pipeline_type_container)
+        pipeline_type_layout.setContentsMargins(0, 2, 0, 2)
+        pipeline_type_layout.setSpacing(8)
+        
+        lbl_pipeline_type = QLabel("Pipeline Category:")
+        lbl_pipeline_type.setStyleSheet("font-weight: bold; color: #4A148C;")
+        pipeline_type_layout.addWidget(lbl_pipeline_type)
+        
+        self.combo_pipeline_type = QComboBox()
+        self.combo_pipeline_type.addItems([
+            "Water Supply",
+            "Gas Distribution", 
+            "Optical Fiber / Telecom",
+            "Sewer / Wastewater",
+            "Stormwater / Drainage"
+        ])
+        self.combo_pipeline_type.setCurrentIndex(0)
+        self.combo_pipeline_type.setMinimumWidth(200)
+        pipeline_type_layout.addWidget(self.combo_pipeline_type)
+        pipeline_type_layout.addStretch()
+        
+        self.pipeline_type_container.setVisible(False)
+        pipe_domain_layout.addWidget(self.pipeline_type_container)
+        # VEDANT CHANGE urban_pipeline_type_selection END | 08-12-2026 17:30
+
         self.lbl_urban_info = QLabel("• Urban Free Pipeline: No reference or design layer required. Direct 3D placement on point cloud.")
         self.lbl_urban_info.setStyleSheet("color: #0288D1; font-weight: 500; font-size: 11px;")
         self.lbl_urban_info.setVisible(False)
@@ -41414,6 +41491,10 @@ class DesignNewDialog(QDialog):
             self.design_digging_group.setVisible(is_design_dig)
         if hasattr(self, 'pipeline_ref_group'):
             self.pipeline_ref_group.setVisible(not is_urban and not is_design_dig)
+        # VEDANT CHANGE urban_pipeline_type_selection START | 08-12-2026 17:30 show/hide pipeline type dropdown for Urban
+        if hasattr(self, 'pipeline_type_container'):
+            self.pipeline_type_container.setVisible(is_urban)
+        # VEDANT CHANGE urban_pipeline_type_selection END | 08-12-2026 17:30
         if is_design_dig:
             # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:08 toggle digging selectors based on Have Digging checkbox
             self._on_have_digging_toggled()
@@ -41791,6 +41872,16 @@ class DesignNewDialog(QDialog):
                 layer_config_data["pipeline_design_layer"] = self.combo_pipeline_design.currentText().strip() if hasattr(self, 'combo_pipeline_design') else "None"
                 layer_config_data["pipeline_material_layer"] = self.combo_pipeline_material.currentText().strip() if hasattr(self, 'combo_pipeline_material') else "None"
                 layer_config_data["pipeline_pipe_layer"] = self.combo_pipeline_pipe.currentText().strip() if hasattr(self, 'combo_pipeline_pipe') else "None"
+                # VEDANT CHANGE urban_pipeline_type_selection START | 08-12-2026 17:30 save pipeline_type for Urban domain
+                pipeline_domain = "highway"
+                if hasattr(self, 'radio_design_digging') and self.radio_design_digging.isChecked():
+                    pipeline_domain = "urban"
+                elif hasattr(self, 'radio_urban') and self.radio_urban.isChecked():
+                    pipeline_domain = "urban"
+                if pipeline_domain == "urban" and hasattr(self, 'combo_pipeline_type'):
+                    layer_config_data["pipeline_type"] = self.combo_pipeline_type.currentText().strip()
+                    layer_config_data["pipeline_domain"] = "urban"
+                # VEDANT CHANGE urban_pipeline_type_selection END | 08-12-2026 17:30
             # ===== VEDANT CHANGE pipeline_layer_ui END | 28-10-2026 =====
 
             payload = {
@@ -41913,6 +42004,12 @@ class DesignNewDialog(QDialog):
                 pipe_dist = 1.0
         # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:52 =====
 
+        # VEDANT CHANGE urban_pipeline_type_selection START | 08-12-2026 17:30 include pipeline_type in configuration
+        pipeline_type = ""
+        if is_pipeline and pipeline_domain == "urban" and hasattr(self, 'combo_pipeline_type'):
+            pipeline_type = self.combo_pipeline_type.currentText().strip()
+        # VEDANT CHANGE urban_pipeline_type_selection END | 08-12-2026 17:30
+
         return {
             "layer_name": layer_name,
             "dimension": "3D" if self.radio_3d.isChecked() else "2D",
@@ -41922,6 +42019,9 @@ class DesignNewDialog(QDialog):
             "creation_mode": "design_with_material" if self.mode_design_with_material_radio.isChecked() else "design",
             "is_pipeline": is_pipeline,
             "pipeline_domain": pipeline_domain,
+            # VEDANT CHANGE urban_pipeline_type_selection START | 08-12-2026 17:30 include pipeline_type in configuration
+            "pipeline_type": pipeline_type,
+            # VEDANT CHANGE urban_pipeline_type_selection END | 08-12-2026 17:30
             # VEDANT CHANGE pipeline_design_digging_mode START | 27-11-2026 14:38 include design_digging fields
             "pipeline_reference_mode": pipeline_ref_mode,
             "have_digging": have_digging,

@@ -153,31 +153,207 @@ class DrainageAssetIconWidget(QWidget):
                 painter.drawLine(QPointF(cur_x, h * 0.28), QPointF(cur_x, h * 0.72))
                 cur_x += step
 
-        # VEDANT CHANGE utility_pipes_assets_and_simple_nav START | 08-12-2026 16:00 vector icons for Water, Gas, Optical Fiber, and Sewer pipes
-        elif itype in ('pipe_water_blue', 'pipe_gas_yellow', 'pipe_ofc_orange', 'pipe_sewer_brown'):
-            pal = {
-                'pipe_water_blue': (QColor(56, 189, 248), QColor(14, 165, 233), QColor(3, 105, 161), QColor(224, 242, 254)),
-                'pipe_gas_yellow': (QColor(253, 224, 71), QColor(234, 179, 8), QColor(161, 98, 7), QColor(254, 249, 195)),
-                'pipe_ofc_orange': (QColor(251, 146, 60), QColor(234, 88, 12), QColor(154, 52, 18), QColor(254, 240, 138)),
-                'pipe_sewer_brown': (QColor(180, 83, 9), QColor(146, 64, 14), QColor(92, 40, 10), QColor(254, 215, 170)),
-            }[itype]
-            pipe_rect = QRectF(w * 0.18, h * 0.29, w * 0.64, h * 0.42)
-            pipe_grad = QLinearGradient(pipe_rect.topLeft(), pipe_rect.bottomLeft())
-            pipe_grad.setColorAt(0.0, pal[0])
-            pipe_grad.setColorAt(0.45, pal[1])
-            pipe_grad.setColorAt(1.0, pal[2])
-            painter.setPen(QPen(pal[2], 1.8))
-            painter.setBrush(QBrush(pipe_grad))
+        # VEDANT CHANGE realistic_system_and_utility_icons START | 08-12-2026 17:19 realistic drainage system, embankment, multi-pipe series, water, gas, OFC & sewer icons
+        elif itype == 'sys_drainage_network':
+            # Excavated trench walls + PCC bedding + central manhole + 3 connected pipes
+            trench_path = QPainterPath()
+            trench_path.moveTo(w * 0.08, h * 0.16)
+            trench_path.lineTo(w * 0.92, h * 0.16)
+            trench_path.lineTo(w * 0.86, h * 0.84)
+            trench_path.lineTo(w * 0.14, h * 0.84)
+            trench_path.closeSubpath()
+            painter.setPen(QPen(QColor(120, 80, 45), 1.4))
+            painter.setBrush(QBrush(QColor(214, 188, 156, 160)))
+            painter.drawPath(trench_path)
+            # PCC Bedding slab at bottom
+            painter.setPen(QPen(QColor(100, 116, 139), 1.0))
+            painter.setBrush(QBrush(QColor(148, 163, 184)))
+            painter.drawRect(QRectF(w * 0.15, h * 0.72, w * 0.70, h * 0.10))
+            # 3 connected pipe segments (left, center-right, far-right)
+            for px, pw in ((w * 0.08, w * 0.28), (w * 0.56, w * 0.18), (w * 0.75, w * 0.17)):
+                p_rect = QRectF(px, h * 0.44, pw, h * 0.26)
+                pg = QLinearGradient(p_rect.topLeft(), p_rect.bottomLeft())
+                pg.setColorAt(0.0, QColor(148, 163, 184))
+                pg.setColorAt(0.4, QColor(226, 232, 240))
+                pg.setColorAt(1.0, QColor(71, 85, 105))
+                painter.setPen(QPen(QColor(51, 65, 85), 1.3))
+                painter.setBrush(QBrush(pg))
+                painter.drawRoundedRect(p_rect, 2.5, 2.5)
+            # Joint collar between right pipes
+            painter.setBrush(QBrush(QColor(51, 65, 85)))
+            painter.drawRoundedRect(QRectF(w * 0.73, h * 0.41, w * 0.04, h * 0.32), 1.5, 1.5)
+            # Central Manhole Chamber with cover
+            mh_rect = QRectF(w * 0.36, h * 0.24, w * 0.20, h * 0.50)
+            painter.setPen(QPen(QColor(30, 41, 59), 1.6))
+            painter.setBrush(QBrush(QColor(100, 116, 139)))
+            painter.drawRoundedRect(mh_rect, 3.0, 3.0)
+            painter.setBrush(QBrush(QColor(51, 65, 85)))
+            painter.drawRoundedRect(QRectF(w * 0.34, h * 0.20, w * 0.24, h * 0.07), 2.0, 2.0)
+            # Blue water flow arrow across pipes & manhole
+            painter.setPen(QPen(QColor(14, 165, 233), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawLine(QPointF(w * 0.13, h * 0.57), QPointF(w * 0.87, h * 0.57))
+            painter.drawLine(QPointF(w * 0.81, h * 0.51), QPointF(w * 0.87, h * 0.57))
+            painter.drawLine(QPointF(w * 0.81, h * 0.63), QPointF(w * 0.87, h * 0.57))
+
+        elif itype == 'sys_embankment_drain':
+            # Road embankment slope + shoulder drain + stepped chute + stilling basin + toe drain
+            slope_path = QPainterPath()
+            slope_path.moveTo(w * 0.06, h * 0.28)
+            slope_path.lineTo(w * 0.34, h * 0.28)
+            slope_path.lineTo(w * 0.72, h * 0.74)
+            slope_path.lineTo(w * 0.94, h * 0.74)
+            slope_path.lineTo(w * 0.94, h * 0.86)
+            slope_path.lineTo(w * 0.06, h * 0.86)
+            slope_path.closeSubpath()
+            sg = QLinearGradient(0, h * 0.28, 0, h * 0.86)
+            sg.setColorAt(0.0, QColor(134, 239, 172))
+            sg.setColorAt(0.35, QColor(187, 163, 122))
+            sg.setColorAt(1.0, QColor(146, 114, 72))
+            painter.setPen(QPen(QColor(71, 85, 105), 1.3))
+            painter.setBrush(QBrush(sg))
+            painter.drawPath(slope_path)
+            # Top road shoulder & shoulder drain channel
+            painter.setBrush(QBrush(QColor(71, 85, 105)))
+            painter.drawRect(QRectF(w * 0.06, h * 0.22, w * 0.22, h * 0.06))
+            painter.setBrush(QBrush(QColor(14, 165, 233)))
+            painter.drawRect(QRectF(w * 0.28, h * 0.24, w * 0.07, h * 0.06))
+            # Stepped concrete chute along slope
+            painter.setPen(QPen(QColor(51, 65, 85), 1.4))
+            painter.setBrush(QBrush(QColor(203, 213, 225)))
+            chute_path = QPainterPath()
+            chute_path.moveTo(w * 0.33, h * 0.26)
+            chute_path.lineTo(w * 0.39, h * 0.26)
+            chute_path.lineTo(w * 0.73, h * 0.68)
+            chute_path.lineTo(w * 0.67, h * 0.72)
+            chute_path.closeSubpath()
+            painter.drawPath(chute_path)
+            # Stilling basin + Toe drain pipe at embankment toe
+            painter.setBrush(QBrush(QColor(148, 163, 184)))
+            painter.drawRoundedRect(QRectF(w * 0.68, h * 0.68, w * 0.14, h * 0.10), 2.0, 2.0)
+            painter.setBrush(QBrush(QColor(30, 41, 59)))
+            painter.drawEllipse(QPointF(w * 0.87, h * 0.74), w * 0.06, w * 0.06)
+            painter.setPen(QPen(QColor(14, 165, 233), 2.0, Qt.SolidLine, Qt.RoundCap))
+            painter.drawLine(QPointF(w * 0.35, h * 0.28), QPointF(w * 0.71, h * 0.70))
+            painter.drawLine(QPointF(w * 0.73, h * 0.73), QPointF(w * 0.87, h * 0.74))
+
+        elif itype in ('sys_pipe_rcc', 'sys_pipe_steel', 'sys_pipe_hdpe', 'sys_pipe_upvc', 'sys_pipe_cmp'):
+            # 3 connected pipe segments in series with joints/collars
+            pal_map = {
+                'sys_pipe_rcc': (QColor(203, 213, 225), QColor(148, 163, 184), QColor(71, 85, 105), QColor(14, 165, 233)),
+                'sys_pipe_steel': (QColor(226, 232, 240), QColor(100, 116, 139), QColor(30, 41, 59), QColor(56, 189, 248)),
+                'sys_pipe_hdpe': (QColor(51, 65, 85), QColor(30, 41, 59), QColor(15, 23, 42), QColor(245, 158, 11)),
+                'sys_pipe_upvc': (QColor(251, 146, 60), QColor(234, 88, 12), QColor(154, 52, 18), QColor(254, 240, 138)),
+                'sys_pipe_cmp': (QColor(203, 213, 225), QColor(148, 163, 184), QColor(71, 85, 105), QColor(56, 189, 248)),
+            }
+            c_hi, c_mid, c_dk, c_arr = pal_map[itype]
+            seg_starts = [w * 0.08, w * 0.36, w * 0.64]
+            seg_w = w * 0.25
+            for sx in seg_starts:
+                sr = QRectF(sx, h * 0.34, seg_w, h * 0.32)
+                sg = QLinearGradient(sr.topLeft(), sr.bottomLeft())
+                sg.setColorAt(0.0, c_mid)
+                sg.setColorAt(0.35, c_hi)
+                sg.setColorAt(1.0, c_dk)
+                painter.setPen(QPen(c_dk, 1.4))
+                painter.setBrush(QBrush(sg))
+                painter.drawRoundedRect(sr, 2.5, 2.5)
+                if itype in ('sys_pipe_hdpe', 'sys_pipe_cmp'):
+                    painter.setPen(QPen(c_arr if itype == 'sys_pipe_hdpe' else c_dk, 1.0))
+                    rx = sx + w * 0.04
+                    while rx < sx + seg_w - w * 0.02:
+                        painter.drawLine(QPointF(rx, h * 0.32), QPointF(rx, h * 0.68))
+                        rx += w * 0.045
+            # Coupling collars connecting the 3 pipes
+            painter.setPen(QPen(c_dk, 1.3))
+            painter.setBrush(QBrush(c_dk))
+            for jx in (w * 0.32, w * 0.60):
+                painter.drawRoundedRect(QRectF(jx, h * 0.28, w * 0.06, h * 0.44), 2.0, 2.0)
+            # Continuous flow arrow across all 3 connected pipes
+            painter.setPen(QPen(c_arr, 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawLine(QPointF(w * 0.14, h * 0.50), QPointF(w * 0.84, h * 0.50))
+            painter.drawLine(QPointF(w * 0.77, h * 0.43), QPointF(w * 0.84, h * 0.50))
+            painter.drawLine(QPointF(w * 0.77, h * 0.57), QPointF(w * 0.84, h * 0.50))
+
+        elif itype == 'pipe_water_blue':
+            # Realistic blue drinking-water pipe with bell socket + water droplet emblem
+            pipe_rect = QRectF(w * 0.18, h * 0.30, w * 0.66, h * 0.40)
+            pg = QLinearGradient(pipe_rect.topLeft(), pipe_rect.bottomLeft())
+            pg.setColorAt(0.0, QColor(125, 211, 252))
+            pg.setColorAt(0.35, QColor(14, 165, 233))
+            pg.setColorAt(1.0, QColor(3, 105, 161))
+            painter.setPen(QPen(QColor(3, 105, 161), 1.6))
+            painter.setBrush(QBrush(pg))
             painter.drawRoundedRect(pipe_rect, 4.0, 4.0)
-            bell_rect = QRectF(w * 0.14, h * 0.24, w * 0.09, h * 0.52)
-            painter.setBrush(QBrush(pal[2]))
-            painter.drawRoundedRect(bell_rect, 3.0, 3.0)
-            painter.setPen(QPen(pal[3], 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            arr_y = h * 0.50
-            painter.drawLine(QPointF(w * 0.32, arr_y), QPointF(w * 0.68, arr_y))
-            painter.drawLine(QPointF(w * 0.60, arr_y - h * 0.08), QPointF(w * 0.68, arr_y))
-            painter.drawLine(QPointF(w * 0.60, arr_y + h * 0.08), QPointF(w * 0.68, arr_y))
-        # // VEDANT CHANGE utility_pipes_assets_and_simple_nav END | 08-12-2026 16:00
+            painter.setBrush(QBrush(QColor(2, 132, 199)))
+            painter.drawRoundedRect(QRectF(w * 0.13, h * 0.24, w * 0.09, h * 0.52), 3.0, 3.0)
+            # Water droplet badge in center
+            drop = QPainterPath()
+            drop.moveTo(w * 0.50, h * 0.36)
+            drop.quadTo(w * 0.58, h * 0.50, w * 0.50, h * 0.62)
+            drop.quadTo(w * 0.42, h * 0.50, w * 0.50, h * 0.36)
+            painter.setPen(QPen(QColor(255, 255, 255), 1.3))
+            painter.setBrush(QBrush(QColor(224, 242, 254)))
+            painter.drawPath(drop)
+
+        elif itype == 'pipe_gas_yellow':
+            # Realistic safety-yellow MDPE gas pipe with black hazard collar + flame icon
+            pipe_rect = QRectF(w * 0.16, h * 0.31, w * 0.68, h * 0.38)
+            pg = QLinearGradient(pipe_rect.topLeft(), pipe_rect.bottomLeft())
+            pg.setColorAt(0.0, QColor(254, 240, 138))
+            pg.setColorAt(0.4, QColor(250, 204, 21))
+            pg.setColorAt(1.0, QColor(161, 98, 7))
+            painter.setPen(QPen(QColor(133, 77, 14), 1.6))
+            painter.setBrush(QBrush(pg))
+            painter.drawRoundedRect(pipe_rect, 4.0, 4.0)
+            # Black electrofusion coupler band
+            painter.setBrush(QBrush(QColor(30, 41, 59)))
+            painter.drawRoundedRect(QRectF(w * 0.45, h * 0.27, w * 0.10, h * 0.46), 2.0, 2.0)
+            # Orange/red gas flame icon on left
+            flame = QPainterPath()
+            flame.moveTo(w * 0.31, h * 0.37)
+            flame.quadTo(w * 0.38, h * 0.49, w * 0.31, h * 0.61)
+            flame.quadTo(w * 0.24, h * 0.49, w * 0.31, h * 0.37)
+            painter.setPen(QPen(QColor(185, 28, 28), 1.2))
+            painter.setBrush(QBrush(QColor(249, 115, 22)))
+            painter.drawPath(flame)
+
+        elif itype == 'pipe_ofc_orange':
+            # Realistic optical fiber duct with colorful inner fiber strands peeking out
+            pipe_rect = QRectF(w * 0.12, h * 0.31, w * 0.58, h * 0.38)
+            pg = QLinearGradient(pipe_rect.topLeft(), pipe_rect.bottomLeft())
+            pg.setColorAt(0.0, QColor(253, 186, 116))
+            pg.setColorAt(0.4, QColor(249, 115, 22))
+            pg.setColorAt(1.0, QColor(154, 52, 18))
+            painter.setPen(QPen(QColor(124, 45, 18), 1.6))
+            painter.setBrush(QBrush(pg))
+            painter.drawRoundedRect(pipe_rect, 4.0, 4.0)
+            # Open duct mouth showing inner core
+            painter.setBrush(QBrush(QColor(15, 23, 42)))
+            painter.drawEllipse(QPointF(w * 0.69, h * 0.50), w * 0.06, h * 0.18)
+            # 4 glowing optical fiber strands (blue, green, red, cyan) emerging from duct
+            strand_colors = [QColor(56, 189, 248), QColor(74, 222, 128), QColor(248, 113, 113), QColor(250, 204, 21)]
+            for idx_s, sc in enumerate(strand_colors):
+                sy = h * (0.39 + idx_s * 0.075)
+                painter.setPen(QPen(sc, 2.0, Qt.SolidLine, Qt.RoundCap))
+                painter.drawLine(QPointF(w * 0.68, h * 0.50), QPointF(w * 0.87, sy))
+                painter.setBrush(QBrush(sc))
+                painter.drawEllipse(QPointF(w * 0.88, sy), 2.2, 2.2)
+
+        elif itype == 'pipe_sewer_brown':
+            # Realistic glazed terracotta stoneware sewer pipe with bell socket & rubber gasket
+            pipe_rect = QRectF(w * 0.20, h * 0.31, w * 0.64, h * 0.38)
+            pg = QLinearGradient(pipe_rect.topLeft(), pipe_rect.bottomLeft())
+            pg.setColorAt(0.0, QColor(217, 119, 6))
+            pg.setColorAt(0.4, QColor(146, 64, 14))
+            pg.setColorAt(1.0, QColor(92, 40, 10))
+            painter.setPen(QPen(QColor(69, 26, 3), 1.6))
+            painter.setBrush(QBrush(pg))
+            painter.drawRoundedRect(pipe_rect, 4.0, 4.0)
+            painter.setBrush(QBrush(QColor(120, 53, 15)))
+            painter.drawRoundedRect(QRectF(w * 0.13, h * 0.24, w * 0.10, h * 0.52), 3.0, 3.0)
+            painter.setBrush(QBrush(QColor(30, 41, 59)))
+            painter.drawRect(QRectF(w * 0.23, h * 0.30, w * 0.025, h * 0.40))
+        # // VEDANT CHANGE realistic_system_and_utility_icons END | 08-12-2026 17:19
         # ===== VEDANT CHANGE add_outflow_pipe_icon START | 28-10-2026 =====
         # Render vector icon for Outflow Culvert Pipe with flared collar and water cascade
         elif itype == 'pipe_outflow':
@@ -1739,7 +1915,7 @@ DRAINAGE_ASSETS_DATA = [
         "category": "Drainage Systems & Pipelines",
         "domain": "Road",
         "group": "Drainage",
-        "icon_type": "pipe_np3",
+        "icon_type": "sys_drainage_network",
         "standard": "IRC:SP:13 / MoRTH Section 2900",
         "dimensions": "Dia: 1200 mm | Wall: 125 mm | MH Spacing: 30 m",
         "material": "Reinforced Concrete (RCC - IS 458)",
@@ -1762,7 +1938,7 @@ DRAINAGE_ASSETS_DATA = [
         "category": "Drainage Systems & Pipelines",
         "domain": "Road",
         "group": "Drainage",
-        "icon_type": "chute_trapezoidal",
+        "icon_type": "sys_embankment_drain",
         "standard": "IRC:SP:42 / MoRTH Section 309",
         "dimensions": "Toe Dia: 450 mm | Chute Spacing: 20 m | Shoulder: 0.8x0.4 m",
         "material": "Precast Concrete & Perforated Sub-Drain",
@@ -1785,7 +1961,7 @@ DRAINAGE_ASSETS_DATA = [
         "category": "Drainage Systems & Pipelines",
         "domain": "Road",
         "group": "Drainage",
-        "icon_type": "pipe_np3",
+        "icon_type": "sys_pipe_rcc",
         "standard": "IS 458 / IRC:SP:13 / MoRTH 2900",
         "dimensions": "Dia: 1200 mm | Wall: 125 mm | Seg: 3.5 m",
         "material": "Reinforced Concrete (RCC - IS 458)",
@@ -1808,7 +1984,7 @@ DRAINAGE_ASSETS_DATA = [
         "category": "Drainage Systems & Pipelines",
         "domain": "Road",
         "group": "Drainage",
-        "icon_type": "pipe_steel",
+        "icon_type": "sys_pipe_steel",
         "standard": "IS 3589 / API 5L / MoRTH Section 2900",
         "dimensions": "Dia: 1200 mm | Wall: 12 mm | Seg: 6.0 m",
         "material": "Carbon Steel Heavy-Duty",
@@ -1831,7 +2007,7 @@ DRAINAGE_ASSETS_DATA = [
         "category": "Drainage Systems & Pipelines",
         "domain": "Road",
         "group": "Drainage",
-        "icon_type": "pipe_hdpe",
+        "icon_type": "sys_pipe_hdpe",
         "standard": "IS 16098 (Part 2) / IRC:SP:13",
         "dimensions": "Dia: 1200 mm | Wall: 25 mm | Seg: 6.0 m",
         "material": "HDPE Corrugated DWC",
@@ -1854,7 +2030,7 @@ DRAINAGE_ASSETS_DATA = [
         "category": "Drainage Systems & Pipelines",
         "domain": "Road",
         "group": "Drainage",
-        "icon_type": "pipe_upvc",
+        "icon_type": "sys_pipe_upvc",
         "standard": "IS 4985 / IS 15328",
         "dimensions": "Dia: 600 mm | Wall: 18 mm | Seg: 6.0 m",
         "material": "uPVC Smooth Bore",
@@ -1877,7 +2053,7 @@ DRAINAGE_ASSETS_DATA = [
         "category": "Drainage Systems & Pipelines",
         "domain": "Road",
         "group": "Drainage",
-        "icon_type": "pipe_cmp",
+        "icon_type": "sys_pipe_cmp",
         "standard": "AASHTO M36 / IRC:SP:13",
         "dimensions": "Dia: 1200 mm | Wall: 3.5 mm | Seg: 3.5 m",
         "material": "Corrugated Metal Pipe (CMP)",
@@ -1897,10 +2073,12 @@ DRAINAGE_ASSETS_DATA = [
     # ===== VEDANT CHANGE direct_add_default_drainage_system END | 11-11-2026 16:15 =====
     # ===== VEDANT CHANGE five_pipe_types_in_assets_library START | 06-10-2026 =====
     # Add all 5 civil drainage pipe types to Assets Library matching Pipe Drainage Configurator
+    # VEDANT CHANGE move_pipes_to_utility START | 09-12-2026 10:00 move drainage pipes from Pipes & Conduits to Sewer & Waste Pipes under Utility group
     {
         "id": "DR-PIP-001",
         "name": "RCC Reinforced Concrete Spun Pipe",
-        "category": "Pipes & Conduits",
+        "category": "Sewer & Waste Pipes",
+        "group": "Utility",
         "domain": "Road",
         #"lod": "LOD 350",
         "icon_type": "pipe_np3",
@@ -1915,7 +2093,8 @@ DRAINAGE_ASSETS_DATA = [
     {
         "id": "DR-PIP-002",
         "name": "Carbon Steel Heavy-Duty Pipe",
-        "category": "Pipes & Conduits",
+        "category": "Sewer & Waste Pipes",
+        "group": "Utility",
         "domain": "Road",
         #"lod": "LOD 400",
         "icon_type": "pipe_steel",
@@ -1930,7 +2109,8 @@ DRAINAGE_ASSETS_DATA = [
     {
         "id": "DR-PIP-003",
         "name": "HDPE Corrugated Subsurface Pipe",
-        "category": "Pipes & Conduits",
+        "category": "Sewer & Waste Pipes",
+        "group": "Utility",
         "domain": "Road",
         #"lod": "LOD 350",
         "icon_type": "pipe_hdpe",
@@ -1945,7 +2125,8 @@ DRAINAGE_ASSETS_DATA = [
     {
         "id": "DR-PIP-004",
         "name": "uPVC Smooth Bore Drainage Pipe",
-        "category": "Pipes & Conduits",
+        "category": "Sewer & Waste Pipes",
+        "group": "Utility",
         "domain": "Road",
         #"lod": "LOD 300",
         "icon_type": "pipe_upvc",
@@ -1960,7 +2141,8 @@ DRAINAGE_ASSETS_DATA = [
     {
         "id": "DR-PIP-005",
         "name": "Corrugated Metal Pipe (CMP)",
-        "category": "Pipes & Conduits",
+        "category": "Sewer & Waste Pipes",
+        "group": "Utility",
         "domain": "Road",
         #"lod": "LOD 350",
         "icon_type": "pipe_cmp",
@@ -1972,12 +2154,15 @@ DRAINAGE_ASSETS_DATA = [
         "earth_cover": "0.6m to 9.0m Flexible Ring Compression Soil Arch Fill",
         "bedding": "Shaped Granular Soil Cradle Bedding with 95% Modified Proctor Compaction"
     },
+    # VEDANT CHANGE move_pipes_to_utility END | 09-12-2026 10:00
     # ===== VEDANT CHANGE add_outflow_pipe_asset START | 28-10-2026 =====
-    # Add Outflow Culvert Discharge Pipe to Pipes & Conduits in Assets Library
+    # Add Outflow Culvert Discharge Pipe to Sewer & Waste Pipes under Utility group
+    # VEDANT CHANGE move_pipes_to_utility START | 09-12-2026 10:00 move drainage pipes from Pipes & Conduits to Sewer & Waste Pipes under Utility group
     {
         "id": "DR-PIP-006",
         "name": "Outflow Discharge Culvert Pipe",
-        "category": "Pipes & Conduits",
+        "category": "Sewer & Waste Pipes",
+        "group": "Utility",
         "domain": "Road",
         "icon_type": "pipe_outflow",
         "standard": "IRC:SP:13-2004 / IRC:SP:42-2014 / MoRTH Section 2900",
@@ -1988,6 +2173,7 @@ DRAINAGE_ASSETS_DATA = [
         "earth_cover": "Daylighted outlet at embankment toe or road margin ditch terminus",
         "bedding": "Type 'A' Reinforced Concrete Cradle Bedding with Anti-Scour Cut-off Wall"
     },
+    # VEDANT CHANGE move_pipes_to_utility END | 09-12-2026 10:00
     # ===== VEDANT CHANGE add_outflow_pipe_asset END | 28-10-2026 =====
     # VEDANT CHANGE utility_pipes_assets_and_simple_nav START | 08-12-2026 16:00 add Water, Gas, Optical Fiber & Sewer pipes with simple names
     {
@@ -4636,6 +4822,7 @@ class AssetQuickConfigDialog(QDialog):
             form_layout.addRow("Material:", self.inputs["material"])
 
             # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:10 add Pipeline Name and Target Pipelayer (design without digging) when placing new pipe
+            # VEDANT CHANGE pipeline_type_filter_target_pipelayer START | 08-12-2026 18:00 filter target pipelayer by pipeline_type matching asset category
             if self.target_slot is None or isinstance(self.target_slot, bool):
                 self.inputs["pipeline_name"] = QLineEdit()
                 self.inputs["pipeline_name"].setPlaceholderText("Enter pipeline name (e.g., Main Storm Line)")
@@ -4643,8 +4830,30 @@ class AssetQuickConfigDialog(QDialog):
                 form_layout.addRow("Pipeline Name:", self.inputs["pipeline_name"])
 
                 self.inputs["target_pipelayer"] = QComboBox()
-                self._populate_design_draw_pipelayers(self.inputs["target_pipelayer"])
+                required_pipeline_type = self._get_pipeline_type_for_category(category)
+                matching_layers = self._populate_design_draw_pipelayers(self.inputs["target_pipelayer"], required_pipeline_type)
+                if not matching_layers and required_pipeline_type:
+                    # Show warning dialog guiding user to create pipelayer first
+                    from PyQt5.QtWidgets import QMessageBox
+                    msg = QMessageBox(self)
+                    msg.setIcon(QMessageBox.Warning)
+                    msg.setWindowTitle("No Matching Pipelayer Found")
+                    msg.setText(f"No {required_pipeline_type} Pipelayer exists for this worksheet.")
+                    msg.setInformativeText(
+                        f"To create a {required_pipeline_type} pipeline, you need a pipelayer with pipeline type '{required_pipeline_type}'.\n\n"
+                        f"Steps to create:\n"
+                        f"1. Close this dialog\n"
+                        f"2. Click 'New Design Layer' or 'New Layer' in the main toolbar\n"
+                        f"3. Select 'Pipeline' checkbox\n"
+                        f"4. Select 'Urban' radio button\n"
+                        f"5. Select '{required_pipeline_type}' from Pipeline Category dropdown\n"
+                        f"6. Enter layer name and click OK\n"
+                        f"7. Return here and select the new pipelayer"
+                    )
+                    msg.setStandardButtons(QMessageBox.Ok)
+                    msg.exec_()
                 form_layout.addRow("Target Pipelayer:", self.inputs["target_pipelayer"])
+            # VEDANT CHANGE pipeline_type_filter_target_pipelayer END | 08-12-2026 18:00
             # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:10
 
         elif "manhole" in cat_lower or "chamber" in cat_lower:
@@ -4831,7 +5040,18 @@ class AssetQuickConfigDialog(QDialog):
         layout.addLayout(btn_box)
 
     # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:10 list only Design pipelayers without Have Digging
-    def _populate_design_draw_pipelayers(self, combo):
+    # VEDANT CHANGE pipeline_type_filter_target_pipelayer START | 08-12-2026 18:00 filter target pipelayer by pipeline_type matching asset category
+    def _get_pipeline_type_for_category(self, category):
+        """Map asset category to pipeline_type value."""
+        mapping = {
+            "Water Pipes": "Water Supply",
+            "Gas Pipes": "Gas Distribution",
+            "Optical Fiber & Telecom Pipes": "Optical Fiber / Telecom",
+            "Sewer & Waste Pipes": "Sewer / Wastewater",
+        }
+        return mapping.get(category, "")
+
+    def _populate_design_draw_pipelayers(self, combo, required_pipeline_type=None):
         import os, json
         combo.clear()
         p = self.parent()
@@ -4842,6 +5062,7 @@ class AssetQuickConfigDialog(QDialog):
             ws_dir = os.path.join(p.WORKSHEETS_BASE_DIR, p.current_worksheet_name)
         # VEDANT CHANGE design_pipeline_have_digging_checkbox START | 30-11-2026 11:20 scan pipeline (and designs fallback) for Design pipelayers without Have Digging
         seen_paths = set()
+        matching_layers = []
         if ws_dir:
             for sub_name in ("pipeline", "designs"):
                 sub_dir = os.path.join(ws_dir, sub_name)
@@ -4869,12 +5090,26 @@ class AssetQuickConfigDialog(QDialog):
                     dom = str(meta.get("pipeline_domain", "")).strip().lower()
                     ptype = str(meta.get("pipeline_type", "")).strip().lower()
                     ref_mode = str(meta.get("pipeline_reference_mode", "")).strip().lower()
-                    if dom == "urban" or ptype == "urban" or ref_mode in ("urban", "design_draw_pipeline", "design_digging"):
-                        combo.addItem(lyr_name, {"layer_name": lyr_name, "layer_path": lyr_path})
+                    is_urban_or_design = (dom == "urban" or ptype == "urban" or ref_mode in ("urban", "design_draw_pipeline", "design_digging"))
+                    if not is_urban_or_design:
+                        continue
+                    # VEDANT CHANGE pipeline_type_filter_target_pipelayer START | 08-12-2026 18:00 filter by required pipeline_type
+                    if required_pipeline_type:
+                        layer_pipeline_type = str(meta.get("pipeline_type", "")).strip()
+                        if layer_pipeline_type.lower() != required_pipeline_type.lower():
+                            continue
+                    # VEDANT CHANGE pipeline_type_filter_target_pipelayer END | 08-12-2026 18:00
+                    matching_layers.append((lyr_name, lyr_path))
+                    combo.addItem(lyr_name, {"layer_name": lyr_name, "layer_path": lyr_path})
                     # // VEDANT CHANGE urban_reference_target_pipelayer END | 01-12-2026 11:42
         # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:20
         if combo.count() == 0:
-            combo.addItem("No Urban Pipelayer Available", None)
+            if required_pipeline_type:
+                combo.addItem(f"No {required_pipeline_type} Pipelayer Available", None)
+            else:
+                combo.addItem("No Urban Pipelayer Available", None)
+        return matching_layers
+    # VEDANT CHANGE pipeline_type_filter_target_pipelayer END | 08-12-2026 18:00
     # // VEDANT CHANGE design_pipeline_have_digging_checkbox END | 30-11-2026 11:10
 
     def _collect_values(self):
@@ -5629,7 +5864,9 @@ class DrainageAssetsLibraryDialog(QDialog):
         if target_slot:
             orig_name = str(getattr(target_slot, '_slot_orig_comp_name', '') or getattr(target_slot, '_drainage_component_name', '')).lower()
             if 'pipe' in orig_name:
-                self.current_category = "Pipes & Conduits"
+                # VEDANT CHANGE move_pipes_to_utility START | 09-12-2026 10:00 default to Sewer & Waste Pipes since Pipes & Conduits removed
+                self.current_category = "Sewer & Waste Pipes"
+                # VEDANT CHANGE move_pipes_to_utility END | 09-12-2026 10:00
             elif 'manhole' in orig_name or 'chamber' in orig_name or 'pit' in orig_name or 'grate' in orig_name:
                 self.current_category = "Manholes & Chambers"
             elif 'mouth' in orig_name or 'inlet' in orig_name or 'catch' in orig_name:
@@ -5860,8 +6097,9 @@ class DrainageAssetsLibraryDialog(QDialog):
             # ===== VEDANT CHANGE direct_add_default_drainage_system START | 11-11-2026 16:15 visual category for systems =====
             ("Drainage Systems & Pipelines", "🌐", sum(1 for a in DRAINAGE_ASSETS_DATA if a.get('category') == 'Drainage Systems & Pipelines'), False, True),
             # ===== VEDANT CHANGE direct_add_default_drainage_system END | 11-11-2026 16:15 =====
-            ("Pipes & Conduits", "💧", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Pipes & Conduits'), False, True),
+            # VEDANT CHANGE move_pipes_to_utility START | 09-12-2026 10:00 removed Pipes & Conduits category - pipes moved to Utility Pipelines
             ("Manholes & Chambers", "🧱", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Manholes & Chambers'), False, True),
+            # VEDANT CHANGE move_pipes_to_utility END | 09-12-2026 10:00
             # ===== VEDANT CHANGE enable_add_angle_and_branch_pipe_connection START | 05-11-2026 15:10 =====
             # Add Pipe Angles & Fittings category to visual library sidebar
             ("Pipe Angles & Fittings", "📐", sum(1 for a in DRAINAGE_ASSETS_DATA if a['category'] == 'Pipe Angles & Fittings'), False, True),

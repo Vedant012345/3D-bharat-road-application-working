@@ -1051,6 +1051,9 @@ class PointCloudViewer(ApplicationUI):
                             "pipeline_offset_distance_m": float(data.get("pipeline_offset_distance_m", 1.0)),
                             "created_by": getattr(self, 'current_user', 'Unknown'),
                             "created_at": datetime.now().isoformat(),
+                            # VEDANT CHANGE urban_pipeline_type_selection START | 08-12-2026 17:45 save pipeline_type in pipeline_material_config.json
+                            "pipeline_type": data.get("pipeline_type", ""),
+                            # VEDANT CHANGE urban_pipeline_type_selection END | 08-12-2026 17:45
                             "pipeline_material_config": {
                                 "pipes": [],
                                 "manholes": [],
@@ -1409,6 +1412,9 @@ class PointCloudViewer(ApplicationUI):
                         # ===== VEDANT CHANGE dynamic_pipeline_baseline_and_axis_reference END | 31-10-2026 16:53 =====
                         "created_by": getattr(self, 'current_user', 'Unknown'),
                         "created_at": datetime.now().isoformat(),
+                        # VEDANT CHANGE urban_pipeline_type_selection START | 08-12-2026 17:45 save pipeline_type in pipeline_material_config.json
+                        "pipeline_type": config.get("pipeline_type", ""),
+                        # VEDANT CHANGE urban_pipeline_type_selection END | 08-12-2026 17:45
                         "pipeline_material_config": {
                             "pipes": [],
                             "manholes": [],
